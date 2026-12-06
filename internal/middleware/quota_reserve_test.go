@@ -50,7 +50,7 @@ func TestReserveQuotaToken_ZeroQuotaAdmitsNothing(t *testing.T) {
 // seeded through the exported reservation call, then reset via the package var.
 func TestReserveQuotaToken_ResetPerKey(t *testing.T) {
 	activeReservations.mu.Lock()
-	activeReservations.byKey = map[string]int{}
+	activeReservations.byKey = map[string]quotaReservation{}
 	activeReservations.mu.Unlock()
 
 	if !reserveQuotaToken("key-a", 5, 0) {

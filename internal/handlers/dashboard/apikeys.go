@@ -373,6 +373,12 @@ func (h *DashboardHandler) HandleResetApiKeyQuota(w http.ResponseWriter, r *http
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// F-R1: the limiter holds an in-process reservation taken against the OLD
+	// spend. A reset rewinds the cached spend to 0 — the same figure the
+	// reservation was admitted against — so the limiter's own reconciliation
+	// cannot tell a reset from a still-open admission and would keep refusing.
+	// Drop the reservation explicitly so the key is genuinely reopened.
+	middleware.ClearQuotaReservation(id)
 
 	used, err := h.Repo.GetApiKeyTokenUsageByID(r.Context(), id)
 	if err != nil {
