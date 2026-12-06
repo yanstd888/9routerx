@@ -341,6 +341,23 @@ func (h *DashboardHandler) HandleProxyTest(w http.ResponseWriter, r *http.Reques
 	if testURL == "" {
 		testURL = proxyDefaultURL
 	}
+
+	// D2-FA-1 SSRF guard: the proxy-test handler must refuse to dial
+	// loopback, RFC1918, link-local, cloud-metadata, or other reserved
+	// addresses via the testURL field. The netguard predicate (shared with
+	// the main SSRF posture in internal/proxy/ssrf.go) checks the literal
+	// URL before the handler constructs the HTTP client — without this an
+	// authenticated dashboard user can use the gateway as an SSRF pivot to
+	// reach cloud metadata (169.254.169.254), RFC1918 hosts, and loopback
+	// services through the configured proxy.
+	if err := proxy.AssertDispatchURLAllowed(testURL, false); err != nil {
+		handlerutil.WriteJSON(w, http.StatusForbidden, map[string]any{
+			"ok":    false,
+			"error": "testURL is not allowed: " + err.Error(),
+		})
+		return
+	}
+
 	timeout := proxyTimeout
 	if body.TimeoutMS > 0 {
 		timeout = time.Duration(body.TimeoutMS) * time.Millisecond
