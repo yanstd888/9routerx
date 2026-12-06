@@ -44,4 +44,15 @@ const (
 	AntigravityIDEVersion   = "2.23.0"
 	AntigravityCLIUserAgent = "antigravity/cli/" + AntigravityCLIVersion + " (aidev_client; os_type=windows; arch=amd64; cl=1000494485; auth_method=consumer)"
 	AntigravityIDEUserAgent = AntigravityCLIUserAgent
+
+	// CodebuddyIntlVersion is the codebuddy.ai CLI build the intl lane
+	// impersonates. One literal per family: chat, billing, and OAuth surfaces
+	// all derive their version here; CN keeps its own build (codebuddyCLIVersion
+	// in the executor package) because Tencent ships it separately. Source:
+	// OpenCode-go "codebuddy" REGISTRY 2.63.2 is the OAuth IDE build; the chat
+	// lane impersonates the CLI banner.
+	CodebuddyIntlVersion = "2.175.0"
+	// CodebuddyIntlUserAgent is the intl User-Agent string derived from
+	// CodebuddyIntlVersion; every intl surface sends exactly this.
+	CodebuddyIntlUserAgent = "CLI/" + CodebuddyIntlVersion + " CodeBuddy/" + CodebuddyIntlVersion
 )

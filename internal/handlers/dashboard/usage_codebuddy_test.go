@@ -165,8 +165,10 @@ func TestCodeBuddyCNHeaders_TrackOrigin(t *testing.T) {
 	}
 }
 
-// The intl lane must keep exactly what it sent before the refactor: the IDE
-// identity against the .ai origin.
+// The intl lane must emit the same unified identity as the chat and OAuth
+// surfaces (providers.CodebuddyIntlUserAgent) against the .ai origin. This used
+// to assert the IDE identity; the A1 unification moves every intl surface to a
+// single CLI identity, so the assertion tracks the shared constant.
 func TestFetchCodeBuddyUsage_IntlIdentityUnchanged(t *testing.T) {
 	seen := withCodeBuddyMeterServer(t, "codebuddy-intl", http.StatusOK, codebuddyMeterBody)
 
@@ -178,11 +180,14 @@ func TestFetchCodeBuddyUsage_IntlIdentityUnchanged(t *testing.T) {
 	if req == nil {
 		t.Fatal("no request reached the fake billing endpoint")
 	}
-	if got := req.Header.Get("X-IDE-Type"); got != "IDE" {
-		t.Errorf("X-IDE-Type = %q, want IDE", got)
+	if got := req.Header.Get("X-IDE-Type"); got != "CLI" {
+		t.Errorf("X-IDE-Type = %q, want CLI", got)
 	}
-	if got := req.Header.Get("User-Agent"); got != "IDE/2.108.1 CodeBuddy/2.108.1" {
-		t.Errorf("User-Agent = %q, want the IDE identity", got)
+	if got := req.Header.Get("User-Agent"); got != providers.CodebuddyIntlUserAgent {
+		t.Errorf("User-Agent = %q, want the unified intl identity", got)
+	}
+	if got := req.Header.Get("X-IDE-Version"); got != providers.CodebuddyIntlVersion {
+		t.Errorf("X-IDE-Version = %q, want %q", got, providers.CodebuddyIntlVersion)
 	}
 	if got := req.Header.Get("X-Domain"); got != "" {
 		t.Errorf("X-Domain = %q, want none (intl never sent one)", got)

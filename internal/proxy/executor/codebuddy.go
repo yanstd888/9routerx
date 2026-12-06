@@ -290,10 +290,10 @@ func codebuddyHeaders(req *Request, cfg *providers.ProviderConfig, body []byte) 
 	convReqID := strings.ReplaceAll(uuid.NewString(), "-", "")
 
 	// The CN lane tracks the current Tencent CLI build (anti-ban: an outdated
-	// UA reads as a silent/bot client); the intl lane keeps its own identity,
-	// which is set where the provider is configured. Mirrors upstream registry
-	// #3257 (codebuddy-cn.js: CLI/2.133.1 + X-IDE-Version).
-	cliVersion := "2.108.1"
+	// UA reads as a silent/bot client); the intl lane impersonates the shared
+	// codebuddy.ai CLI build, sourced from providers.CodebuddyIntlVersion so
+	// chat, registry, billing, and OAuth surfaces cannot drift (A1).
+	cliVersion := providers.CodebuddyIntlVersion
 	if req != nil && req.Provider == "codebuddy-cn" {
 		cliVersion = codebuddyCLIVersion
 	}
@@ -353,6 +353,11 @@ func codebuddyHeaders(req *Request, cfg *providers.ProviderConfig, body []byte) 
 		"X-Conversation-Message-ID":   reqID,
 		"X-Agent-Intent":              "craft",
 		"X-Agent-Purpose":             "conversation",
+	}
+	// Intl-only agent headers — CN lane never carries these (test-asserted).
+	if req == nil || req.Provider != "codebuddy-cn" {
+		h["X-Agent-Type"] = "main"
+		h["X-Agent-Runtime"] = "other"
 	}
 	if req != nil && strings.HasPrefix(req.APIKey, "ck_") {
 		h["Authorization"] = "Bearer " + req.APIKey

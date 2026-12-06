@@ -1036,10 +1036,11 @@ var (
 )
 
 var codebuddyIntlHeaders = map[string]string{
-	"User-Agent":          "IDE/2.108.1 CodeBuddy/2.108.1",
+	"User-Agent":          providers.CodebuddyIntlUserAgent,
 	"X-Product":           "SaaS",
-	"X-IDE-Type":          "IDE",
-	"X-IDE-Name":          "IDE",
+	"X-IDE-Type":          "CLI",
+	"X-IDE-Name":          "CLI",
+	"X-IDE-Version":       providers.CodebuddyIntlVersion,
 	"X-Requested-With":    "XMLHttpRequest",
 	"X-Codebuddy-Request": "1",
 	"Content-Type":        "application/json",

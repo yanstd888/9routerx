@@ -464,7 +464,10 @@ func kimiStart(ctx context.Context) (map[string]any, error) {
 
 func codebuddyVariant(provider string) (base, ua, domain, platform string) {
 	if provider == "codebuddy-intl" {
-		return "https://www.codebuddy.ai", "IDE/2.63.2 CodeBuddy/2.63.2", "www.codebuddy.ai", "ide"
+		// Intl OAuth uses the CLI identity — same one the chat lane impersonates
+		// (A1 unified surface). The platform field stays `ide` to match the
+		// www.codebuddy.ai state endpoint's expectations.
+		return "https://www.codebuddy.ai", providers.CodebuddyIntlUserAgent, "www.codebuddy.ai", "ide"
 	}
 	return "https://copilot.tencent.com", "CLI/2.63.2 CodeBuddy/2.63.2", "copilot.tencent.com", "CLI"
 }
@@ -1059,7 +1062,7 @@ func codebuddyPoll(ctx context.Context, provider, state string) (deviceTokens, e
 	var t deviceTokens
 	base, ua, domain := "https://copilot.tencent.com", "CLI/2.63.2 CodeBuddy/2.63.2", "copilot.tencent.com"
 	if provider == "codebuddy-intl" {
-		base, ua, domain = "https://www.codebuddy.ai", "IDE/2.63.2 CodeBuddy/2.63.2", "www.codebuddy.ai"
+		base, ua, domain = "https://www.codebuddy.ai", providers.CodebuddyIntlUserAgent, "www.codebuddy.ai"
 	}
 	headers := map[string]string{
 		"Accept": "application/json", "User-Agent": ua, "X-Requested-With": "XMLHttpRequest",
