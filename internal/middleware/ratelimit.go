@@ -1017,13 +1017,18 @@ func quotaCheck(w http.ResponseWriter, r *http.Request, apiKey *models.APIKey, l
 		log.Warn("rate limit", "token quota read failed, allowing", "key", apiKey.ID, "error", err)
 		return false
 	}
-	if used < limits.TokenQuota {
-		return false
+	// F-R1: reserve one token atomically on admission so two concurrent requests
+	// cannot both observe `used < quota` and both be admitted (over-admission
+	// past the key's lifetime token budget). The reservation is a process-local
+	// counter keyed by the API key; it is the atomic half of the check that the
+	// cached spend read cannot provide on its own.
+	if !reserveQuotaToken(apiKey.ID, limits.TokenQuota, used) {
+		log.Warn("rate limit", "token quota exhausted", "key", apiKey.ID, "used", used, "quota", limits.TokenQuota)
+		observ.IncRateLimitReject("token_quota", apiKey.ID)
+		rejectQuotaExhausted(w, used, limits.TokenQuota)
+		return true
 	}
-	log.Warn("rate limit", "token quota exhausted", "key", apiKey.ID, "used", used, "quota", limits.TokenQuota)
-	observ.IncRateLimitReject("token_quota", apiKey.ID)
-	rejectQuotaExhausted(w, used, limits.TokenQuota)
-	return true
+	return false
 }
 
 // queueRetryAfter is the Retry-After for a request that timed out waiting for a
