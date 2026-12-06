@@ -337,11 +337,12 @@ func metaWSParseEvents(payload string) []map[string]any {
 			}
 			continue
 		}
-		if ch == '"' {
+		switch ch {
+		case '"':
 			inString = true
-		} else if ch == '{' {
+		case '{':
 			depth++
-		} else if ch == '}' {
+		case '}':
 			depth--
 			if depth == 0 {
 				var evt map[string]any
@@ -362,13 +363,11 @@ type metaWSChatResult struct {
 	error   string
 }
 
-// metaWSAccumulateEvents walks the parsed WS response events and accumulates
-// text deltas. The gateway sends either a "full" event with the complete
-// current text (snapshot) or a "patch" event with an incremental delta.
-func metaWSAccumulateEvents(events []map[string]any) metaWSChatResult {
-	var result metaWSChatResult
+// accumulate walks the parsed WS response events and fills r.content and
+// r.deltas. The gateway sends either a "full" event with the complete current
+// text (snapshot) or a "patch" event with an incremental delta.
+func (r *metaWSChatResult) accumulate(events []map[string]any) {
 	var accumulated strings.Builder
-
 	for _, evt := range events {
 		evtType, _ := evt["type"].(string)
 		switch evtType {
@@ -387,7 +386,7 @@ func metaWSAccumulateEvents(events []map[string]any) metaWSChatResult {
 						delta = text[accumulated.Len():]
 					}
 					if delta != "" {
-						result.deltas = append(result.deltas, delta)
+						r.deltas = append(r.deltas, delta)
 					}
 					accumulated.Reset()
 					accumulated.WriteString(text)
@@ -403,13 +402,12 @@ func metaWSAccumulateEvents(events []map[string]any) metaWSChatResult {
 				if opName == "delta" && path == "/sections/0/view_model/primitive/text" {
 					value, _ := op["value"].(string)
 					if value != "" {
-						result.deltas = append(result.deltas, value)
+						r.deltas = append(r.deltas, value)
 						accumulated.WriteString(value)
 					}
 				}
 			}
 		}
 	}
-	result.content = accumulated.String()
-	return result
+	r.content = accumulated.String()
 }

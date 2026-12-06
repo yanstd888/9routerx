@@ -20,6 +20,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -435,7 +436,7 @@ func metaAIWSChat(ctx context.Context, wsAuth string, cookieHeader, prompt, conv
 	// struct carries no MaxMessageSize field; the limit lives on the Conn.
 	conn.SetReadLimit(metaAIWSMsgSizeLimit)
 
-	conn.SetWriteDeadline(time.Now().Add(metaAIWSWriteTimeout))
+	_ = conn.SetWriteDeadline(time.Now().Add(metaAIWSWriteTimeout))
 	if err := conn.WriteMessage(websocket.BinaryMessage, metaWSBuildIntroFrame(conversationID)); err != nil {
 		result.error = fmt.Sprintf("meta-web: WS intro write: %v", err)
 		return result
@@ -450,34 +451,28 @@ func metaAIWSChat(ctx context.Context, wsAuth string, cookieHeader, prompt, conv
 		return result
 	}
 
-	var accumulated strings.Builder
 	for {
-		select {
-		case <-dialCtx.Done():
-			result.content = accumulated.String()
+		if dialCtx.Err() != nil {
 			if result.content == "" {
 				result.error = "meta-web: WS chat timed out"
 			}
 			return result
-		default:
 		}
 
-		conn.SetReadDeadline(time.Now().Add(metaAIWSChatTimeout))
+		_ = conn.SetReadDeadline(time.Now().Add(metaAIWSChatTimeout))
 		_, raw, err := conn.ReadMessage()
 		if err != nil {
 			if websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
-				result.content = accumulated.String()
 				return result
 			}
-			if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
-				result.content = accumulated.String()
+			var netErr net.Error
+			if errors.As(err, &netErr) && netErr.Timeout() {
 				if result.content == "" {
 					result.error = "meta-web: WS read timeout"
 				}
 				return result
 			}
-			if accumulated.Len() > 0 {
-				result.content = accumulated.String()
+			if result.content != "" {
 				return result
 			}
 			result.error = fmt.Sprintf("meta-web: WS read: %v", err)
@@ -485,55 +480,7 @@ func metaAIWSChat(ctx context.Context, wsAuth string, cookieHeader, prompt, conv
 		}
 
 		events := metaWSParseEvents(string(raw))
-		for _, evt := range events {
-			evtType, _ := evt["type"].(string)
-			switch evtType {
-			case "full":
-				metaAIAccumulateFull(evt, &accumulated, &result)
-			case "patch":
-				metaAIAccumulatePatch(evt, &accumulated, &result)
-			}
-		}
-	}
-}
-
-// metaAIAccumulateFull processes a "full" (snapshot) event.
-func metaAIAccumulateFull(evt map[string]any, accumulated *strings.Builder, result *metaWSChatResult) {
-	response, _ := evt["response"].(map[string]any)
-	sections, _ := response["sections"].([]any)
-	for _, section := range sections {
-		s, _ := section.(map[string]any)
-		viewModel, _ := s["view_model"].(map[string]any)
-		primitive, _ := viewModel["primitive"].(map[string]any)
-		text, _ := primitive["text"].(string)
-		if text != "" && text != accumulated.String() {
-			delta := text
-			if accumulated.Len() > 0 && strings.HasPrefix(text, accumulated.String()) {
-				delta = text[accumulated.Len():]
-			}
-			if delta != "" {
-				result.deltas = append(result.deltas, delta)
-			}
-			accumulated.Reset()
-			accumulated.WriteString(text)
-		}
-	}
-}
-
-// metaAIAccumulatePatch processes a "patch" (incremental delta) event.
-func metaAIAccumulatePatch(evt map[string]any, accumulated *strings.Builder, result *metaWSChatResult) {
-	ops, _ := evt["operations"].([]any)
-	for _, opAny := range ops {
-		op, _ := opAny.(map[string]any)
-		opName, _ := op["op"].(string)
-		path, _ := op["path"].(string)
-		if opName == "delta" && path == "/sections/0/view_model/primitive/text" {
-			value, _ := op["value"].(string)
-			if value != "" {
-				result.deltas = append(result.deltas, value)
-				accumulated.WriteString(value)
-			}
-		}
+		result.accumulate(events)
 	}
 }
 

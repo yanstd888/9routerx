@@ -46,7 +46,6 @@ const (
 var (
 	errProtoTruncated = errors.New("meta-ws: protobuf buffer truncated")
 	errProtoWireType  = errors.New("meta-ws: unsupported protobuf wire type")
-	errProtoDepth     = errors.New("meta-ws: protobuf path too deep")
 	errProtoNotBytes  = errors.New("meta-ws: protobuf field is not length-delimited")
 )
 
