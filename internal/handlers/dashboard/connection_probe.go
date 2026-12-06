@@ -557,6 +557,31 @@ func (h *DashboardHandler) probeCompatibleConnection(ctx context.Context, conn *
 		}
 		return probeOutcome{valid: true}
 	}
+	// apiType "responses" marks a node whose upstream serves the OpenAI
+	// Responses API. /models is optional there, so GET /models proves nothing
+	// about the endpoint the operator actually dials — probe /responses
+	// directly. 401/403 are the only key faults; every other status proves
+	// the key was accepted (400 on a bad model, 404 on a not-yet-live
+	// endpoint, 5xx on an upstream blip), mirroring the Anthropic branch.
+	if psdStr(data.ProviderSpecificData, "apiType") == "responses" {
+		base = strings.TrimSuffix(base, "/responses")
+		body, _ := json.Marshal(map[string]any{
+			"model":      psdStr(data.ProviderSpecificData, "assignedModel"),
+			"max_tokens": 1,
+			"input":      probeMessageContent,
+		})
+		status, _, err := connectionProbeDo(ctx, client, http.MethodPost, base+"/responses", map[string]string{
+			"Authorization": "Bearer " + data.APIKey,
+			"Content-Type":  "application/json",
+		}, body)
+		if err != nil {
+			return probeOutcome{message: err.Error()}
+		}
+		if status == http.StatusUnauthorized || status == http.StatusForbidden {
+			return probeOutcome{message: "Invalid API key or base URL"}
+		}
+		return probeOutcome{valid: true}
+	}
 	status, _, err := connectionProbeDo(ctx, client, http.MethodGet, base+"/models", map[string]string{
 		"Authorization": "Bearer " + data.APIKey,
 	}, nil)
