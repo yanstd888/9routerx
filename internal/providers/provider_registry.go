@@ -4914,6 +4914,22 @@ var ProviderRegistry = map[string]ProviderMeta{
 		ServiceKinds: []string{"llm"},
 		Website:      "https://yiyan.baidu.com",
 	},
+	// meta-web: Meta AI (meta.ai) via web session. Distinct from muse
+	// (Meta Model API) and muse-web (Baidu Yiyan). Chat is gated behind
+	// ENABLE_WEB_EXECUTORS (default off) — same policy as muse-web,
+	// chatgpt-web, and other web-cookie providers.
+	"meta-web": {
+		ID:           "meta-web",
+		Name:         "Meta AI Web (Free)",
+		Alias:        "maweb",
+		Category:     CategoryWebCookie,
+		AuthType:     "cookie",
+		Color:        "#0866FF",
+		Icon:         "auto_awesome",
+		AuthHint:     "Paste your ecto_1_sess cookie value (or full DevTools cookie line) from meta.ai. Optionally include the WS ecto1:... token from the clippy request.",
+		ServiceKinds: []string{"llm"},
+		Website:      "https://www.meta.ai",
+	},
 	// Unofficial, opt-in only (CLAUDE_WEB_ENABLED=true or the dashboard
 	// toggle): violates Anthropic ToS, may break anytime. Deliberately kept
 	// out of the free-tier headline; the dashboard hides it while disabled.

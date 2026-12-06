@@ -493,6 +493,15 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},
+	// meta-web: Meta AI (meta.ai) via web session. Distinct from muse
+	// (Meta Model API) and muse-web (Baidu Yiyan). Chat gated behind
+	// ENABLE_WEB_EXECUTORS. BaseURL is the GraphQL endpoint; chat uses
+	// it for warmup/mode-switch before the WS chat lane (E3).
+	"meta-web": {
+		BaseURL:    "https://www.meta.ai/api/graphql",
+		AuthHeader: "Cookie",
+		AuthScheme: "raw",
+	},
 	// v1m System One — a calibrated decision engine, not a chat model. Its
 	// two registry models carry kind "systemone", so the only endpoint it
 	// answers is /v1/systemone. BaseURL is empty because the port has no

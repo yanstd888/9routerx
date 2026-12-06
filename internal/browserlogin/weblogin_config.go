@@ -86,6 +86,18 @@ var webLoginConfigs = map[string]WebLoginConfig{
 		},
 		PersistentProfile: true,
 	},
+	// meta-web: Meta AI (meta.ai) web login. Ecto_1_sess cookie carries the
+	// session; the WS ecto1: token lives in the clippy request Authorization
+	// query param (harvested separately by the E3 executor).
+	"meta-web": {
+		ProviderID:   "meta-web",
+		LoginURL:     "https://www.meta.ai/",
+		CookieDomain: "meta.ai",
+		TokenSources: []TokenSource{
+			{Kind: TokenSourceCookie, Name: "ecto_1_sess", Domain: ".meta.ai"},
+		},
+		PersistentProfile: true,
+	},
 	// Reference entries: these two keep their dedicated flows.
 	"gemini-web": {
 		ProviderID:   "gemini-web",

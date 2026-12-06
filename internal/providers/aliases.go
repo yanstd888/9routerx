@@ -88,6 +88,7 @@ var ProviderAliasMap = map[string]string{
 	"grok-build":     "grok-cli",
 	"gw":             "grok-web",
 	"mweb":           "muse-web",
+	"maweb":          "meta-web",
 	"uc":             "uc-web",
 	"veo-free":       "veoaifree-web",
 	"hf":             "huggingface",
