@@ -41,6 +41,11 @@ const (
 	// defaultInitialPassword mirrors upstream DEFAULT_PASSWORD ("123456"):
 	// accepted when no bcrypt hash is stored and INITIAL_PASSWORD is unset.
 	defaultInitialPassword = "123456"
+	// maxImportJSONBytes caps the database payload read out of an uploaded zip
+	// (F-D1). The zip header's declared uncompressed size is checked against this
+	// BEFORE opening the entry, so a ~10MB body cannot expand to 64MB in one
+	// allocation.
+	maxImportJSONBytes = int64(32) << 20
 )
 
 // protectedSettingKeys may never be written by the dashboard client — matches
@@ -244,11 +249,18 @@ func (h *DashboardHandler) HandleImportDatabase(w http.ResponseWriter, r *http.R
 		var jsonBytes []byte
 		for _, f := range zr.File {
 			if strings.HasSuffix(strings.ToLower(f.Name), ".json") {
+				// F-D1: reject the entry BEFORE allocating, using the size the zip
+				// header already declares. A ~10MB body could otherwise expand to
+				// 64MB in one allocation (a 6.4x memory spike per request).
+				if uint64(f.UncompressedSize64) > uint64(maxImportJSONBytes) {
+					writePlainError(w, http.StatusBadRequest, "Database payload inside zip is too large")
+					return
+				}
 				rc, err := f.Open()
 				if err != nil {
 					continue
 				}
-				jsonBytes, _ = io.ReadAll(io.LimitReader(rc, 64<<20))
+				jsonBytes, _ = io.ReadAll(io.LimitReader(rc, maxImportJSONBytes+1))
 				rc.Close()
 				break
 			}

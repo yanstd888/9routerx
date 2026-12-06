@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"9routerx/proxy/internal/db"
 )
@@ -45,11 +46,14 @@ func TestStatuslineEnabledServesJSONShape(t *testing.T) {
 	router := setupTestRouter(repo)
 	setStatuslineEnabled(t, repo, true)
 
-	// Seed one day of usage so the aggregates have something real to fold.
+	// Seed one day of usage so the aggregates have something real to fold. The
+	// timestamp is derived from today so the local-midnight cutoff always
+	// includes it regardless of when the test runs.
+	today := time.Now().UTC().Format("2006-01-02T15:04:05Z")
 	if _, err := repo.RawDB().Exec(
 		`INSERT INTO usageHistory (timestamp, provider, model, apiKey, promptTokens, completionTokens, cost, status)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		"2026-12-05T10:00:00Z", "claude", "claude-sonnet", "masked-key-1", 100, 50, 0.25, "success",
+		today, "claude", "claude-sonnet", "masked-key-1", 100, 50, 0.25, "success",
 	); err != nil {
 		t.Fatalf("seed usage: %v", err)
 	}

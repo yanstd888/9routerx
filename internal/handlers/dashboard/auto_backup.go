@@ -158,6 +158,43 @@ func sanitizeAutoBackupConfig(cfg db.AutoBackupConfig) map[string]any {
 	}
 }
 
+// hasPrefixDir reports whether path lives inside dir (both already cleaned). It
+// is the containment check shared by the restore/delete paths (F-1).
+func hasPrefixDir(path, dir string) bool {
+	return path == dir || strings.HasPrefix(path, dir+string(filepath.Separator))
+}
+
+// resolveBackupFile resolves a restore/delete "file" parameter against the
+// backup directory and contains it there (F-1).
+//
+// The backup manager returns ABSOLUTE paths (CreateBackup → SQLitePath), and the
+// delete action legitimately deletes those, so an absolute path is accepted when
+// it lives inside backupDir. A relative path is resolved against backupDir. In
+// both cases the result must stay within backupDir after cleaning — a `..`
+// segment or an absolute path outside the directory is rejected (ok=false),
+// which is what blocks reading an arbitrary .sqlite via restore or deleting an
+// arbitrary file the process user owns via delete.
+func resolveBackupFile(backupDir, requested string) (string, bool) {
+	if requested == "" {
+		return "", false
+	}
+	dir := filepath.Clean(backupDir)
+	// An absolute path (the backup manager returns those) is judged in place; a
+	// relative path is resolved against backupDir first.
+	var cleaned string
+	if filepath.IsAbs(requested) {
+		cleaned = filepath.Clean(requested)
+	} else {
+		cleaned = filepath.Clean(filepath.Join(dir, requested))
+	}
+	// The cleaned path must be the backup dir itself or live under it. A path
+	// that escapes (via `..`, or an absolute outside the directory) is rejected.
+	if cleaned != dir && !hasPrefixDir(cleaned, dir) {
+		return "", false
+	}
+	return cleaned, true
+}
+
 // HandlePostAutoBackup handles POST /api/settings/auto-backup (actions: backup, restore, delete).
 func (h *DashboardHandler) HandlePostAutoBackup(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -181,6 +218,7 @@ func (h *DashboardHandler) HandlePostAutoBackup(w http.ResponseWriter, r *http.R
 
 	bm := backup.NewManager(h.Repo)
 	action := strings.ToLower(strings.TrimSpace(req.Action))
+	cfg, _ := h.Repo.GetAutoBackupConfig(ctx)
 
 	switch action {
 	case "backup":
@@ -195,15 +233,10 @@ func (h *DashboardHandler) HandlePostAutoBackup(w http.ResponseWriter, r *http.R
 		})
 
 	case "restore":
-		file := strings.TrimSpace(req.File)
-		if file == "" {
-			handlerutil.WriteJSONError(w, http.StatusBadRequest, "file parameter is required for restore")
+		file, ok := resolveBackupFile(bm.ResolveBackupDir(cfg.Destination), strings.TrimSpace(req.File))
+		if !ok {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid backup file: must be a name inside the backup directory")
 			return
-		}
-		// Resolve file relative to backup dir if base name only
-		if !filepath.IsAbs(file) {
-			cfg, _ := h.Repo.GetAutoBackupConfig(ctx)
-			file = filepath.Join(bm.ResolveBackupDir(cfg.Destination), file)
 		}
 
 		if err := backup.RestoreDatabase(ctx, h.Repo, file, h.ImportDatabaseJSON); err != nil {
@@ -213,14 +246,10 @@ func (h *DashboardHandler) HandlePostAutoBackup(w http.ResponseWriter, r *http.R
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "restored": filepath.Base(file)})
 
 	case "delete":
-		file := strings.TrimSpace(req.File)
-		if file == "" {
-			handlerutil.WriteJSONError(w, http.StatusBadRequest, "file parameter is required for delete")
+		file, ok := resolveBackupFile(bm.ResolveBackupDir(cfg.Destination), strings.TrimSpace(req.File))
+		if !ok {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid backup file: must be a name inside the backup directory")
 			return
-		}
-		if !filepath.IsAbs(file) {
-			cfg, _ := h.Repo.GetAutoBackupConfig(ctx)
-			file = filepath.Join(bm.ResolveBackupDir(cfg.Destination), file)
 		}
 		_ = os.Remove(file)
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": filepath.Base(file)})

@@ -286,6 +286,12 @@ func ValidateEnvFile(path string) error {
 	return nil
 }
 
+// minJWTSecretBytes is the minimum length for an operator-set JWT_SECRET. A
+// value shorter than 128 bits is rejected and a strong random secret generated
+// instead (F-J1). 128 bits keeps trivially weak values ("secret", "123456") out
+// while not breaking an operator who deliberately set a longer secret.
+const minJWTSecretBytes = 16
+
 func loadJWTSecret(v *viper.Viper, dataDir string) string {
 	var secret string
 	if v != nil {
@@ -294,8 +300,15 @@ func loadJWTSecret(v *viper.Viper, dataDir string) string {
 	if secret == "" {
 		secret = os.Getenv("JWT_SECRET")
 	}
+	// F-J1: an operator-set secret below the 128-bit floor is rejected, so a weak
+	// value like "secret" or "123456" cannot be used verbatim for token signing.
 	if secret != "" {
-		return secret
+		if len(secret) < minJWTSecretBytes {
+			log.Warn("config", "JWT_SECRET is shorter than the 128-bit minimum; ignoring it and generating a strong random secret", "length", len(secret))
+			// Fall through to generate a strong random secret (and persist it).
+		} else {
+			return secret
+		}
 	}
 
 	secretFile := filepath.Join(dataDir, "jwt-secret")

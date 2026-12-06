@@ -140,7 +140,7 @@ func SignWith(secret string, now time.Time, extra SessionClaims) (string, error)
 	if floor := sessionRevocationFloor.Load(); iat < floor {
 		iat = floor
 	}
-	payload, err := json.Marshal(SessionClaims{
+	claims := SessionClaims{
 		Authenticated: true,
 		Oidc:          extra.Oidc,
 		OidcName:      extra.OidcName,
@@ -150,7 +150,17 @@ func SignWith(secret string, now time.Time, extra SessionClaims) (string, error)
 		SamlEmail:     extra.SamlEmail,
 		Iat:           iat,
 		Exp:           now.Add(TokenTTL).Unix(),
-	})
+	}
+	return signClaims(secret, claims)
+}
+
+// signClaims signs an exact set of claims. Split out of SignWith so tests can
+// pin the exp claim directly (SignWith always stamps now+TokenTTL).
+func signClaims(secret string, claims SessionClaims) (string, error) {
+	if secret == "" {
+		return "", errors.New("no jwt secret available")
+	}
+	payload, err := json.Marshal(claims)
 	if err != nil {
 		return "", err
 	}
@@ -187,7 +197,10 @@ func Verify(token, secret string) bool {
 	if !claims.Authenticated {
 		return false
 	}
-	if claims.Exp > 0 && time.Now().Unix() > claims.Exp {
+	// Fail closed on a missing or zero exp: a token that never expires is
+	// exactly the property an attacker wants, so treat "no expiry" as expired
+	// rather than letting it through (F-J3).
+	if claims.Exp <= 0 || time.Now().Unix() > claims.Exp {
 		return false
 	}
 	// A logout revocation floor invalidates every token signed before it

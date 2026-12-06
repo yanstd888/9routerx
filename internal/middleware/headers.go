@@ -69,6 +69,10 @@ func SecurityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "SAMEORIGIN")
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		// Permissions-Policy (F-H1): deny every powerful feature the dashboard
+		// never uses, so an embedded or compromised context cannot delegate
+		// camera/mic/geolocation/payment through this origin.
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
 		h.Set("Content-Security-Policy", contentSecurityPolicy)
 		if requestIsTLS(r) {
 			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
