@@ -13,7 +13,6 @@ func TestReserveQuotaToken_NConcurrentNeverOverAdmits(t *testing.T) {
 	const quota = 10
 	const used = 0
 	const goroutines = 50
-	const perAdmission = 1
 
 	var admitted int
 	var mu sync.Mutex
