@@ -14,10 +14,11 @@ const (
 	ProviderGemini   = "gemini-web"
 	ProviderChatGPT  = "chatgpt-web"
 	ProviderMuse     = "muse-web"
+	ProviderMeta     = "meta-web"
 )
 
 // Providers lists the web-executor provider ids in dashboard order.
-var Providers = []string{ProviderDeepSeek, ProviderGemini, ProviderChatGPT, ProviderMuse}
+var Providers = []string{ProviderDeepSeek, ProviderGemini, ProviderChatGPT, ProviderMuse, ProviderMeta}
 
 // EnabledSettingsKey maps a provider to the settings-blob key the dashboard's
 // toggle endpoint writes. Empty for an unknown provider.
@@ -31,6 +32,8 @@ func EnabledSettingsKey(provider string) string {
 		return "webExecChatGPTEnabled"
 	case ProviderMuse:
 		return "webExecMuseEnabled"
+	case ProviderMeta:
+		return "webExecMetaEnabled"
 	default:
 		return ""
 	}
@@ -51,6 +54,8 @@ func ProviderEnabled(settings *db.SettingsData, provider string) bool {
 		return settings.WebExecChatGPTEnabled
 	case ProviderMuse:
 		return settings.WebExecMuseEnabled
+	case ProviderMeta:
+		return settings.WebExecMetaEnabled
 	default:
 		return false
 	}

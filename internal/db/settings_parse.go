@@ -65,6 +65,9 @@ func applyWebExecSettings(s *SettingsData, raw map[string]any) {
 	if v, ok := raw["webExecMuseEnabled"].(bool); ok {
 		s.WebExecMuseEnabled = v
 	}
+	if v, ok := raw["webExecMetaEnabled"].(bool); ok {
+		s.WebExecMetaEnabled = v
+	}
 	if v, ok := raw["webExecMaxReqPerMin"].(float64); ok && v > 0 {
 		s.WebExecMaxReqPerMin = int(v)
 	}

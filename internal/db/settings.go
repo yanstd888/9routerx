@@ -229,6 +229,7 @@ type SettingsData struct {
 	WebExecGeminiEnabled   bool `json:"webExecGeminiEnabled,omitempty"`
 	WebExecChatGPTEnabled  bool `json:"webExecChatGPTEnabled,omitempty"`
 	WebExecMuseEnabled     bool `json:"webExecMuseEnabled,omitempty"`
+	WebExecMetaEnabled     bool `json:"webExecMetaEnabled,omitempty"`
 	WebExecMaxReqPerMin    int  `json:"webExecMaxReqPerMin,omitempty"`
 	// FASE 10.3 model visibility: the GLOBAL hide list, a JSON array of model
 	// patterns (exact, `prefix*`, `*suffix`) no API key is offered. "" hides
