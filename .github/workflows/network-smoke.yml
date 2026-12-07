@@ -41,5 +41,7 @@ jobs:
 
       # Deliberately no ROUTERX_BLOCK_NET here: reaching real upstreams is the
       # point of this job. Push-triggered jobs keep the seal and stay offline.
-      - name: Test network-tagged suites
-        run: go test -tags=network ./... -count=1 -timeout 20m
+      # The integration tag gates the real-router + real-DB suite (255 tests);
+      # there are no //go:build network files in the tree (D9-FA-10).
+      - name: Test integration-tagged suites
+        run: go test -tags=integration ./internal/integration/ -count=1 -timeout 20m
