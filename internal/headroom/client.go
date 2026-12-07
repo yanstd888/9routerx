@@ -205,7 +205,13 @@ func (c *HeadroomClient) callCompress(ctx context.Context, messages []any, model
 		return nil, 0, false
 	}
 
-	respBytes, err := io.ReadAll(resp.Body)
+	// D4-FA-1: bound the compressor response read. A compromised or
+	// misbehaving compressor can stream an arbitrarily large JSON document;
+	// without a cap the buffer exhausts process memory. 32 MiB is generous
+	// for a compression response (the request itself is capped at 40 MiB
+	// by MaxBody middleware).
+	const maxCompressorResponseBytes = 32 << 20
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxCompressorResponseBytes))
 	if err != nil {
 		return nil, 0, false
 	}
