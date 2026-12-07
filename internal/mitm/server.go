@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"9routerx/proxy/internal/mitm/handlers"
 )
@@ -162,10 +163,17 @@ func (s *Server) handleConn(conn net.Conn) {
 		return
 	}
 
+	// D2-FA-2: set a read deadline to prevent slow-loris-style connection
+	// exhaustion. Without this, a peer that negotiates SNI then sends an
+	// incomplete body holds one goroutine+socket indefinitely.
+	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 	req, err := http.ReadRequest(bufio.NewReader(tlsConn))
 	if err != nil {
 		return
 	}
+	// Clear the read deadline once the request headers are parsed.
+	_ = conn.SetReadDeadline(time.Time{})
+
 
 	host := req.Host
 	if host == "" {
