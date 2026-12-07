@@ -467,6 +467,8 @@ export GEMINI_API_KEY="sk-YOUR-KEY"
 * **`recurring-uncapped`**: Rate-limited free endpoints without hard lifetime exhaustion caps.
 * **`one-time-initial`**: Initial trial credit pool granted upon account creation.
 
+> Per-provider quotas, reset windows and sources: see [**docs/reference/FREE_TIERS.md**](docs/reference/FREE_TIERS.md).
+
 ### Complete Free Provider Directory (37 Providers · 245 Free Models)
 
 | Provider | Model free | Keyless | Quota / Access Regime |
