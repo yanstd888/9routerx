@@ -199,6 +199,12 @@ func transformCodebuddyBody(body []byte) ([]byte, error) {
 	// Force stream — CodeBuddy rejects non-stream (HTTP 400, code 11101)
 	reqMap["stream"] = true
 
+	// D5-FA-1: apply the intl CLI body contract (OmniRoute codebuddy-intl/body.ts).
+	// The CLI/2.175.0 captured invariants require stream_options.include_usage,
+	// cache_retention, and extra_vars.harnessMetadata on every call. Without
+	// these the upstream may not track token usage or maintain session cache.
+	applyCodebuddyCliBodyContract(reqMap)
+
 	// Handle reasoning_effort / reasoning_summary
 	if eff, ok := reqMap["reasoning_effort"].(string); ok {
 		switch eff {
@@ -283,6 +289,47 @@ func transformCodebuddyBody(body []byte) ([]byte, error) {
 	reqMap["messages"] = messages
 
 	return json.Marshal(reqMap)
+}
+
+// applyCodebuddyCliBodyContract injects the intl CLI body invariants captured
+// from CLI/2.175.0 (OmniRoute codebuddy-intl/body.ts applyCliBody):
+//   - stream_options.include_usage: true — upstream tracks token usage per call
+//   - cache_retention: "long" — session cache tilt for multi-turn conversations
+//   - extra_vars.harnessMetadata: JSON string with session/conversation/trace ids
+//
+// These fields are stripped by the body transformer if not explicitly set, and
+// the upstream silently degrades (no usage tracking, no session cache) without them.
+func applyCodebuddyCliBodyContract(reqMap map[string]any) {
+	// stream_options.include_usage: true
+	so, _ := reqMap["stream_options"].(map[string]any)
+	if so == nil {
+		so = make(map[string]any)
+	}
+	so["include_usage"] = true
+	reqMap["stream_options"] = so
+
+	// cache_retention: "long"
+	reqMap["cache_retention"] = "long"
+
+	// extra_vars.harnessMetadata: JSON string (not nested object)
+	extraVars, _ := reqMap["extra_vars"].(map[string]any)
+	if extraVars == nil {
+		extraVars = make(map[string]any)
+	}
+	if _, ok := extraVars["harnessMetadata"]; !ok {
+		sessionID, _ := reqMap["session_id"].(string)
+		if sessionID == "" {
+			sessionID = uuid.NewString()
+		}
+		harnessMeta := map[string]any{
+			"sessionId":    sessionID,
+			"agentType":    "cli",
+			"agentPurpose": "code",
+		}
+		b, _ := json.Marshal(harnessMeta)
+		extraVars["harnessMetadata"] = string(b)
+		reqMap["extra_vars"] = extraVars
+	}
 }
 
 func codebuddyHeaders(req *Request, cfg *providers.ProviderConfig, body []byte) map[string]string {
