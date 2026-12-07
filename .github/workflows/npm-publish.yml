@@ -146,6 +146,11 @@ jobs:
 
   wrapper:
     needs: platforms
+    # D9-FA-6: only publish the wrapper if ALL platform packages succeeded.
+    # Without this gate a partial platforms failure (one arch 403s) still
+    # publishes 9routerx@X with optionalDependencies pinning a version that
+    # was never published — a global npm i -g that cannot resolve its binary.
+    if: needs.platforms.result == 'success'
     runs-on: ubuntu-latest
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
