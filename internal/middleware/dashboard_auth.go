@@ -3,6 +3,7 @@ package middleware
 
 import (
 	"net/http"
+	"net/url"
 	"time"
 
 	"9routerx/proxy/internal/auth"
@@ -225,6 +226,17 @@ func RequireAdminAuth(repos ...*db.Repo) func(http.Handler) http.Handler {
 func RequireDashboardAuth(repo *db.Repo) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// D1-FA-4: CSRF defense-in-depth for state-changing requests.
+			// SameSite=Lax blocks cross-origin POSTs in modern browsers, but
+			// is bypassed by sub-domain attacks, older browsers, and
+			// SameSite=None configurations behind a reverse proxy. Check
+			// Origin/Referer for POST/PUT/DELETE/PATCH.
+			if r.Method == "POST" || r.Method == "PUT" || r.Method == "DELETE" || r.Method == "PATCH" {
+				if !isSafeCSRFOrigin(r) {
+					http.Error(w, "CSRF: invalid origin", http.StatusForbidden)
+					return
+				}
+			}
 			// N5: the access token's scope decides the management API —
 			// admin everywhere, write minus the destructive and secret
 			// surfaces, read GET-only. A presented token that is unknown or
@@ -294,4 +306,30 @@ func tunnelPageBlocked(repo *db.Repo, r *http.Request) bool {
 		return false
 	}
 	return auth.TunnelLoginBlocked(r, raw)
+}
+
+// isSafeCSRFOrigin checks the Origin/Referer header for state-changing requests.
+// A request is safe if:
+//   - Origin is absent (same-origin GET navigations, curl, API clients)
+//   - Origin matches the request Host
+//   - Sec-Fetch-Site is "same-origin" or "none"
+func isSafeCSRFOrigin(r *http.Request) bool {
+	// Sec-Fetch-Site is set by modern browsers and is harder to forge than Origin.
+	if sfSite := r.Header.Get("Sec-Fetch-Site"); sfSite != "" {
+		return sfSite == "same-origin" || sfSite == "none"
+	}
+
+	// Fall back to Origin header.
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		// No Origin header: allow (API clients, curl, same-origin GET navigations).
+		return true
+	}
+
+	// Parse Origin and compare with request Host.
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	return u.Host == r.Host
 }
