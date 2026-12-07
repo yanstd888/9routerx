@@ -604,6 +604,20 @@ func PerformSelfUpdate(downloadURL, expectedSHA256 string) error {
 
 	log.Info("updater", "downloading update asset", "url", downloadURL, "target", execPath)
 
+	// D9-FA-2: validate the download URL scheme. The manifest host is pinned
+	// (raw.githubusercontent.com over HTTPS), but the download URL inside the
+	// manifest body is used verbatim. A poisoned manifest could make the
+	// updater GET any URL (internal metadata, internal admin panels) and then
+	// attempt to write the response over the running binary. Restrict to HTTPS
+	// to prevent plain-HTTP downgrade attacks and internal network access.
+	downloadParsed, err := url.Parse(downloadURL)
+	if err != nil {
+		return fmt.Errorf("parse download URL: %w", err)
+	}
+	isLoopback := downloadParsed.Hostname() == "127.0.0.1" || downloadParsed.Hostname() == "::1" || downloadParsed.Hostname() == "localhost"
+	if downloadParsed.Scheme != "https" && !isLoopback {
+		return fmt.Errorf("download URL must use HTTPS, got %q", downloadURL)
+	}
 	client := &http.Client{Timeout: 90 * time.Second}
 	resp, err := client.Get(downloadURL)
 	if err != nil {
