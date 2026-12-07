@@ -676,8 +676,11 @@ func PerformSelfUpdate(downloadURL, expectedSHA256 string) error {
 		return fmt.Errorf("swap binary asset: %w", err)
 	}
 
-	_ = os.Remove(oldPath)
-	log.Info("updater", "self-update applied successfully!", "binary", execPath)
+	// D9-FA-3: keep the .old backup on disk. The new binary has NOT been
+	// started yet — if it fails to launch (bad libc, missing .pgo asset,
+	// corrupt write on power loss), the .old file is the only local fallback.
+	// It will be cleaned up on the next successful update cycle.
+	log.Info("updater", "self-update applied (old binary preserved as fallback)", "binary", execPath, "fallback", oldPath)
 	return nil
 }
 
