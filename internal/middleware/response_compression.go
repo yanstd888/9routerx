@@ -12,6 +12,9 @@ import (
 // gzip header/footer overhead can exceed the saving.
 const responseCompressionMinBytes = 1024
 
+// maxCompressedResponseBytes caps the buffered response at 32 MiB (D4-FA-2).
+const maxCompressedResponseBytes = 32 << 20
+
 // ResponseCompressionEnabled reports whether response compression negotiation
 // (A10) is on. Default OFF: unset keeps responses uncompressed, byte-identical.
 func ResponseCompressionEnabled() bool {
@@ -82,6 +85,16 @@ func (c *compressingResponseWriter) Write(p []byte) (int, error) {
 		c.flushBuffered()
 	}
 	if c.passthrough {
+		return c.ResponseWriter.Write(p)
+	}
+	// D4-FA-2: cap the buffered response at 32 MiB. A handler that emits a
+	// very large non-streaming response (batch embeddings, large tool output)
+	// would otherwise be held entirely in memory. Past the cap, switch to
+	// passthrough — the client loses compression but keeps the response.
+	if len(c.buf)+len(p) > maxCompressedResponseBytes {
+		c.passthrough = true
+		c.ResponseWriter.WriteHeader(c.status)
+		c.flushBuffered()
 		return c.ResponseWriter.Write(p)
 	}
 	c.buf = append(c.buf, p...)
