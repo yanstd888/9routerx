@@ -9,6 +9,10 @@
   ROUTER_MASTER_KEY, per-key budgets), and a 6-row problem→solution table.
 - Renamed the verbose second "Quick Start" to "Detailed Installation &
   Setup Guide" to remove the duplicate heading/anchor.
+- Added icon mappings in `tools/sitegen/icons.go` for the four new README
+  sections (whats-new, secure-by-default, what-problem-does-it-solve,
+  detailed-installation--setup-guide) so `TestEveryCurrentReadmeSectionHasAnIcon`
+  and `TestInjectIconsCoversEveryMarker` stay green.
 ## Fixed
 - Stale hardcoded "394 providers" alt-text on the Why hero corrected to 395.
 ## Verification

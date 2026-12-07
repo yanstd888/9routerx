@@ -106,10 +106,14 @@ func iconSVG(name string) string {
 
 // headingIcons maps every current README section id to its inline icon.
 var headingIcons = map[string]string{
-	"why-9routerx":                    "help-circle",
-	"system-architecture":             "layers",
-	"key-features":                    "lightbulb",
-	"quick-start":                     "zap",
+	"why-9routerx":                                "help-circle",
+	"system-architecture":                          "layers",
+	"key-features":                                 "lightbulb",
+	"quick-start":                                  "zap",
+	"whats-new":                                    "activity",
+	"secure-by-default":                            "shield",
+	"what-problem-does-it-solve":                   "compass",
+	"detailed-installation--setup-guide":           "wrench",
 	"sharing-a-database-with-9router": "database",
 	"screenshots":                     "camera",
 	"supported-ai-coding-clients":     "monitor",
