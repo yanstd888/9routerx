@@ -1,7 +1,7 @@
 // 9RouterX — ported & modified by https://github.com/yanstd888/ — https://t.me/aiclub_id
 // Package envcompat resolves renamed environment variables with a one-version
 // deprecation fallback: the 9ROUTERX_ name wins, the pre-rename name
-// (9ROUTERX_* / 9ROUTER_*) still answers when the new one is unset, with a
+// (9ROUTERX_* / NINEROUTER_*) still answers when the new one is unset, with a
 // warning so an operator knows to migrate. The fallback exists so an upgrade
 // never breaks a running deployment's .env or systemd unit; the warning exists
 // so the break is announced, not silent. Remove this package when the
@@ -58,7 +58,7 @@ func warnOnce(current, legacy string) {
 }
 
 // IsDeprecatedSet reports whether any legacy name in the list carries a value
-// while the current name does not — the shape a startup doctor check wants.
+// while the current name does not. Exported for the startup doctor check.
 func IsDeprecatedSet(current string, legacy ...string) bool {
 	if strings.TrimSpace(os.Getenv(current)) != "" {
 		return false
