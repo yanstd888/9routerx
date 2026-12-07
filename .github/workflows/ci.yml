@@ -217,6 +217,9 @@ jobs:
           while IFS= read -r f; do
             [ -z "${f}" ] && continue
             case "${f}" in
+              # D9-FA-7: README.md can document a behaviour change (wrong
+              # env var name, wrong knob). Treat it as NOT docs-only.
+              README.md) DOCS_ONLY=false; break ;;
               docs/*|*.md) ;;
               *) DOCS_ONLY=false; break ;;
             esac
