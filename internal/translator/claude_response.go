@@ -276,6 +276,7 @@ func TranslateClaudeResponseToOpenAI(claudeBody []byte) ([]byte, error) {
 			Type     string         `json:"type"`
 			Text     string         `json:"text,omitempty"`
 			Thinking string         `json:"thinking,omitempty"`
+			Data     string         `json:"data,omitempty"`
 			ID       string         `json:"id,omitempty"`
 			Name     string         `json:"name,omitempty"`
 			Input    jsontext.Value `json:"input,omitempty"`
@@ -296,6 +297,7 @@ func TranslateClaudeResponseToOpenAI(claudeBody []byte) ([]byte, error) {
 	var contentBuilder strings.Builder
 	var reasoningBuilder strings.Builder
 	var toolCalls []map[string]any
+	var unknownBlocks []map[string]any
 
 	for _, block := range raw.Content {
 		switch block.Type {
@@ -316,6 +318,34 @@ func TranslateClaudeResponseToOpenAI(claudeBody []byte) ([]byte, error) {
 					"arguments": argsStr,
 				},
 			})
+		case "redacted_thinking":
+			// D8-FA-1: preserve redacted_thinking data in reasoning_content
+			// so reasoning traces are not silently dropped.
+			if block.Data != "" {
+				if reasoningBuilder.Len() > 0 {
+					reasoningBuilder.WriteString("\n")
+				}
+				reasoningBuilder.WriteString("[redacted_thinking] " + block.Data)
+			}
+		default:
+			// D8-FA-1: preserve unknown content block types (server_tool_use,
+			// web_search_tool_result, etc.) as structured entries so clients
+			// that need them can still access them. Dropping them loses tool
+			// results and reasoning traces that multi-turn conversations depend on.
+			unknownBlock := map[string]any{"type": block.Type}
+			if block.ID != "" {
+				unknownBlock["id"] = block.ID
+			}
+			if block.Name != "" {
+				unknownBlock["name"] = block.Name
+			}
+			if len(block.Input) > 0 {
+				var input any
+				if json.Unmarshal(block.Input, &input) == nil {
+					unknownBlock["input"] = input
+				}
+			}
+			unknownBlocks = append(unknownBlocks, unknownBlock)
 		}
 	}
 
@@ -341,6 +371,12 @@ func TranslateClaudeResponseToOpenAI(claudeBody []byte) ([]byte, error) {
 	}
 	if len(toolCalls) > 0 {
 		msgObj["tool_calls"] = toolCalls
+	}
+	// D8-FA-1: preserve unknown content block types (server_tool_use,
+	// web_search_tool_result, etc.) so clients that need them can still
+	// access them. Without this, multi-turn conversations lose tool results.
+	if len(unknownBlocks) > 0 {
+		msgObj["claude_content_blocks"] = unknownBlocks
 	}
 
 	usage := NormalizeClaudeUsage(&OpenAIUsage{
