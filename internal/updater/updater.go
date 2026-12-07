@@ -541,17 +541,30 @@ func matchReleaseAsset(assets []releaseAsset, targetOS, targetArch string) strin
 		}
 	}
 
-	// Fallback to first non-checksum asset
+	// D9-FA-4: fallback to first non-checksum asset, but prefer assets that
+	// match the current platform. The old code took the first non-checksum
+	// asset, which could be a different platform's binary (150 MB download,
+	// wasted install cycle).
+	fallback := ""
 	for _, asset := range assets {
 		name := strings.ToLower(asset.Name)
 		if isTrayAsset(name) {
 			continue
 		}
-		if !strings.HasSuffix(name, ".sha256") && !strings.HasSuffix(name, ".md5") && !strings.HasSuffix(name, ".txt") {
-			return asset.BrowserDownloadURL
+		if strings.HasSuffix(name, ".sha256") || strings.HasSuffix(name, ".md5") || strings.HasSuffix(name, ".txt") {
+			continue
+		}
+		// Prefer an asset that matches the current GOOS/GOARCH.
+		if runtime.GOOS != "" && runtime.GOARCH != "" {
+			if strings.Contains(name, runtime.GOOS) && strings.Contains(name, runtime.GOARCH) {
+				return asset.BrowserDownloadURL
+			}
+		}
+		if fallback == "" {
+			fallback = asset.BrowserDownloadURL
 		}
 	}
-	return ""
+	return fallback
 }
 
 // isTrayAsset reports whether name belongs to the tray companion binary: the
