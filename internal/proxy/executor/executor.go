@@ -61,6 +61,8 @@ var (
 )
 
 // Register adds an executor factory for the given provider name.
+// RegisterAll() is idempotent (tests call it repeatedly), so a duplicate
+// id silently overwrites — this is by design for test ergonomics.
 func Register(provider string, fn executorFactory) {
 	registryMu.Lock()
 	defer registryMu.Unlock()
