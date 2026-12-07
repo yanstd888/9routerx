@@ -48,6 +48,7 @@ permissions:
 jobs:
   platforms:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
       # The release tag the binaries come from and the version everything is
       # published under (leading v stripped in the steps below).
@@ -147,6 +148,7 @@ jobs:
   wrapper:
     needs: platforms
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:

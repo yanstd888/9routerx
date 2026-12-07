@@ -48,6 +48,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     name: Resolve release channel
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       channel: ${{ steps.resolve.outputs.channel }}
       prerelease: ${{ steps.resolve.outputs.prerelease }}
@@ -159,6 +160,7 @@ jobs:
     name: Build release binaries
     needs: channel
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -476,6 +478,7 @@ jobs:
     name: Build and push Docker image
     needs: channel
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     environment: prod
     permissions:
       contents: read
@@ -567,6 +570,7 @@ jobs:
     name: Notify Telegram
     needs: [binaries, docker]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
