@@ -222,6 +222,14 @@ func handleBedrockClaudeStream(w http.ResponseWriter, req *Request, upstream io.
 	pr, pw := io.Pipe()
 	go func() {
 		defer pw.Close()
+		// D3-FA-3: recover from panics in bedrockStreamToSSE. Without this,
+		// a panic in the stream transform hangs the pipe reader permanently
+		// and leaks the goroutine.
+		defer func() {
+			if r := recover(); r != nil {
+				pw.CloseWithError(fmt.Errorf("bedrock stream panic: %v", r))
+			}
+		}()
 		bedrockStreamToSSE(pw, nil, req, upstream, true)
 	}()
 	return handleClaudeMessagesStream(w, req, pr)
@@ -233,6 +241,12 @@ func handleBedrockOpenAIStream(w http.ResponseWriter, req *Request, upstream io.
 	pr, pw := io.Pipe()
 	go func() {
 		defer pw.Close()
+		// D3-FA-3: recover from panics in bedrockStreamToSSE (same as Claude path).
+		defer func() {
+			if r := recover(); r != nil {
+				pw.CloseWithError(fmt.Errorf("bedrock stream panic: %v", r))
+			}
+		}()
 		bedrockStreamToSSE(pw, nil, req, upstream, false)
 	}()
 	stallReader := proxy.NewStallReaderWithContext(req.Ctx, pr, req.Config.ResolveStallTimeout(proxy.ResolveDefaultStallTimeout()), "bedrock")

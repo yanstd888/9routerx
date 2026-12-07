@@ -422,6 +422,14 @@ func qoderRewindPipe(ctx context.Context, upstream io.Closer, rewrite func(io.Wr
 	}
 	stopCancel := context.AfterFunc(ctx, func() { closePipe(ctx.Err()) })
 	go func() {
+		// D3-FA-4: recover from panics in rewrite. Without this, a panic in
+		// the rewrite function leaves the pipe writer open and the reader
+		// blocks forever.
+		defer func() {
+			if r := recover(); r != nil {
+				_ = writer.CloseWithError(fmt.Errorf("qoder rewrite panic: %v", r))
+			}
+		}()
 		_ = writer.CloseWithError(rewrite(writer))
 	}()
 	return reader, func() {
