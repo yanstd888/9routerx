@@ -78,6 +78,8 @@ Full install options (script, Windows PowerShell, Docker) are in [Install Altern
 
 9RouterX binds to loopback `127.0.0.1:20128` by default, so nothing is exposed to your network until you opt in. Client requests are authenticated against local SQLite keys (`sk-...`) by `RequireApiKey` (`internal/middleware/auth.go`); with zero keys configured every request returns `401`. Provider credentials and browser sessions are sealed at rest with `ROUTER_MASTER_KEY`, and per-key budgets, CIDR allowlists and scoped endpoint permissions constrain what each distributed key can spend or reach. Web-cookie and reverse-engineered lanes stay off (`ENABLE_WEB_EXECUTORS`) until you enable them.
 
+See [**Provider Compliance & Risk**](wiki/compliance.md) for which lane reaches a provider through an official API, a published free tier, or a browser session, and what each one puts on you.
+
 ## What Problem Does It Solve?
 
 | Problem | 9RouterX answer |
