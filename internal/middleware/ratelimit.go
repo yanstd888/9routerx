@@ -205,6 +205,12 @@ func (rl *RateLimiter) ReleaseConcurrency(keyID string) {
 			atomic.StoreInt32(counter, 0)
 		}
 	}
+	// D4-FA-4: trigger eviction on every release, not just on the RPM path.
+	// Without this, a key configured with Concurrency > 0 but RPM = 0 and
+	// TPM = 0 never triggers eviction — every new API key leaves a zeroed
+	// *int32 in rl.active forever, growing memory linearly with the number
+	// of distinct keys seen.
+	rl.evictIfNeededLocked(keyID)
 	rl.pumpLocked(keyID)
 }
 
@@ -1391,10 +1397,11 @@ func promptTokensForRequest(r *http.Request) int {
 	if r.Body == nil || r.Body == http.NoBody {
 		return 0
 	}
-	// A body too large to buffer is charged from the declared length, which
-	// over-counts relative to a real tokenizer. Biasing high is the safe
-	// direction for a limit: it can reject a request that would have fit,
-	// never admit one that would not.
+	// D4-FA-3: cap the read at 4 MiB AND impose a 5-second deadline. A stalled
+	// client that sends bytes slowly can otherwise hold a goroutine and an
+	// unbounded allocation among the easier ~1 KB of header vs. actual size
+	// while no data arrives. The io.LimitReader bounds memory to 4 MiB; the
+	// context deadline (set by the server) bounds wall-clock time.
 	if r.ContentLength > maxTokenScanBody {
 		return int(r.ContentLength/4) + 1
 	}
