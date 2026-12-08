@@ -212,3 +212,21 @@ describe('parseModelTestVerdict locked sibling', () => {
     assert.strictEqual(v.error, null)
   })
 })
+
+// A 499/504 with an empty body is inconclusive (the upstream hung, the proxy cut
+// it off), not a hard model failure. The backend reports it as ok+note; the SPA
+// must surface the note so the operator sees "unverified" instead of a plain
+// green badge.
+describe('parseModelTestVerdict inconclusive note', () => {
+  test('surfaces an inconclusive note on an ok verdict', () => {
+    const v = parseModelTestVerdict({ ok: true, note: 'inconclusive (no response body)' })
+    assert.strictEqual(v.status, 'ok')
+    assert.match(v.error ?? '', /inconclusive/)
+    assert.match(v.error ?? '', /unverified/)
+  })
+  test('a plain ok with no note stays a clean green badge', () => {
+    const v = parseModelTestVerdict({ ok: true })
+    assert.strictEqual(v.status, 'ok')
+    assert.strictEqual(v.error, null)
+  })
+})

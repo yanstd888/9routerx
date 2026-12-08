@@ -2429,11 +2429,17 @@
     // Probes take seconds; if the panel switches provider mid-flight the
     // verdict belongs to the old provider and must not be written here.
     const pid = providerId
+    // The probe endpoint is chosen by `kind`: a System One model answers on
+    // /v1/systemone and rejects a chat probe with its own 500, a media model
+    // answers on /v1/images etc. Omitting it sent every registered model down
+    // /v1/chat/completions, so systemone/media rows always errored. The row's
+    // kind is already on ModelItem; look it up so every caller is correct.
+    const kind = allAvailableModels.find((m) => m.id === modelId)?.kind
     modelTestStatuses[modelId] = 'testing'
     modelTestErrors[modelId] = null
     if (!silent) activeModelTestError = null
     try {
-      const res = await api.testModel(`${storageAlias}/${modelId}`)
+      const res = await api.testModel(`${storageAlias}/${modelId}`, kind)
       if (pid !== providerId) return
       const verdict = parseModelTestVerdict(res)
       modelTestStatuses[modelId] = verdict.status
@@ -3079,6 +3085,12 @@
   // the browser (a ~30-model provider fires 30 simultaneous fetches).
   const TEST_CONCURRENCY = 6
 
+  // A small pause between model probes. Each probe is a real completion, so a
+  // tight burst across 30+ models trips per-minute quota refusals on any
+  // provider that meters by TPM — the "test all" run then reports a wall of
+  // errors that are our pacing, not the models failing.
+  const MODEL_SWEEP_DELAY_MS = 200
+
   // Runs ids through the bounded pool, then publishes the sweep summary. A
   // run that outlives its provider panel publishes nothing: the verdicts it
   // produced belong to a provider this panel no longer shows.
@@ -3094,6 +3106,7 @@
           await testModel(ids[i], true)
           if (pid !== providerId) return
           checkAllProgress = { ...checkAllProgress, done: checkAllProgress.done + 1 }
+          await new Promise((r) => setTimeout(r, MODEL_SWEEP_DELAY_MS))
         }
       })
       await Promise.allSettled(workers)

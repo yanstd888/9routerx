@@ -381,7 +381,10 @@ func readProbeResult(rec *httptest.ResponseRecorder, kind string) testModelResul
 		return testModelResult{OK: true, Status: status, Note: "inconclusive (first token received)"}
 	}
 	if (status == 499 || status == 504) && len(bytes.TrimSpace(body)) == 0 {
-		return testModelResult{Status: status, Error: ""}
+		// The upstream hung and the proxy cut it off with nothing streamed back.
+		// That is inconclusive — the model may be fine — so report it as such
+		// instead of a hard failure the UI would paint red.
+		return testModelResult{OK: true, Status: status, Note: "inconclusive (no response body)"}
 	}
 
 	if status != http.StatusOK {
