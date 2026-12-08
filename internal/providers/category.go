@@ -185,7 +185,15 @@ func GetCatalogByCategory() map[Category][]ProviderMeta {
 				ServiceKinds: []string{"llm"},
 			},
 		}
-		for _, meta := range ProviderRegistry {
+		for key, meta := range ProviderRegistry {
+			// The registry map key is the canonical provider id. Some entries
+			// leave ID empty and were being served that way, which produced a
+			// catalog of duplicate empty ids and a Svelte each-key-duplicate
+			// error when the API-key section expanded past its initial page.
+			// Derive the id from the key so every entry has a stable key.
+			if meta.ID == "" {
+				meta.ID = key
+			}
 			catalog[meta.Category] = append(catalog[meta.Category], meta)
 		}
 		for cat := range catalog {
