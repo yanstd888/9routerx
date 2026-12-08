@@ -249,7 +249,7 @@ jobs:
           while IFS= read -r f; do
             [ -z "${f}" ] && continue
             case "${f}" in
-              *.md|*.mdx|*.svelte|*.ts|*.html|README.md) ;;
+              *.md|*.mdx|*.svelte|*.ts|*.html) ;;  # README.md covered by *.md
               *) continue ;;
             esac
             [ -f "${f}" ] || continue
