@@ -1,7 +1,7 @@
 ---
 title: 9RouterX vs 9Router
 order: 23
-section: Comparison
+section: Under the Hood
 ---
 # 9RouterX (9Router in Go) vs 9Router
 9RouterX is a Go port and evolution of 9Router. If you are deciding between

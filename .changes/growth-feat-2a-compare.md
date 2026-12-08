@@ -1,5 +1,5 @@
 ## Added
-- Wiki pages `wiki/vs-9router.md` ("9RouterX vs 9Router") and
+- Wiki pages (section `Under the Hood`, so the wiki sidebar keeps its four groups) `wiki/vs-9router.md` ("9RouterX vs 9Router") and
   `wiki/vs-litellm.md` ("9RouterX vs LiteLLM") in the quoted-AI format: a
   plain-language short answer, a feature table, dated sources, and explicit
   "When NOT to use 9RouterX" / "When to use 9RouterX" sections. Each title

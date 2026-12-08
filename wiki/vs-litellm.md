@@ -1,7 +1,7 @@
 ---
 title: 9RouterX vs LiteLLM
 order: 24
-section: Comparison
+section: Under the Hood
 ---
 # 9RouterX (9Router in Go) vs LiteLLM
 LiteLLM is a Python SDK plus a proxy server; 9RouterX is a single Go binary
