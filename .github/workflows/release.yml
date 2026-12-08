@@ -139,6 +139,15 @@ jobs:
                 echo "  ./scripts/bump-version.sh $VERSION"
                 exit 1
               fi
+              # GA-5: a PATCH release that ships a new feature is the wrong
+              # semver (a feature is a MINOR bump). WARN, not fail: the owner
+              # still decides, but the mismatch is surfaced at tag time.
+              PATCH="${VERSION##*.}"
+              if [ "$PATCH" != "0" ] && grep -rqs '^## Added' .changes/ 2>/dev/null; then
+                echo "::warning::v${VERSION} looks like a PATCH (x.y.${PATCH}) but .changes/ has '## Added' entries."
+                echo "A new user-facing feature is normally a MINOR bump (x.$(( $(echo "$VERSION" | cut -d. -f2) + 1 )).0)."
+                echo "If this is intentional, ignore; otherwise re-bump with ./scripts/bump-version.sh."
+              fi
               TAGS="latest ${VERSION%.*} $VERSION"
               ;;
           esac
