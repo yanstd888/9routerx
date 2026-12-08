@@ -3,7 +3,7 @@
   import { t } from '../../lib/i18n.svelte'
   import { notifications } from '../../lib/notifications'
   import { Download, Play, Plus, Search, Server } from 'lucide-svelte'
-  import type { ProviderConnection, ProviderNode } from '../../api/client'
+  import { api, type ProviderConnection, type ProviderNode } from '../../api/client'
   import Button from '../../lib/ui/Button.svelte'
   import { PROVIDER_CATALOG, isChatProvider } from '../../lib/providers'
   import ProviderCard from './ProviderCard.svelte'
@@ -32,8 +32,48 @@
   let searchQuery = $state('')
   let statusFilter = $state<'all' | 'connected' | 'error' | 'disabled' | 'not_connected'>('all')
   let showAllApikey = $state(false)
+  let showAllFree = $state(false)
+  let showAllOauth = $state(false)
 
   const APIKEY_INITIAL_VISIBLE = 20
+  const CATEGORY_INITIAL_VISIBLE = 20
+
+  // Test-all per category. Previously the three "Test All" buttons only fired a
+  // toast and probed nothing. This actually walks every connection in the
+  // category's providers, one at a time (so a metered upstream is not burst),
+  // and reports a pass/fail tally.
+  let testingCategory = $state<string | null>(null)
+
+  async function testAllInCategory(category: 'oauth' | 'freeTier' | 'apikey') {
+    if (testingCategory) return
+    const providerIds = new Set(
+      PROVIDER_CATALOG.filter((p) => isChatProvider(p) && !p.hidden && p.category === category).map((p) => p.id),
+    )
+    const targets = connections.filter((c) => providerIds.has(c.provider))
+    if (targets.length === 0) {
+      notifications.info(t('No connections to test in this category.'))
+      return
+    }
+    testingCategory = category
+    let pass = 0
+    let fail = 0
+    try {
+      for (const c of targets) {
+        try {
+          const res = await api.testConnection(c.id)
+          if (res.valid) pass++
+          else fail++
+        } catch {
+          fail++
+        }
+      }
+    } finally {
+      testingCategory = null
+    }
+    const msg = `${pass} passed · ${fail} failed`
+    if (fail > 0) notifications.error(msg)
+    else notifications.success(msg)
+  }
 
   // 1. Custom Providers
   let customNodes = $derived(
@@ -79,6 +119,16 @@
     showAllApikey || searchQuery.trim() !== '' || statusFilter !== 'all'
       ? apikeyProviders
       : apikeyProviders.slice(0, APIKEY_INITIAL_VISIBLE)
+  )
+  let visibleFreeTierProviders = $derived(
+    showAllFree || searchQuery.trim() !== '' || statusFilter !== 'all'
+      ? freeTierProviders
+      : freeTierProviders.slice(0, CATEGORY_INITIAL_VISIBLE)
+  )
+  let visibleOauthProviders = $derived(
+    showAllOauth || searchQuery.trim() !== '' || statusFilter !== 'all'
+      ? oauthProviders
+      : oauthProviders.slice(0, CATEGORY_INITIAL_VISIBLE)
   )
 </script>
 
@@ -147,11 +197,11 @@
     <div class="flex flex-col gap-4">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 class="text-lg sm:text-xl font-semibold leading-tight text-text-main">{t('OAuth Providers')}</h2>
-        <Button size="sm" variant="outline" class="text-xs w-full sm:w-auto text-text-muted hover:text-text-main" onclick={() => notifications.info('Testing OAuth connections...')}>
+        <Button size="sm" variant="outline" class="text-xs w-full sm:w-auto text-text-muted hover:text-text-main" onclick={() => testAllInCategory('oauth')} disabled={testingCategory !== null}>
           <Play class="w-3.5 h-3.5 mr-1 text-text-muted" />{t('Test All')}</Button>
       </div>
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
-        {#each oauthProviders as p (p.id)}
+        {#each visibleOauthProviders as p (p.id)}
           <ProviderCard
             id={p.id}
             name={p.name}
@@ -161,6 +211,15 @@
           />
         {/each}
       </div>
+      {#if !showAllOauth && !searchQuery.trim() && statusFilter === 'all' && oauthProviders.length > visibleOauthProviders.length}
+        <button
+          type="button"
+          onclick={() => (showAllOauth = true)}
+          class="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-border py-2.5 text-xs font-medium text-text-muted hover:text-brand-500 hover:border-brand-500/40 transition-colors cursor-pointer"
+        >
+          Show all {oauthProviders.length} providers
+        </button>
+      {/if}
     </div>
   {/if}
 
@@ -169,11 +228,11 @@
     <div class="flex flex-col gap-4">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 class="text-lg sm:text-xl font-semibold leading-tight text-text-main">{t('Free Tier Providers')}</h2>
-        <Button size="sm" variant="outline" class="text-xs w-full sm:w-auto text-text-muted hover:text-text-main" onclick={() => notifications.info('Testing Free Tier connections...')}>
+        <Button size="sm" variant="outline" class="text-xs w-full sm:w-auto text-text-muted hover:text-text-main" onclick={() => testAllInCategory('freeTier')} disabled={testingCategory !== null}>
           <Play class="w-3.5 h-3.5 mr-1 text-text-muted" />{t('Test All')}</Button>
       </div>
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
-        {#each freeTierProviders as p (p.id)}
+        {#each visibleFreeTierProviders as p (p.id)}
           <ProviderCard
             id={p.id}
             name={p.name}
@@ -184,6 +243,15 @@
           />
         {/each}
       </div>
+      {#if !showAllFree && !searchQuery.trim() && statusFilter === 'all' && freeTierProviders.length > visibleFreeTierProviders.length}
+        <button
+          type="button"
+          onclick={() => (showAllFree = true)}
+          class="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-border py-2.5 text-xs font-medium text-text-muted hover:text-brand-500 hover:border-brand-500/40 transition-colors cursor-pointer"
+        >
+          Show all {freeTierProviders.length} providers
+        </button>
+      {/if}
     </div>
   {/if}
 
@@ -192,7 +260,7 @@
     <div class="flex flex-col gap-4">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 class="text-lg sm:text-xl font-semibold leading-tight text-text-main">{t('API Key Providers')}</h2>
-        <Button size="sm" variant="outline" class="text-xs w-full sm:w-auto text-text-muted hover:text-text-main" onclick={() => notifications.info('Testing API Key connections...')}>
+        <Button size="sm" variant="outline" class="text-xs w-full sm:w-auto text-text-muted hover:text-text-main" onclick={() => testAllInCategory('apikey')} disabled={testingCategory !== null}>
           <Play class="w-3.5 h-3.5 mr-1 text-text-muted" />{t('Test All')}</Button>
       </div>
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
