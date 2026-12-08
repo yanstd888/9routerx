@@ -240,6 +240,24 @@ jobs:
 
           echo "changelog fragment present."
 
+          # GA-4: risk-word gate. New PUBLIC material must not lead with
+          # ban-evasion / unlimited phrasing — that is what gets a project
+          # delisted by directories and refused by AI-answer engines. Technical
+          # context (bypassing a broken gate, unlimited retention) is fine, so
+          # this only fires on the strongest marketing phrasings and only WARNs
+          # for human review rather than blocking.
+          while IFS= read -r f; do
+            [ -z "${f}" ] && continue
+            case "${f}" in
+              *.md|*.mdx|*.svelte|*.ts|*.html|README.md) ;;
+              *) continue ;;
+            esac
+            [ -f "${f}" ] || continue
+            if grep -inE '(anti-?ban|ban evasion|never hit (a )?limit|free forever|no api key needed|crack(ed)? (the )?(api|key))' "${f}"                  | grep -viE 'no claim of|without|not |never .*(unlimited|hit)|disclaim|forbidden|refus|do not|don.t|avoid|guardrail|instead of' >/dev/null; then
+              echo "::warning::${f} contains risk phrasing (anti-ban / ban-evasion / never-hit-limits / free-forever). Rewrite for the compliance page: state the lane and the user's responsibility instead."
+            fi
+          done <<< "${CHANGED}"
+
           # GA-2: hygiene guard. Generated artifacts and local scratch must not
           # ride a PR into the repo — they bloat the diff and can ship stale
           # build output. This is advisory (WARN) so a legitimate generated file
