@@ -11,6 +11,8 @@ before the model sees it, cutting 20-40% of input tokens. Three further savers
 change how the model *writes*. All four are configurable per run and from the
 dashboard.
 
+Savings are measurable, and the method is public: the [benchmark method page](https://github.com/yanstd888/9routerx/blob/main/benchmark/README.md) describes how a run is reproduced. Figures on this page are workload-dependent — measure on your own traffic.
+
 ## RTK — request-side compression
 
 RTK rewrites oversized `tool_result` content into a shorter equivalent before it
