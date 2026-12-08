@@ -240,6 +240,28 @@ jobs:
 
           echo "changelog fragment present."
 
+          # GA-2: hygiene guard. Generated artifacts and local scratch must not
+          # ride a PR into the repo — they bloat the diff and can ship stale
+          # build output. This is advisory (WARN) so a legitimate generated file
+          # can be force-added after review rather than hard-blocking a PR.
+          BANNED=0
+          while IFS= read -r f; do
+            [ -z "${f}" ] && continue
+            case "${f}" in
+              growth-findings.md|AUDIT-*-report.md|AUDIT-growth-*.md) BANNED=1; echo "::warning::local task/report file in the diff: ${f}" ;;
+              *.log|*.tmp|nohup.out) BANNED=1; echo "::warning::log/tmp artifact in the diff: ${f}" ;;
+              web/node_modules/*|node_modules/*|web/dist/*|web/build/*|_site/*|.render/*) BANNED=1; echo "::warning::build output in the diff: ${f}" ;;
+              *.png|*.jpg|*.jpeg|*.gif|*.mp4|*.webm)
+                case "${f}" in
+                  docs/*|web/public/*|site/*) ;; # tracked-by-design assets
+                  *) BANNED=1; echo "::warning::screenshot/binary asset outside a tracked asset dir: ${f}" ;;
+                esac ;;
+            esac
+          done <<< "${CHANGED}"
+          if [ "${BANNED}" -eq 1 ]; then
+            echo "::notice::hygiene: review the warned files before merge (generated artifacts and local scratch should not be committed)."
+          fi
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
