@@ -16,12 +16,15 @@ import (
 // counts is the machine-readable provider-count claim. The five categories are
 // ClassifyProvider's dashboard categories over the upstream KnownProviders map.
 type counts struct {
-	Total     int `json:"total"`
-	APIKey    int `json:"apikey"`
-	OAuth     int `json:"oauth"`
-	FreeTier  int `json:"freeTier"`
-	Free      int `json:"free"`
-	WebCookie int `json:"webCookie"`
+	Total         int `json:"total"`
+	APIKey        int `json:"apikey"`
+	OAuth         int `json:"oauth"`
+	FreeTier      int `json:"freeTier"`
+	Free          int `json:"free"`
+	WebCookie     int `json:"webCookie"`
+	FreeModels    int `json:"freeModels"`
+	FreeProviders int `json:"freeProviders"`
+	Keyless       int `json:"keyless"`
 }
 
 // collect derives every number from the upstream provider configurations through
@@ -45,6 +48,10 @@ func collect() counts {
 		}
 		c.Total++
 	}
+	// Free-model counts come from the same freemodels.go catalog the dashboard and
+	// site render, so every generated number traces to one source.
+	c.FreeModels, c.FreeProviders, c.Keyless = freeCatalogCounts()
+
 	return c
 }
 
@@ -139,4 +146,18 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+// freeCatalogCounts derives (models, providers, keyless) from the live free
+// catalog, matching what the dashboard and site display.
+func freeCatalogCounts() (models, providerCount, keyless int) {
+	seen := map[string]struct{}{}
+	for _, e := range providers.FreeCatalogEntries() {
+		models++
+		seen[e.Provider] = struct{}{}
+		if e.Regime == "keyless" {
+			keyless++
+		}
+	}
+	return models, len(seen), keyless
 }
