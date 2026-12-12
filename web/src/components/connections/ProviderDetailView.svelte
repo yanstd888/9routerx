@@ -31,6 +31,11 @@
     writeCallback,
   } from '../../lib/oauth-handoff'
   import { getModelsByProviderId, PROVIDER_ID_TO_ALIAS } from '../../lib/models'
+  import {
+    isConnectionRoundRobin,
+    stickyLimitOf,
+    withConnectionRotation,
+  } from '../../lib/providerStrategy'
   import { copyToClipboard } from '../../lib/clipboard'
   import { parseModelIds } from '../../lib/bulk-models'
   import {
@@ -956,10 +961,11 @@
         suggestedModels = []
       }
 
-      // Extract Round Robin strategy
+      // Extract Round Robin strategy. The API returns the parsed shape
+      // (connRotateStrategy), not the raw fallbackStrategy key the toggle saves.
       const strategy = settingsData?.providerStrategies?.[providerId]
-      isRoundRobin = strategy?.fallbackStrategy === 'round-robin'
-      stickyLimit = String(strategy?.stickyRoundRobinLimit ?? 3)
+      isRoundRobin = isConnectionRoundRobin(strategy)
+      stickyLimit = String(stickyLimitOf(strategy))
 
       // Extract Thinking Level
       const thinking = (settingsData as any)?.providerThinking?.[providerId]
@@ -1145,27 +1151,8 @@
     try {
       const current = settings?.providerStrategies || {}
       const updated = { ...current }
-      if (fallback === 'round-robin') {
-        // Upstream saves `Number(sticky) || 3`; the entry is merged (not
-        // replaced) so the proxy/rotate keys saved by the free-provider card
-        // survive a round-robin toggle.
-        updated[providerId] = {
-          ...(updated[providerId] || {}),
-          fallbackStrategy: 'round-robin',
-          stickyRoundRobinLimit: Number(sticky) || 3
-        }
-      } else {
-        // Keep the entry: it also carries the proxy pool / rotation keys saved
-        // by the free-provider card. Only remove what this toggle owns.
-        const entry = { ...(updated[providerId] || {}) }
-        delete entry.fallbackStrategy
-        delete entry.stickyRoundRobinLimit
-        if (Object.keys(entry).length === 0) {
-          delete updated[providerId]
-        } else {
-          updated[providerId] = entry
-        }
-      }
+      const entry = withConnectionRotation(updated[providerId], fallback === 'round-robin', sticky)
+      updated[providerId] = entry
       if (settings) settings.providerStrategies = updated
       await api.updateSettings({ providerStrategies: updated })
     } catch (err) {
@@ -1176,7 +1163,7 @@
   async function toggleRoundRobin() {
     isRoundRobin = !isRoundRobin
     if (isRoundRobin && !stickyLimit) {
-      stickyLimit = '3'
+      stickyLimit = '5'
     }
     await saveProviderStrategy(isRoundRobin ? 'round-robin' : null, stickyLimit)
   }

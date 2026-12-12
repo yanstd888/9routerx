@@ -95,27 +95,34 @@ func TestProxyPoolRotation_OnlyAppliesToNoAuthProviders(t *testing.T) {
 // begins cycling their accounts.
 func TestProxyPoolRotation_DoesNotArmConnectionRotation(t *testing.T) {
 	tests := []struct {
-		name          string
+		name string
 		settings      string
 		wantConnRot   string
+		// wantExplicit is the connection-rotation half actually stored for the
+		// provider. Round robin is the effective default now, so the invariant
+		// this table guards is that pool rotation never fills this field.
+		wantExplicit  string
 		wantPoolCount int
 	}{
 		{
-			name:          "pool rotation alone leaves connection rotation off",
+			name:          "pool rotation alone leaves connection rotation explicit-off",
 			settings:      `{"providerStrategies":{"opencode":{"rotateStrategy":"round-robin"}}}`,
-			wantConnRot:   "",
+			wantConnRot:   "round-robin",
+			wantExplicit:  "",
 			wantPoolCount: 1,
 		},
 		{
 			name:          "the two rotations are independent",
 			settings:      `{"providerStrategies":{"opencode":{"rotateStrategy":"round-robin","fallbackStrategy":"round-robin","stickyRoundRobinLimit":3}}}`,
 			wantConnRot:   "round-robin",
+			wantExplicit:  "round-robin",
 			wantPoolCount: 1,
 		},
 		{
 			name:          "connection rotation alone leaves pool rotation off",
 			settings:      `{"providerStrategies":{"opencode":{"fallbackStrategy":"round-robin","stickyRoundRobinLimit":3}}}`,
 			wantConnRot:   "round-robin",
+			wantExplicit:  "round-robin",
 			wantPoolCount: 0,
 		},
 	}
@@ -137,6 +144,9 @@ func TestProxyPoolRotation_DoesNotArmConnectionRotation(t *testing.T) {
 			strat := connRotationStrategy(s, "opencode")
 			if strat.RotateStrategy != tt.wantConnRot {
 				t.Errorf("connection rotation = %q, want %q", strat.RotateStrategy, tt.wantConnRot)
+			}
+			if strat.ConnRotateStrategy != tt.wantExplicit {
+				t.Errorf("explicit connection rotation = %q, want %q (pool rotation must not fill it)", strat.ConnRotateStrategy, tt.wantExplicit)
 			}
 
 			poolCount := 0

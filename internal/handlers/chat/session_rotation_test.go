@@ -115,6 +115,7 @@ func TestGetBestConnection_NonSessionTrafficFallsThrough(t *testing.T) {
 
 	if err := repo.SetProviderStrategy("codex", db.ProviderStrategy{
 		RotateStrategy: "round-robin",
+		StickyLimit:    1,
 	}); err != nil {
 		t.Fatalf("SetProviderStrategy: %v", err)
 	}

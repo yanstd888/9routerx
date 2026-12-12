@@ -96,26 +96,26 @@ func TestConnRotationStrategy_MapsStickyRoundRobin(t *testing.T) {
 	}
 }
 
-// TestConnRotationStrategy_StickyDefaultThree pins R-4: upstream defaults the
-// connection round-robin sticky limit to 3 (auth.js:159), not 1. An operator
-// who never typed a value must not get a limit of 1, which pins a single
-// account for every request.
-func TestConnRotationStrategy_StickyDefaultThree(t *testing.T) {
+// TestConnRotationStrategy_StickyDefaultFive pins the connection round-robin
+// sticky limit default to 5: an operator who never typed a value keeps an
+// account for five turns (prompt-cache friendly), never a limit of 1 that pins
+// one account forever by accident.
+func TestConnRotationStrategy_StickyDefaultFive(t *testing.T) {
 	settings := &db.SettingsData{FallbackStrategy: "sticky-round-robin"}
 	strat := connRotationStrategy(settings, "openai")
-	if strat.StickyLimit != 3 {
-		t.Errorf("StickyLimit = %d, want the upstream default 3", strat.StickyLimit)
+	if strat.StickyLimit != 5 {
+		t.Errorf("StickyLimit = %d, want the default 5", strat.StickyLimit)
 	}
 }
 
 // TestConnRotationStrategy_SavedLimitWins pins that an explicit operator value
-// is authoritative over the default: aligning the default to 3 must not
-// override a saved 5.
+// is authoritative over the default: aligning the default to 5 must not
+// override a saved 3.
 func TestConnRotationStrategy_SavedLimitWins(t *testing.T) {
-	settings := &db.SettingsData{FallbackStrategy: "sticky-round-robin", StickyRoundRobinLimit: 5}
+	settings := &db.SettingsData{FallbackStrategy: "sticky-round-robin", StickyRoundRobinLimit: 3}
 	strat := connRotationStrategy(settings, "openai")
-	if strat.StickyLimit != 5 {
-		t.Errorf("StickyLimit = %d, want the saved 5", strat.StickyLimit)
+	if strat.StickyLimit != 3 {
+		t.Errorf("StickyLimit = %d, want the saved 3", strat.StickyLimit)
 	}
 }
 

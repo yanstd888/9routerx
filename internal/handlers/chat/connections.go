@@ -227,12 +227,24 @@ func connRotationStrategy(settings *db.SettingsData, provider string) db.Provide
 			}
 		}
 	}
+	// Round robin is the default for every provider, including custom ones: a
+	// multi-account provider that silently serves in priority order leaves the
+	// other accounts idle. An explicit strategy still wins, including
+	// "fill-first"/"none" (the dashboard writes "fill-first" when the toggle is
+	// turned off).
+	if strat.RotateStrategy == "" {
+		strat.RotateStrategy = "round-robin"
+		if strat.StickyLimit <= 0 {
+			strat.StickyLimit = defaultStickyRoundRobinLimit
+		}
+	}
 	return strat
 }
 
-// defaultStickyRoundRobinLimit is the sticky limit upstream applies when the
-// operator never set one.
-const defaultStickyRoundRobinLimit = 3
+// defaultStickyRoundRobinLimit is the sticky limit applied when the operator
+// never set one. Five keeps an account for five turns (prompt-cache friendly)
+// before rotation moves on.
+const defaultStickyRoundRobinLimit = 5
 
 // proxyPoolCounterpart returns the provider that shares a pool with this one
 // upstream (cline and clinepass are the same upstream account pool), so an
@@ -1335,7 +1347,7 @@ func (h *ChatHandler) applyConnectionStrategy(conns []*models.ProviderConnection
 	case "round-robin", "roundrobin", "sticky", "sticky-round-robin":
 		stickyLimit := strat.StickyLimit
 		if stickyLimit <= 0 {
-			stickyLimit = 1
+			stickyLimit = defaultStickyRoundRobinLimit
 		}
 		ttlSeconds := 0
 		if strat.StickyMode == "ttl" && strat.StickyTTLSeconds > 0 {
