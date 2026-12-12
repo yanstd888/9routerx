@@ -19,7 +19,7 @@ func TestGeminiStream_TranslatesScanStreamPayloads(t *testing.T) {
 	b.WriteString("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\" world\"}],\"role\":\"model\"},\"finishReason\":\"STOP\"}]}\n\n")
 
 	rec := httptest.NewRecorder()
-	if err := geminiStream(rec, strings.NewReader(b.String()), context.Background()); err != nil {
+	if err := geminiStream(rec, strings.NewReader(b.String()), context.Background(), nil); err != nil {
 		t.Fatalf("geminiStream: %v", err)
 	}
 
