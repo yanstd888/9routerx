@@ -603,6 +603,23 @@ func keysString(m map[string]bool) string {
 	return strings.Join(slices.Sorted(maps.Keys(m)), ",")
 }
 
+// preOutputQuotaBody words the terminal billing-quota refusal with the
+// upstream's structured code, so the account earns the quota cooldown
+// instead of a generic rate-limit lock.
+func preOutputQuotaBody(code, message string) []byte {
+	body, err := json.Marshal(map[string]any{
+		"error": map[string]any{
+			"message": message,
+			"type":    code,
+			"code":    code,
+		},
+	})
+	if err != nil {
+		return upstreamErrorBody(message)
+	}
+	return body
+}
+
 // upstreamErrorBody renders the terminal error a combo answers with when no
 // member could serve the turn.
 //
@@ -1044,9 +1061,11 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 				if timeoutGate != nil && timeoutGate.timedOut() && ctx.Err() == nil {
 					fwdErr = context.DeadlineExceeded
 				}
-				if streamPeeker != nil && fwdErr == nil {
+				if streamPeeker != nil {
 					if finishErr := streamPeeker.Finish(); finishErr != nil {
-						fwdErr = finishErr
+						if fwdErr == nil || errors.Is(finishErr, internalproxy.ErrStreamingInbandError) {
+							fwdErr = finishErr
+						}
 					}
 				}
 				RecordAttemptFromContext(ctx, connID, connObjName(picked), modelInfo.Provider, modelInfo.Model, 0, fwdErr, time.Since(attemptStart).Milliseconds())
@@ -1076,6 +1095,42 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 					if timeoutGate != nil && timeoutGate.timedOut() && ctx.Err() == nil {
 						log.Warn("combo", "model response timeout, falling back to next model", "provider", modelInfo.Provider, "model", modelInfo.Model)
 						lastErr = comboTimeoutError()
+						break
+					}
+					if errors.Is(fwdErr, internalproxy.ErrStreamingPreOutputQuota) {
+						// A 200 stream whose first frame is a structured
+						// billing-quota code is credential-scoped: the
+						// stream was never committed, so the failure is
+						// reversible. Park the sick account for the quota
+						// cooldown and rotate to the next combo member
+						// instead of stopping the chain.
+						log.Warn("combo", "pre-output billing-quota error, rotating to next member", "provider", modelInfo.Provider, "model", modelInfo.Model, "conn", connID)
+						code := "insufficient_quota"
+						var quotaErr *internalproxy.PreOutputQuotaError
+						if errors.As(fwdErr, &quotaErr) && quotaErr.Code != "" {
+							code = quotaErr.Code
+						}
+						ue := &upstreamError{StatusCode: http.StatusTooManyRequests, Body: preOutputQuotaBody(code, fwdErr.Error())}
+						h.comboLockRetryable(ctx, &excludeIDs, connID, modelInfo.Provider, modelInfo.Model, ue)
+						retry.note(ue)
+						lastErr = ue
+						break
+					}
+					if errors.Is(fwdErr, internalproxy.ErrStreamingInbandError) {
+						// A provider-injected in-band error is an explicit
+						// failure signal. The peeker already committed the
+						// error frame to the client, so stop the chain and
+						// do not fail over to the next combo member.
+						log.Warn("combo", "in-band upstream error, stopping chain, no failover", "provider", modelInfo.Provider, "model", modelInfo.Model, "conn", connID)
+						var ue *upstreamError
+						if !errors.As(fwdErr, &ue) {
+							ue = &upstreamError{StatusCode: http.StatusBadGateway, Body: upstreamErrorBody(fwdErr.Error())}
+						}
+						if providers.RetryableStatusCodes[ue.StatusCode] {
+							h.comboLockRetryable(ctx, &excludeIDs, connID, modelInfo.Provider, modelInfo.Model, ue)
+						}
+						retry.note(ue)
+						lastErr = ue
 						break
 					}
 					if errors.Is(fwdErr, internalproxy.ErrStreamingZeroContent) {
@@ -1478,9 +1533,11 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 				if timeoutGate != nil && timeoutGate.timedOut() && ctx.Err() == nil {
 					fwdErr = context.DeadlineExceeded
 				}
-				if streamPeeker != nil && fwdErr == nil {
+				if streamPeeker != nil {
 					if finishErr := streamPeeker.Finish(); finishErr != nil {
-						fwdErr = finishErr
+						if fwdErr == nil || errors.Is(finishErr, internalproxy.ErrStreamingInbandError) {
+							fwdErr = finishErr
+						}
 					}
 				}
 				RecordAttemptFromContext(ctx, connID, connObjName(picked), modelInfo.Provider, modelInfo.Model, 0, fwdErr, time.Since(attemptStart).Milliseconds())
@@ -1510,6 +1567,42 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 					if timeoutGate != nil && timeoutGate.timedOut() && ctx.Err() == nil {
 						log.Warn("combo", "model response timeout, falling back to next model", "provider", modelInfo.Provider, "model", modelInfo.Model)
 						lastErr = comboTimeoutError()
+						break
+					}
+					if errors.Is(fwdErr, internalproxy.ErrStreamingPreOutputQuota) {
+						// A 200 stream whose first frame is a structured
+						// billing-quota code is credential-scoped: the
+						// stream was never committed, so the failure is
+						// reversible. Park the sick account for the quota
+						// cooldown and rotate to the next combo member
+						// instead of stopping the chain.
+						log.Warn("combo", "pre-output billing-quota error, rotating to next member", "provider", modelInfo.Provider, "model", modelInfo.Model, "conn", connID)
+						code := "insufficient_quota"
+						var quotaErr *internalproxy.PreOutputQuotaError
+						if errors.As(fwdErr, &quotaErr) && quotaErr.Code != "" {
+							code = quotaErr.Code
+						}
+						ue := &upstreamError{StatusCode: http.StatusTooManyRequests, Body: preOutputQuotaBody(code, fwdErr.Error())}
+						h.comboLockRetryable(ctx, &excludeIDs, connID, modelInfo.Provider, modelInfo.Model, ue)
+						retry.note(ue)
+						lastErr = ue
+						break
+					}
+					if errors.Is(fwdErr, internalproxy.ErrStreamingInbandError) {
+						// A provider-injected in-band error is an explicit
+						// failure signal. The peeker already committed the
+						// error frame to the client, so stop the chain and
+						// do not fail over to the next combo member.
+						log.Warn("combo", "in-band upstream error, stopping chain, no failover", "provider", modelInfo.Provider, "model", modelInfo.Model, "conn", connID)
+						var ue *upstreamError
+						if !errors.As(fwdErr, &ue) {
+							ue = &upstreamError{StatusCode: http.StatusBadGateway, Body: upstreamErrorBody(fwdErr.Error())}
+						}
+						if providers.RetryableStatusCodes[ue.StatusCode] {
+							h.comboLockRetryable(ctx, &excludeIDs, connID, modelInfo.Provider, modelInfo.Model, ue)
+						}
+						retry.note(ue)
+						lastErr = ue
 						break
 					}
 					if errors.Is(fwdErr, internalproxy.ErrStreamingZeroContent) {
