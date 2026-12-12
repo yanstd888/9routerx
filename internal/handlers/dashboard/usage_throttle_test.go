@@ -66,15 +66,23 @@ func (h *hitRecorder) count(label string) int {
 	return n
 }
 
-// fastQuotaGate swaps the production gate for a test-sized one and restores it
-// afterwards. The gate is process-wide on purpose — that is what bounds a burst
-// spanning several connections — so tests asserting on it must not run in
-// parallel with each other.
+// fastQuotaGate swaps the per-provider gate factory for a test-sized one and
+// restores it afterwards. The gates are shared per provider on purpose — that
+// is what bounds a burst spanning several accounts of one upstream — so tests
+// asserting on them must not run in parallel with each other.
 func fastQuotaGate(t *testing.T) {
 	t.Helper()
-	prev := quotaFetchGate
-	quotaFetchGate = fetchgate.New(usageFetchGap, 0)
-	t.Cleanup(func() { quotaFetchGate = prev })
+	prev := newQuotaGate
+	newQuotaGate = func() *fetchgate.Gate { return fetchgate.New(usageFetchGap, 0) }
+	quotaGateMu.Lock()
+	quotaGates = map[string]*fetchgate.Gate{}
+	quotaGateMu.Unlock()
+	t.Cleanup(func() {
+		newQuotaGate = prev
+		quotaGateMu.Lock()
+		quotaGates = map[string]*fetchgate.Gate{}
+		quotaGateMu.Unlock()
+	})
 }
 
 // assertSpaced fails when the reads were not paced — the exact shape that got
@@ -247,7 +255,7 @@ func TestHandleGetConnectionUsage_QueuedClientGoneFetchesNothing(t *testing.T) {
 	router := setupTestRouter(repo)
 
 	// Occupy the gate so the next request has to queue behind it.
-	if err := quotaFetchGate.Acquire(t.Context()); err != nil {
+	if err := quotaGateFor("antigravity").Acquire(t.Context()); err != nil {
 		t.Fatalf("occupy gate: %v", err)
 	}
 
@@ -293,4 +301,36 @@ func fireConcurrentUsageReads(t *testing.T, router chi.Router, ids []string) map
 	}
 	wg.Wait()
 	return codes
+}
+
+// The anti-fleet pacing is per upstream: a read for one provider must not wait
+// behind another provider's reserved slot. On an installation with hundreds of
+// connections a single global gate turned one tracker refresh into a
+// multi-minute queue.
+func TestQuotaGateIsPerProvider(t *testing.T) {
+	prev := newQuotaGate
+	newQuotaGate = func() *fetchgate.Gate { return fetchgate.New(time.Hour, 0) }
+	quotaGateMu.Lock()
+	quotaGates = map[string]*fetchgate.Gate{}
+	quotaGateMu.Unlock()
+	t.Cleanup(func() {
+		newQuotaGate = prev
+		quotaGateMu.Lock()
+		quotaGates = map[string]*fetchgate.Gate{}
+		quotaGateMu.Unlock()
+	})
+
+	if err := quotaGateFor("provider-a").Acquire(t.Context()); err != nil {
+		t.Fatalf("first read: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if err := quotaGateFor("provider-b").Acquire(ctx); err != nil {
+		t.Fatalf("provider-b waited behind provider-a: %v", err)
+	}
+	ctxSame, cancelSame := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancelSame()
+	if err := quotaGateFor("provider-a").Acquire(ctxSame); err == nil {
+		t.Error("two reads for the same provider were not paced")
+	}
 }
