@@ -386,11 +386,48 @@ func GetQuotaCooldown(backoffLevel int) int {
 	return min(cooldown, BackoffConfig.MaxMs)
 }
 
+// ErrorKind names what kind of upstream failure occurred. It is the routing
+// verb: each kind maps to one decision about whether to retry the same target,
+// advance the chain, or surface the error to the client. The vocabulary
+// mirrors 9router-go's errclass.Kind so a classification compares directly.
+type ErrorKind string
+
+const (
+	KindUnknown          ErrorKind = ""
+	KindAuth             ErrorKind = "auth"
+	KindRateLimit        ErrorKind = "rate_limit"
+	KindQuotaExhausted   ErrorKind = "quota_exhausted"
+	KindUpstream         ErrorKind = "upstream"
+	KindTimeout          ErrorKind = "timeout"
+	KindBadRequest       ErrorKind = "bad_request"
+	KindContextWindow    ErrorKind = "context_window"
+	KindContentFilter    ErrorKind = "content_filter"
+	KindModelUnavailable ErrorKind = "model_unavailable"
+)
+
+// ErrorScope names the narrowest resource a failure implicates. Cooldowns and
+// health signals use it to avoid disabling healthy siblings: an account-scoped
+// 429 says nothing about the model, and a model-scoped 404 says nothing about
+// the credential.
+type ErrorScope string
+
+const (
+	ScopeRequest  ErrorScope = "request"
+	ScopeModel    ErrorScope = "model"
+	ScopeAccount  ErrorScope = "account"
+	ScopeProvider ErrorScope = "provider"
+)
+
 // ErrorClassification holds the result of ClassifyError.
 type ErrorClassification struct {
 	ShouldFallback  bool
 	CooldownMs      int
 	NewBackoffLevel int // only meaningful when the matched rule has Backoff=true
+	// Kind and Scope are the routing vocabulary: what failed and the narrowest
+	// resource it implicates. They are additive to the cooldown verdict and do
+	// not change ShouldFallback.
+	Kind  ErrorKind
+	Scope ErrorScope
 }
 
 // ClassifyError classifies an upstream error by matching text and status against ErrorRules.
@@ -418,35 +455,45 @@ func ClassifyErrorForProvider(statusCode int, errorText string, backoffLevel int
 			if rule.Provider != "" && rule.Provider != provider {
 				continue
 			}
+			kind, scope := kindForRule(rule, statusCode, lowerError)
 			if rule.Backoff {
 				newLevel := min(backoffLevel+1, BackoffConfig.MaxLevel)
 				return ErrorClassification{
 					ShouldFallback:  true,
 					CooldownMs:      GetQuotaCooldown(newLevel),
 					NewBackoffLevel: newLevel,
+					Kind:            kind,
+					Scope:           scope,
 				}
 			}
 			return ErrorClassification{
 				ShouldFallback:  true,
 				CooldownMs:      rule.CooldownMs,
 				NewBackoffLevel: backoffLevel,
+				Kind:            kind,
+				Scope:           scope,
 			}
 		}
 
 		// Status-based match
 		if rule.Status != 0 && rule.Status == statusCode {
+			kind, scope := kindForRule(rule, statusCode, "")
 			if rule.Backoff {
 				newLevel := min(backoffLevel+1, BackoffConfig.MaxLevel)
 				return ErrorClassification{
 					ShouldFallback:  true,
 					CooldownMs:      GetQuotaCooldown(newLevel),
 					NewBackoffLevel: newLevel,
+					Kind:            kind,
+					Scope:           scope,
 				}
 			}
 			return ErrorClassification{
 				ShouldFallback:  true,
 				CooldownMs:      rule.CooldownMs,
 				NewBackoffLevel: backoffLevel,
+				Kind:            kind,
+				Scope:           scope,
 			}
 		}
 	}
@@ -455,7 +502,15 @@ func ClassifyErrorForProvider(statusCode int, errorText string, backoffLevel int
 	// so the account must not be cooled down. Account-scoped statuses keep
 	// their rules above (401/402/403/404/429 + quota/capacity text rules).
 	if statusCode >= 400 && statusCode < 500 && statusCode != 401 && statusCode != 402 && statusCode != 403 && statusCode != 429 {
-		return ErrorClassification{ShouldFallback: false}
+		// The body may still name a condition the cooldown table does not
+		// carry (a dead credential behind a 400 wrapper is the common one).
+		// The kind is reported for routing, but ShouldFallback keeps the
+		// existing contract: an unmatched request-scoped 4xx cools nothing.
+		kind, scope := KindBadRequest, ScopeRequest
+		if k, s, ok := kindFromText(lowerError); ok {
+			kind, scope = k, s
+		}
+		return ErrorClassification{Kind: kind, Scope: scope}
 	}
 
 	// Default: transient cooldown for any unmatched error
@@ -463,5 +518,157 @@ func ClassifyErrorForProvider(statusCode int, errorText string, backoffLevel int
 		ShouldFallback:  true,
 		CooldownMs:      TransientCooldownMs,
 		NewBackoffLevel: backoffLevel,
+		Kind:            KindUpstream,
+		Scope:           ScopeProvider,
 	}
+}
+
+// kindForRule derives the routing vocabulary for a matched rule. The text
+// verdict wins when the body names a more specific condition than the rule's
+// cooldown shape (a 429 whose body says the context length was exceeded is a
+// model problem, not a throttle); then the matched status, then the rule's own
+// semantics decide.
+func kindForRule(rule ErrorRule, statusCode int, lowerError string) (ErrorKind, ErrorScope) {
+	if kind, scope, ok := kindFromText(lowerError); ok {
+		return kind, scope
+	}
+	switch {
+	case rule.Status == 401 || rule.Status == 402 || rule.Status == 403:
+		return KindAuth, ScopeAccount
+	case rule.Status == 404:
+		return KindModelUnavailable, ScopeModel
+	case rule.Status == 408 || rule.Status == 504:
+		return KindTimeout, ScopeProvider
+	case rule.Status == 429:
+		return KindRateLimit, ScopeAccount
+	case rule.Status >= 500:
+		return KindUpstream, ScopeProvider
+	case rule.Status >= 400:
+		return KindBadRequest, ScopeRequest
+	}
+	if rule.Quota {
+		return KindQuotaExhausted, ScopeAccount
+	}
+	if rule.Backoff {
+		// Capacity/overload wording is a provider fault, not a throttle: the
+		// same Backoff shape covers both, but only one is fixed by waiting.
+		if containsAny(lowerError, []string{"overloaded", "capacity", "temporarily unavailable"}) {
+			return KindUpstream, ScopeProvider
+		}
+		return KindRateLimit, ScopeAccount
+	}
+	return KindUnknown, ""
+}
+
+// kindFromText reads the provider's own prose for the conditions that change
+// the routing decision, most specific reading first (the same order as
+// 9router-go's errclass.classifyMessage).
+func kindFromText(lower string) (ErrorKind, ErrorScope, bool) {
+	if lower == "" {
+		return KindUnknown, "", false
+	}
+	switch {
+	case looksLikeContextWindowPhrases(lower):
+		return KindContextWindow, ScopeModel, true
+	case containsAny(lower, contentFilterPhrases):
+		return KindContentFilter, ScopeRequest, true
+	case containsAny(lower, authPhrases):
+		return KindAuth, ScopeAccount, true
+	case LooksLikeQuotaExhausted(lower):
+		return KindQuotaExhausted, ScopeAccount, true
+	case LooksLikeRateLimited(lower):
+		return KindRateLimit, ScopeAccount, true
+	}
+	return KindUnknown, "", false
+}
+
+// looksLikeContextWindowPhrases applies the reference exclusions first: a
+// throttle that mentions token counts, or an unrelated "string too long"
+// validation error, must not read as a context overflow.
+func looksLikeContextWindowPhrases(lower string) bool {
+	if containsAny(lower, contextWindowExclusions) {
+		return false
+	}
+	if strings.Contains(lower, "invalid 'user'") && strings.Contains(lower, "string too long") {
+		return false
+	}
+	if containsAny(lower, rateLimitNotContextPhrases) {
+		return false
+	}
+	return containsAny(lower, contextWindowPhrases)
+}
+
+// The phrase tables are the 9router-go errclass tables: lowercase substrings
+// providers use to name each condition outright. Prose that merely mentions a
+// topic (an answer quoting "rate limit") is not consulted here — only error
+// bodies reach this classifier.
+var (
+	contextWindowPhrases = []string{
+		"context_length_exceeded",
+		"context length exceeded",
+		"exceed context limit",
+		"exceeds the context window",
+		"exceeds context window",
+		"this model's maximum context length is",
+		"model's maximum context limit",
+		"maximum context length",
+		"is longer than the model's context length",
+		"input tokens exceed the configured limit",
+		"`inputs` tokens + `max_new_tokens` must be",
+		"exceeds the available context size",
+		"exceeds the maximum number of tokens allowed",
+		"prompt is too long",
+		"prompt: length",
+		"input is too long",
+		"too many input tokens",
+		"too many tokens",
+		"request payload size exceeds",
+		"string too long. expected a string with maximum length",
+		"input length and `max_tokens` exceed context limit",
+	}
+	// contextWindowExclusions prevent unrelated "too long" validation errors
+	// (for example an oversized `user` field) from being classified as context
+	// overflow.
+	contextWindowExclusions = []string{"string_above_max_length"}
+	// rateLimitNotContextPhrases are throttling messages that mention token
+	// counts to name the limit. A rate limit is never a context overflow.
+	rateLimitNotContextPhrases = []string{
+		"rate limit", "rate_limit", "per min", "per minute", "per second", "per hour",
+	}
+	contentFilterPhrases = []string{
+		"content_policy_violation",
+		"content_filter_policy",
+		"responsibleaipolicyviolation",
+		"content management policy",
+		"your task failed as a result of our safety system",
+		"your request was rejected as a result of our safety system",
+		"request was rejected as a result of the safety system",
+		"violating our usage policy",
+		"content filtering policy",
+		"the response was blocked",
+		"output blocked by content filtering policy",
+		"blocked by content filter",
+		"prohibited_content",
+	}
+	authPhrases = []string{
+		"authentication failed",
+		"authentication error",
+		"invalid api key",
+		"invalid api token",
+		"invalid token",
+		"incorrect api key",
+		"unauthorized",
+		"invalid x-api-key",
+		"api key not valid",
+		"invalid authentication",
+	}
+)
+
+func containsAny(s string, needles []string) bool {
+	for _, n := range needles {
+		if strings.Contains(s, n) {
+			return true
+		}
+	}
+	return false
 }
