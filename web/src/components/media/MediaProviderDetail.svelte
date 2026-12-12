@@ -7,6 +7,11 @@
   import { emailPrivacy, formatEmailLabel } from '../../lib/privacy'
   import { copyToClipboard } from '../../lib/clipboard'
   import { getModelKind, getModelsByProviderId, PROVIDER_ID_TO_ALIAS } from '../../lib/models'
+  import {
+    isConnectionRoundRobin,
+    stickyLimitOf,
+    withConnectionRotation,
+  } from '../../lib/providerStrategy'
   import { parseCustomModelsResponse, subscribeCustomModelsChanged } from '../../lib/customModels'
   import type { ProviderCatalogItem } from '../../lib/providers'
   import Badge from '../../lib/ui/Badge.svelte'
@@ -63,12 +68,12 @@
 
   // Strategy & Round Robin
   let isRoundRobin = $state(false)
-  let stickyLimit = $state('1')
+  let stickyLimit = $state('5')
 
   $effect(() => {
     const strategy = settings?.providerStrategies?.[provider.id]
-    isRoundRobin = strategy?.fallbackStrategy === 'round-robin'
-    stickyLimit = String(strategy?.stickyRoundRobinLimit ?? 1)
+    isRoundRobin = isConnectionRoundRobin(strategy)
+    stickyLimit = String(stickyLimitOf(strategy))
   })
 
   async function toggleRoundRobin() {
@@ -76,11 +81,7 @@
     const current = settings?.providerStrategies || {}
     const updated = {
       ...current,
-      [provider.id]: {
-        ...(current[provider.id] || {}),
-        fallbackStrategy: isRoundRobin ? 'round-robin' : 'priority',
-        stickyRoundRobinLimit: Number(stickyLimit) || 1
-      }
+      [provider.id]: withConnectionRotation(current[provider.id], isRoundRobin, stickyLimit)
     }
     try {
       await api.updateSettings({ providerStrategies: updated })
@@ -95,11 +96,7 @@
     const current = settings?.providerStrategies || {}
     const updated = {
       ...current,
-      [provider.id]: {
-        ...(current[provider.id] || {}),
-        fallbackStrategy: 'round-robin',
-        stickyRoundRobinLimit: Number(stickyLimit) || 1
-      }
+      [provider.id]: withConnectionRotation(current[provider.id], true, stickyLimit)
     }
     try {
       await api.updateSettings({ providerStrategies: updated })
