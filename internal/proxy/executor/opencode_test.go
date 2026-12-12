@@ -283,8 +283,8 @@ func TestForwardOpencode(t *testing.T) {
 		if r.Header.Get("x-opencode-client") != "cli" {
 			t.Errorf("expected cli client header, got %s", r.Header.Get("x-opencode-client"))
 		}
-		if r.Header.Get("x-opencode-project") != "global" {
-			t.Errorf("expected x-opencode-project global like upstream, got %s", r.Header.Get("x-opencode-project"))
+		if got, want := r.Header.Get("x-opencode-project"), proxy.OpenCodeProjectID(); got != want {
+			t.Errorf("x-opencode-project = %q, want the per-installation id %q (never the shared global bucket)", got, want)
 		}
 		if !strings.HasPrefix(r.Header.Get("x-opencode-session"), "ses_") {
 			t.Errorf("expected ses_ prefix on x-opencode-session, got %s", r.Header.Get("x-opencode-session"))

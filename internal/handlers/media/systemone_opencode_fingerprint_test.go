@@ -9,6 +9,7 @@ import (
 
 	"9routerx/proxy/internal/db"
 	"9routerx/proxy/internal/handlerutil"
+	"9routerx/proxy/internal/proxy"
 )
 
 // A probe of an opencode free-tier systemone model (kind=systemone, e.g.
@@ -75,8 +76,8 @@ func TestForwardSystemoneOpencodeSendsFullSessionFingerprint(t *testing.T) {
 			t.Errorf("%s = %q, want the same value as x-opencode-session %q (live gate refuses 403 when they disagree)", k, got[k], got["x-opencode-session"])
 		}
 	}
-	if got["x-opencode-project"] != "global" {
-		t.Errorf("x-opencode-project = %q, want \"global\" (upstream default)", got["x-opencode-project"])
+	if got["x-opencode-project"] != proxy.OpenCodeProjectID() {
+		t.Errorf("x-opencode-project = %q, want the per-installation id %q (never the shared global bucket)", got["x-opencode-project"], proxy.OpenCodeProjectID())
 	}
 	if got["b3"] == "" {
 		t.Error("b3: expected a trace id, got empty")
