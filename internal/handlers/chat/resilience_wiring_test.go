@@ -2,6 +2,7 @@
 package chat
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"9routerx/proxy/internal/db"
+	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/promptcache"
 	"9routerx/proxy/internal/providers"
 	"9routerx/proxy/internal/resilience"
@@ -107,7 +109,7 @@ func TestResilienceBreakerOpensAfterProviderFailures(t *testing.T) {
 
 	// Three provider-level failures open the breaker.
 	for range 3 {
-		h.resilienceReport(provider, cfg, http.StatusBadGateway)
+		h.resilienceReport(context.Background(), provider, cfg, http.StatusBadGateway)
 	}
 	if _, ok := h.resilienceAdmit(t.Context(), provider, cfg); ok {
 		t.Fatal("resilienceAdmit passed after the breaker opened")
@@ -133,7 +135,7 @@ func TestResilienceIgnoresAccountAndRequestFailures(t *testing.T) {
 		http.StatusNotFound,
 	} {
 		for range 5 {
-			h.resilienceReport(provider, cfg, status)
+			h.resilienceReport(context.Background(), provider, cfg, status)
 		}
 	}
 	if _, ok := h.resilienceAdmit(t.Context(), provider, cfg); !ok {
@@ -149,8 +151,8 @@ func TestResilienceSuccessClosesBreaker(t *testing.T) {
 	}, resilience.SemaphoreOptions{MaxConcurrency: 4, Timeout: 2 * time.Second})
 	cfg := resilienceTestConfig()
 
-	h.resilienceReport(provider, cfg, http.StatusBadGateway)
-	h.resilienceReport(provider, cfg, http.StatusBadGateway)
+	h.resilienceReport(context.Background(), provider, cfg, http.StatusBadGateway)
+	h.resilienceReport(context.Background(), provider, cfg, http.StatusBadGateway)
 	if _, ok := h.resilienceAdmit(t.Context(), provider, cfg); ok {
 		t.Fatal("breaker did not open after the threshold")
 	}
@@ -158,7 +160,7 @@ func TestResilienceSuccessClosesBreaker(t *testing.T) {
 	// itself close an OPEN breaker: recovery goes through the probe that
 	// Allow() admits after the reset timeout, so that a provider answering a
 	// single stray 200 cannot be treated as healthy again.
-	h.resilienceReport(provider, cfg, http.StatusOK)
+	h.resilienceReport(context.Background(), provider, cfg, http.StatusOK)
 	if st := h.Resilience.BreakerStatus(provider); st.State != resilience.StateOpen {
 		t.Errorf("breaker state = %s, want OPEN (a stray success must not close it)", st.State)
 	}
@@ -177,8 +179,8 @@ func TestResilienceTransportFailureCounts(t *testing.T) {
 
 	// A status of 0 means no response was produced, which counts for the
 	// breaker exactly as a 503 does: the provider did not answer.
-	h.resilienceReport(provider, cfg, 0)
-	h.resilienceReport(provider, cfg, 0)
+	h.resilienceReport(context.Background(), provider, cfg, 0)
+	h.resilienceReport(context.Background(), provider, cfg, 0)
 	if _, ok := h.resilienceAdmit(t.Context(), provider, cfg); ok {
 		t.Fatal("transport failures did not open the breaker")
 	}
@@ -243,7 +245,7 @@ func TestResilienceDashboardStatuses(t *testing.T) {
 		ResetTimeout:     time.Minute,
 	}, resilience.SemaphoreOptions{})
 	cfg := resilienceTestConfig()
-	h.resilienceReport(provider, cfg, http.StatusInternalServerError)
+	h.resilienceReport(context.Background(), provider, cfg, http.StatusInternalServerError)
 
 	breakers, gates := h.Resilience.Statuses()
 	var found bool
@@ -284,7 +286,7 @@ func TestResilienceAdmitIsConcurrencySafe(t *testing.T) {
 			}
 			admitted.Add(1)
 			time.Sleep(5 * time.Millisecond)
-			h.resilienceReport(provider, cfg, http.StatusOK)
+			h.resilienceReport(context.Background(), provider, cfg, http.StatusOK)
 			release()
 		}()
 	}
@@ -348,4 +350,29 @@ func TestPromptCacheNilHandlerSafe(t *testing.T) {
 		t.Fatal("test setup failed")
 	}
 	_ = httptest.NewRecorder()
+}
+
+// A dashboard probe must neither be refused by an open provider breaker nor
+// extend it: a bulk model check would otherwise 503 the next check of a
+// healthy model and healthy production traffic for the reset timeout.
+func TestProbeBypassesProviderBreaker(t *testing.T) {
+	h, provider := newResilienceTestHandler(t)
+	cfg := resilienceTestConfig()
+	for range 5 {
+		h.resilienceReport(context.Background(), provider, cfg, http.StatusBadGateway)
+	}
+	if _, ok := h.resilienceAdmit(context.Background(), provider, cfg); ok {
+		t.Fatal("breaker did not refuse production traffic after five failures")
+	}
+
+	probeCtx := handlerutil.WithProbeContext(context.Background())
+	release, ok := h.resilienceAdmit(probeCtx, provider, cfg)
+	if !ok {
+		t.Fatal("probe refused by an open breaker")
+	}
+	release()
+	// The probe must not have closed the breaker either.
+	if state := h.Resilience.BreakerStatus(provider); state.State != resilience.StateOpen {
+		t.Errorf("breaker state after probe = %s, want OPEN", state.State)
+	}
 }
