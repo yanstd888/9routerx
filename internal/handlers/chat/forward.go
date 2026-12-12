@@ -98,15 +98,22 @@ func (h *ChatHandler) forwardRequest(
 	release, allowed := h.resilienceAdmit(ctx, provider, cfg, apiKey)
 	if !allowed {
 		state := h.Resilience.BreakerStatus(providers.ResolveAlias(provider))
-		reason, retryAfter := "semaphore", int64(0)
+		reason, detail, retryAfter := "semaphore", "account concurrency limit", int64(0)
 		if state.State == resilience.StateOpen || state.State == resilience.StateHalfOpen {
-			reason = "breaker"
+			reason, detail = "breaker", "provider circuit breaker open"
 			retryAfter = (state.RetryAfterMs + 999) / 1000
 		}
 		log.Warn("resilience", "provider admission refused", "provider", provider, "reason", reason, "retry_after_seconds", retryAfter)
+		// The reason is part of the message, not only the body: clients show
+		// the message, and "provider temporarily unavailable" alone gave an
+		// operator no way to tell a tripped breaker from a saturated account.
+		message := "provider temporarily unavailable: " + detail
+		if retryAfter > 0 {
+			message += fmt.Sprintf(" (retry after %ds)", retryAfter)
+		}
 		return &upstreamError{
 			StatusCode: http.StatusServiceUnavailable,
-			Body:       []byte(fmt.Sprintf(`{"error":{"message":"provider temporarily unavailable","type":"server_error","reason":%q,"retry_after":%d}}`, reason, retryAfter)),
+			Body:       []byte(fmt.Sprintf(`{"error":{"message":%q,"type":"server_error","reason":%q,"retry_after":%d}}`, message, reason, retryAfter)),
 		}
 	}
 	resp, err := internalproxy.ForwardOpenAI(ctx, httpClient, cfg, apiKey, body, isStream)
@@ -114,13 +121,13 @@ func (h *ChatHandler) forwardRequest(
 		// A transport failure never produced a status, which counts for the
 		// breaker exactly as a 503 does: the provider did not answer.
 		release()
-		h.resilienceReport(provider, cfg, 0, apiKey)
+		h.resilienceReport(ctx, provider, cfg, 0, apiKey)
 		return fmt.Errorf("forward to upstream: %w", err)
 	}
 	// The status is the provider's verdict, so report it before the error is
 	// translated — only provider-level failures may charge the breaker, and a
 	// 401 or 429 says something about the account rather than the provider.
-	h.resilienceReport(provider, cfg, resp.StatusCode, apiKey)
+	h.resilienceReport(ctx, provider, cfg, resp.StatusCode, apiKey)
 	release()
 
 	var bodyCloser io.Closer = resp.Body

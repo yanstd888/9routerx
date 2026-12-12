@@ -8,6 +8,7 @@ import (
 	"net/url"
 
 	"9routerx/proxy/internal/db"
+	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/middleware"
 	"9routerx/proxy/internal/providers"
 	"9routerx/proxy/internal/resilience"
@@ -46,6 +47,20 @@ func (h *ChatHandler) resilienceAdmit(ctx context.Context, provider string, cfg 
 	}
 	account := resilienceAccountKey(cfg, apiKeyForResilience(cfg, apiKey))
 	proxy := resilienceProxyKey(cfg)
+	if handlerutil.IsProbeContext(ctx) {
+		// A dashboard probe is diagnostic traffic. It must not be refused by a
+		// breaker that a bulk check may itself have opened, or the next check
+		// of a healthy model reports the provider dead; it must not charge the
+		// breaker either (resilienceReport skips probes). The account
+		// semaphore still applies, unweighted like every dashboard diagnostic,
+		// so a probe cannot pile onto a busy account.
+		release, err := resilience.Acquire(ctx,
+			resilience.SemaphoreKey(providers.ResolveAlias(provider), account, proxy), h.Resilience.Semaphore)
+		if err != nil {
+			return nil, false
+		}
+		return release, true
+	}
 	// N4 fair-share: the caller's identity rides the admission so a
 	// contended account slot goes to the client key that has been served the
 	// least. A request without an authenticated caller (health probes, the
@@ -72,12 +87,18 @@ func (h *ChatHandler) resilienceAdmit(ctx context.Context, provider string, cfg 
 // about the account or the request, and charging it to the breaker would trip
 // the breaker for every healthy account sharing the provider — which is the
 // opposite of what the layer is for.
-func (h *ChatHandler) resilienceReport(provider string, cfg *providers.ProviderConfig, status int, apiKeys ...string) {
+func (h *ChatHandler) resilienceReport(ctx context.Context, provider string, cfg *providers.ProviderConfig, status int, apiKeys ...string) {
 	apiKey := ""
 	if len(apiKeys) > 0 {
 		apiKey = apiKeys[0]
 	}
 	if h.Resilience == nil {
+		return
+	}
+	if handlerutil.IsProbeContext(ctx) {
+		// Dashboard probes neither charge nor clear the provider breaker: a
+		// bulk check of many models would otherwise open it and 503 healthy
+		// production traffic (and later probes) for the whole reset timeout.
 		return
 	}
 	if status == 0 {
