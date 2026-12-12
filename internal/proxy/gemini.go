@@ -100,7 +100,14 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 	if projectID != "" {
 		requestURL = fmt.Sprintf("%s/v1internal:%s", baseURL, action)
 	} else {
-		requestURL = fmt.Sprintf("%s/v1beta/models/%s:%s", baseURL, modelName, action)
+		modelSeg, segErr := ModelURLSegment(modelName)
+		if segErr != nil {
+			return nil, &UpstreamError{
+				StatusCode: http.StatusUnprocessableEntity,
+				Body:       []byte(`{"error":{"message":"` + segErr.Error() + `","type":"invalid_request_error","code":422}}`),
+			}
+		}
+		requestURL = fmt.Sprintf("%s/v1beta/models/%s:%s", baseURL, modelSeg, action)
 	}
 
 	headers := map[string]string{
