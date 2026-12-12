@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -65,11 +66,22 @@ func zcodeIdentityError() error {
 }
 
 const (
-	zcodeAppVersion       = "3.16.3"
+	zcodeAppVersion       = "4.0.0.10870"
 	zcodeReleaseChannel   = "production"
 	zcodeSessionPrefix    = "session_"
 	zcodeDefaultMaxTokens = 8192
 )
+
+// zcodeAppVersion is the full four-segment build of the installed ZCode
+// desktop, not the three-segment marketing version (3.16.3). Since
+// 2026-11-27 the free-plan gateway silently degrades any request whose
+// `x-zcode-app-version` is stale or truncated: it answers HTTP 200 with the
+// empty success envelope and no completion, instead of the 3012 the identity
+// gate used to send. The full build serves. Verified live 2026-12-12 by a
+// probe matrix on one connection: 3.16.3 / 3.18.0 / 4.0.0 all degraded, the
+// four-segment build served on the first try, on the JSON lane and the
+// event-stream lane alike. The env override above stays the escape hatch for
+// the next rotation.
 
 func zcodeEnvOr(key, fallback string) string {
 	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
@@ -148,9 +160,12 @@ func zcodeSessionID(conversationKey, seed string) string {
 // inspects. Mirrors identity.js:buildLlmHeaders (g6n face).
 func zcodeLLMHeaders(sessionID, requestID, traceID, queryID string) map[string]string {
 	asset := zcodeIdentityValues()
+	// The compound user-agent carries the app version too; a stale version in
+	// either the header or the UA degrades the request to an empty envelope,
+	// so both spell the same four-segment build.
 	h := map[string]string{
 		"http-referer":         "https://zcode.z.ai",
-		"user-agent":           zcodeSDKUserAgent(),
+		"user-agent":           "ZCode/" + zcodeAppVer() + " ai-sdk/provider-utils/4.0.27 runtime/node.js/24",
 		"x-title":              "Z Code@electron",
 		"x-release-channel":    zcodeEnvOr("ZCODE_IDENTITY_RELEASE_CHANNEL", zcodeReleaseChannel),
 		"x-client-language":    zcodeEnvOr("ZCODE_IDENTITY_LANGUAGE", "en"),
@@ -505,6 +520,16 @@ func zcodeIsConcurrencyEnvelope(body []byte) bool {
 // pipeline classifies: a drained grant or a rejected identity is a credential
 // fault (429/403 → rotate + cooldown), not a successful empty completion.
 //
+// Since 2026-11-27 the plan gateway also answers some accounts with a *silent
+// empty success*: HTTP 200, a JSON body like {"code":0,"msg":"","logid":…}, and no
+// completion body behind it — no `messages`, no `content`, on the streaming
+// lane just as much as the JSON one. That is not a completion anyone can read,
+// and leaving it to the shared empty-response probe reports it as a generic
+// "no content, tool call or reasoning" 502 that reads like a model fault and
+// hides the account-level condition. It is classified here instead, as the
+// retryable 502 the fallback layer already acts on, with the logid kept in the
+// message so the account can be traced in z.ai support requests.
+//
 // Returns the buffered body (so a non-error response can be replayed), the
 // status to report, and whether an error was found.
 func zcodeEnvelopeError(resp *http.Response) ([]byte, int, bool) {
@@ -519,12 +544,34 @@ func zcodeEnvelopeError(resp *http.Response) ([]byte, int, bool) {
 	if err != nil {
 		return nil, resp.StatusCode, false
 	}
+	if status, ok := zcodeErrorStatus(body); ok {
+		return body, status, true
+	}
+	if zcodeIsEmptySuccessEnvelope(body) {
+		message := "zcode upstream answered 200 with an empty success envelope (code=0): no messages or content followed the envelope — the plan gateway served no completion"
+		if logid := zcodeEnvelopeLogid(body); logid != "" {
+			message += " (upstream logid " + logid + ")"
+		}
+		var ue *proxy.UpstreamError
+		if errors.As(proxy.UpstreamFailure(http.StatusBadGateway, message), &ue) {
+			return ue.Body, ue.StatusCode, true
+		}
+		return nil, http.StatusBadGateway, true
+	}
+	return body, resp.StatusCode, false
+}
+
+// zcodeErrorStatus maps a non-zero business code onto the HTTP status the rest
+// of the pipeline classifies. The codes are the ones the plan gateway has been
+// observed to emit; an unknown non-zero code is still a fault (403), so the
+// connection cools down instead of being handed an empty completion.
+func zcodeErrorStatus(body []byte) (int, bool) {
 	var env struct {
 		Code float64 `json:"code"`
 		Msg  string  `json:"msg"`
 	}
 	if json.Unmarshal(body, &env) != nil || env.Code == 0 {
-		return body, resp.StatusCode, false
+		return 0, false
 	}
 	status := http.StatusForbidden
 	switch env.Code {
@@ -541,5 +588,44 @@ func zcodeEnvelopeError(resp *http.Response) ([]byte, int, bool) {
 		// every other provider that 405 can mean a credential fault.
 		status = http.StatusForbidden
 	}
-	return body, status, true
+	return status, true
+}
+
+// zcodeIsEmptySuccessEnvelope reports whether a 200 body is the plan gateway's
+// success envelope with no completion behind it: an object that carries the
+// `code` member but neither of the two members a Claude Messages answer can
+// arrive under (`messages` for the wire shape, `content` for a folded or
+// single-block reply). A real completion never has to survive this probe — it
+// would already have to be both envelope-shaped and answer-less — and any body
+// this probe cannot parse (an SSE fold, a non-object) reads as absent, leaving
+// the judgement to the shared empty-response checks.
+// zcodeEnvelopeLogid extracts the support identifier the plan gateway stamps
+// on its business envelopes, or "" when the body is not an object or carries
+// no logid. The classifier keeps it in the error message so a support ticket
+// can point at the exact upstream exchange.
+func zcodeEnvelopeLogid(body []byte) string {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil {
+		return ""
+	}
+	var logid string
+	if json.Unmarshal(fields["logid"], &logid) != nil {
+		return ""
+	}
+	return logid
+}
+
+func zcodeIsEmptySuccessEnvelope(body []byte) bool {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil {
+		return false
+	}
+	if _, hasCode := fields["code"]; !hasCode {
+		return false
+	}
+	if _, hasMessages := fields["messages"]; hasMessages {
+		return false
+	}
+	_, hasContent := fields["content"]
+	return !hasContent
 }

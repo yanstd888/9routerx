@@ -89,8 +89,8 @@ func estimatePromptTokens(body []byte) int {
 // providerContextFits reports whether the estimated prompt fits inside 90%
 // of the model's context window. Providers without a known window are always
 // allowed (the guard refuses to act on guesses).
-func providerContextFits(model string, estimatedTokens int) (window int, fits bool) {
-	window, _ = providers.GetModelTokenLimits(model)
+func providerContextFits(provider, model string, estimatedTokens int) (window int, fits bool) {
+	window = providers.ProviderContextWindow(provider, model)
 	if window <= 0 {
 		return window, true
 	}
@@ -122,7 +122,7 @@ func truncateMiddleBody(body []byte) []byte {
 // contextGuardDecision applies the mode for one provider candidate:
 // pass (body unchanged), truncate (body replaced), or skip (provider
 // refused with the reason). A zero window always passes.
-func contextGuardDecision(mode, model string, allConns int, body []byte) (newBody []byte, action, reason string) {
+func contextGuardDecision(mode, provider, model string, allConns int, body []byte) (newBody []byte, action, reason string) {
 	newBody = body
 	if mode == "off" || allConns <= 0 {
 		return body, "pass", ""
@@ -131,7 +131,7 @@ func contextGuardDecision(mode, model string, allConns int, body []byte) (newBod
 	if est <= 0 {
 		return body, "pass", ""
 	}
-	window, fits := providerContextFits(model, est)
+	window, fits := providerContextFits(provider, model, est)
 	if fits || window <= 0 {
 		return body, "pass", ""
 	}

@@ -33,7 +33,7 @@ func TestApplyBudgetDowngradeReroutesToCheapest(t *testing.T) {
 	ctx := budget.WithBudgetDowngrade(context.Background(), budgetTestDecision())
 	body := []byte(`{"model":"deepseek-reasoner","messages":[{"role":"user","content":"hi"}]}`)
 
-	newBody, handled := applyBudgetDowngrade(ctx, rec, body, "deepseek", "deepseek-reasoner")
+	newBody, _, handled := applyBudgetDowngrade(ctx, rec, body, "deepseek", "deepseek-reasoner")
 	if !handled {
 		t.Fatal("marked refusal not handled")
 	}
@@ -59,7 +59,7 @@ func TestApplyBudgetDowngradeNoCandidateWritesGeneric402(t *testing.T) {
 	body := []byte(`{"model":"deepseek-reasoner","messages":[{"role":"user","content":"hi"}]}`)
 
 	// A provider with no registry models offers no candidate.
-	newBody, handled := applyBudgetDowngrade(ctx, rec, body, "provider-without-models", "whatever")
+	newBody, _, handled := applyBudgetDowngrade(ctx, rec, body, "provider-without-models", "whatever")
 	if !handled {
 		t.Fatal("marked refusal not handled")
 	}

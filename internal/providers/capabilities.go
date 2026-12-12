@@ -1298,6 +1298,15 @@ func GetModelTokenLimits(model string) (contextWindow int, maxOutput int) {
 // which is why this is not expressed as a providerCapabilities row (those win
 // over patterns and would drag their thinking format along).
 var providerTokenLimits = map[string]map[string][2]int{
+	// The zcode plan lane declares 1M for the sibling GLM models in
+	// providerCapabilities; glm-5.4 ships without a catalog row, so the
+	// substring table guessed 131072 and the context guard refused
+	// requests the upstream actually serves. Verified live 2026-12-12:
+	// the plan gateway accepted a 211,261-input-token glm-5.4 request and
+	// recalled a needle from the first lines of the prompt.
+	"zcode": {
+		"glm-5.4": {1000000, 131072},
+	},
 	// CodeBuddy's product-config catalog, the same figures codebuddy-cn
 	// declares in providerCapabilities. codebuddy-intl serves the same ids
 	// but resolves its own thinking levels, so only the limits are shared.
@@ -1360,6 +1369,39 @@ var providerTokenLimits = map[string]map[string][2]int{
 	},
 }
 
+// ProviderContextWindow returns the context window the given provider's
+// deployment of a model declares, resolving provider-qualified limits and
+// custom model rows before the provider-blind substring table. A guard that
+// can only see the basename would apply one gateway's figures to every lane
+// serving the same weights — exactly the glm-5.4 case where the plan lane
+// serves far more than the generic guess. Zero means nothing is known.
+func ProviderContextWindow(provider, model string) int {
+	if custom, ok := GetCustomModelCaps(provider, model); ok && custom.ContextWindow > 0 {
+		return custom.ContextWindow
+	}
+	if c, _ := lookupProviderTokenLimits(provider, model); c > 0 {
+		return c
+	}
+	if pCaps, ok := providerCapabilities[provider]; ok {
+		base := model
+		if _, after, found := strings.CutLast(model, "/"); found {
+			base = after
+		}
+		if c, found := pCaps[model]; found && c.ContextWindow > 0 {
+			return c.ContextWindow
+		} else if c, found := pCaps[base]; found && c.ContextWindow > 0 {
+			return c.ContextWindow
+		}
+	}
+	if c, _ := GetModelTokenLimits(provider + "/" + model); c > 0 {
+		return c
+	}
+	if c, _ := GetModelTokenLimits(model); c > 0 {
+		return c
+	}
+	return 0
+}
+
 // lookupProviderTokenLimits returns the limits a provider declares for a model,
 // or (0, 0) when it declares none.
 func lookupProviderTokenLimits(provider, model string) (contextWindow, maxOutput int) {
@@ -1404,6 +1446,13 @@ func lookupModelTokenLimits(model string) [2]int {
 		return [2]int{200000, 32000}
 	case strings.Contains(m, "o1") || strings.Contains(m, "o3"):
 		return [2]int{200000, 100000}
+	case strings.Contains(m, "glm-5.4"):
+		// glm-5.4 has no models.dev row yet, so without this it fell to the
+		// generic glm guess below (131072) and the context guard refused
+		// prompts the upstream actually serves. Verified live 2026-12-12 on
+		// the zcode plan lane: a 211,261-input-token request completed and
+		// recalled a needle from the prompt's first lines.
+		return [2]int{1000000, 131072}
 	case strings.Contains(m, "deepseek") || strings.Contains(m, "qwen") || strings.Contains(m, "glm") || strings.Contains(m, "kimi"):
 		return [2]int{131072, 8192}
 	// MiMo V2.5/V2.6 declare 1M/128k upstream (*mimo*v2.5*, *mimo*v2.6*); the

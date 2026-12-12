@@ -110,11 +110,12 @@ func (h *ChatHandler) handleAccountFallback(
 	// Budget breach downgrade: a refused decision marked by the middleware
 	// reroutes this turn to the cheapest healthy model on the provider, or
 	// answers the same generic 402 when nothing fits.
-	if newBody, handled := applyBudgetDowngrade(ctx, w, body, provider, model); handled {
+	if newBody, routedModel, handled := applyBudgetDowngrade(ctx, w, body, provider, model); handled {
 		if w.Header().Get("X-Budget-Downgraded") == "" {
 			return nil // the generic 402 was written; the contract holds
 		}
 		body = newBody
+		model = routedModel
 	}
 	if FallbackAttemptRecorderFrom(ctx) == nil {
 		// The configured attempt caps (exact > provider > global) minus what
@@ -254,7 +255,7 @@ func (h *ChatHandler) handleAccountFallback(
 	// chain moves to the next provider instead of erroring mid-turn. "off"
 	// keeps the old path untouched.
 	if mode := currentContextGuardMode(); mode != "off" {
-		if newBody, action, reason := contextGuardDecision(mode, model, len(allConns), body); action == "skip" {
+		if newBody, action, reason := contextGuardDecision(mode, provider, model, len(allConns), body); action == "skip" {
 			log.Warn("fallback", "context guard skipped provider", "provider", provider, "model", model, "reason", reason)
 			observ.IncFallback(provider, model, observ.FallbackReasonContextGuard)
 			return fmt.Errorf("context guard: %s", reason)

@@ -39,7 +39,7 @@ func cheapestModelFor(provider string, models []string, estimatedTokens int) (mo
 			continue
 		}
 		// Context guard reuse: the candidate's window must hold the prompt.
-		if window, fits := providerContextFits(m, estimatedTokens); !fits && window > 0 {
+		if window, fits := providerContextFits(provider, m, estimatedTokens); !fits && window > 0 {
 			continue
 		}
 		c := candidate{id: m}
@@ -66,11 +66,14 @@ func cheapestModelFor(provider string, models []string, estimatedTokens int) (mo
 
 // applyBudgetDowngrade handles a marked refusal. The reroute rewrites the
 // model in the body and flags the response header; the same generic 402 the
-// middleware writes is the answer when no candidate fits.
-func applyBudgetDowngrade(ctx context.Context, w http.ResponseWriter, body []byte, provider, model string) ([]byte, bool) {
+// middleware writes is the answer when no candidate fits. The second return
+// carries the model the caller must keep routing with — the downgraded pick
+// when a reroute happened, the original otherwise — so the context guard and
+// observability judge the model that actually runs, not the one that arrived.
+func applyBudgetDowngrade(ctx context.Context, w http.ResponseWriter, body []byte, provider, model string) ([]byte, string, bool) {
 	d, marked := budget.BudgetDowngradeFrom(ctx)
 	if !marked || !d.Refuse {
-		return body, false
+		return body, model, false
 	}
 	est := estimatePromptTokens(body)
 
@@ -83,15 +86,15 @@ func applyBudgetDowngrade(ctx context.Context, w http.ResponseWriter, body []byt
 		// Nothing cheaper fits: the generic refusal stands, worded exactly
 		// like the middleware's reject path so the client contract holds.
 		rejectBudgetGeneric(w, d)
-		return body, true
+		return body, model, true
 	}
 	w.Header().Set("X-Budget-Downgraded", model+"->"+cheapest)
 	newBody, err := rewriteBodyModel(body, cheapest)
 	if err != nil {
 		rejectBudgetGeneric(w, d)
-		return body, true
+		return body, model, true
 	}
-	return newBody, true
+	return newBody, cheapest, true
 }
 
 // rewriteBodyModel swaps the model field of an OpenAI-shaped body.

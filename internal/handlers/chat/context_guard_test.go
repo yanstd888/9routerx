@@ -24,18 +24,18 @@ func bigPromptBody(n int) []byte {
 func TestContextGuardSkipOverWindow(t *testing.T) {
 	resetContextGuard(t)
 	small := []byte(`{"messages":[{"role":"user","content":"hi"}]}`)
-	if _, action, reason := contextGuardDecision("skip", "gpt-4o", 1, small); action != "pass" {
+	if _, action, reason := contextGuardDecision("skip", "", "gpt-4o", 1, small); action != "pass" {
 		t.Errorf("small prompt action = %q (%s), want pass", action, reason)
 	}
 
 	over := bigPromptBody(200_000) // ~50k tokens > 90% of no small window — use a tiny window model
 	// A 128k-window model needs a >115k-window prompt: 200k chars = 50k
 	// tokens fits 128k, so drive the comparison directly instead.
-	window, fits := providerContextFits("gpt-4o", 200_000) // 200k TOKENS
+	window, fits := providerContextFits("", "gpt-4o", 200_000) // 200k TOKENS
 	if fits {
 		t.Errorf("200k tokens must not fit a %d window at 90%%", window)
 	}
-	if _, action, _ := contextGuardDecision("skip", "gpt-4o", 1, bigPromptBody(1_200_000)); action != "skip" {
+	if _, action, _ := contextGuardDecision("skip", "", "gpt-4o", 1, bigPromptBody(1_200_000)); action != "skip" {
 		t.Error("a 300k-token prompt against a 128k window must be skipped")
 	}
 	_ = over
@@ -47,7 +47,7 @@ func TestContextGuardOffIsPassthrough(t *testing.T) {
 	resetContextGuard(t)
 	SetContextGuardMode("off")
 	body := bigPromptBody(1_200_000)
-	newBody, action, _ := contextGuardDecision("off", "gpt-4o", 1, body)
+	newBody, action, _ := contextGuardDecision("off", "", "gpt-4o", 1, body)
 	if action != "pass" {
 		t.Errorf("off mode action = %q, want pass", action)
 	}
@@ -71,7 +71,7 @@ func TestContextGuardTruncateSingleCandidate(t *testing.T) {
 	b.WriteString(`,{"role":"user","content":"TAIL-KEEP-ME"}]}`)
 	body := []byte(b.String())
 
-	newBody, action, _ := contextGuardDecision("truncate", "gpt-4o", 1, body)
+	newBody, action, _ := contextGuardDecision("truncate", "", "gpt-4o", 1, body)
 	if action != "truncate" {
 		t.Fatalf("action = %q, want truncate", action)
 	}
@@ -95,7 +95,7 @@ func TestContextGuardTruncateMultiCandidateSkips(t *testing.T) {
 	resetContextGuard(t)
 	SetContextGuardMode("truncate")
 	body := bigPromptBody(1_200_000)
-	_, action, _ := contextGuardDecision("truncate", "gpt-4o", 3, body)
+	_, action, _ := contextGuardDecision("truncate", "", "gpt-4o", 3, body)
 	if action != "skip" {
 		t.Errorf("multi-candidate truncate action = %q, want skip", action)
 	}
