@@ -5,52 +5,53 @@ import (
 	"compress/gzip"
 	"io"
 	"net/http"
-	"strings"
 )
 
 // N15: some upstreams force Content-Encoding: gzip even when the client
 // requested identity, which breaks JSON parsers that expect plaintext.
-// This wrapper detects the mismatch (the response header declares gzip but
-// the request explicitly sent Accept-Encoding: identity) and transparently
-// decodes the body so the normal parse path works.
-
-// gzipUnwrapReader decodes a gzip body transparently when the response
-// declares gzip but the request asked for identity encoding.
-func gzipUnwrapReader(resp *http.Response, requestBody []byte) io.ReadCloser {
-	if resp == nil || resp.Body == nil {
-		return resp.Body
+//
+// UnwrapIdentityGzip decodes a gzip response body when the request pinned
+// Accept-Encoding: identity. The transport only auto-decompresses a body it
+// compressed the request for, so an identity request that a non-compliant
+// upstream answers with Content-Encoding: gzip would otherwise reach the
+// caller compressed and unreadable. Go strips the header when it decompressed
+// the body itself, so this cannot double-decode.
+//
+// Call it after client.Do on every request that pinned identity — the shared
+// doRequestOnce path and the provider lanes that build their own requests.
+func UnwrapIdentityGzip(req *http.Request, resp *http.Response) {
+	if req == nil || resp == nil || resp.Body == nil {
+		return
 	}
-	// Only unwrap when the response declares gzip and the request did not
-	// ask for it (Accept-Encoding did not include gzip).
-	if !strings.Contains(resp.Header.Get("Content-Encoding"), "gzip") {
-		return resp.Body
+	if req.Header.Get("Accept-Encoding") != "identity" {
+		return
 	}
-	if requestBody != nil && acceptEncodingRequested(requestBody) {
-		return resp.Body
+	if resp.Header.Get("Content-Encoding") != "gzip" {
+		return
 	}
 	gz, err := gzip.NewReader(resp.Body)
 	if err != nil {
-		return resp.Body
+		return
 	}
+	resp.Body = &gzipIdentityBody{Reader: gz, underlying: resp.Body}
 	resp.Header.Del("Content-Encoding")
-	resp.Header.Del("Content-Length")
+	resp.ContentLength = -1
 	resp.Uncompressed = true
-	return &gzipReadCloser{gz: gz, inner: resp.Body}
 }
 
-// acceptEncodingRequested checks whether the original request asked for
-// gzip. It inspects the request body for Accept-Encoding since DoRequest
-// does not carry request headers through to this layer.
-func acceptEncodingRequested(body []byte) bool {
-	// Conservative: if the body is JSON, look for an explicit
-	// "Accept-Encoding" field. Most LLM proxy bodies do not carry one.
-	return false
+// gzipIdentityBody pairs a gzip reader with the body it decodes, so closing
+// either releases both.
+type gzipIdentityBody struct {
+	Reader     *gzip.Reader
+	underlying io.ReadCloser
 }
 
-type gzipReadCloser struct {
-	gz    *gzip.Reader
-	inner io.ReadCloser
-}
+func (g *gzipIdentityBody) Read(p []byte) (int, error) { return g.Reader.Read(p) }
 
-func (g *gzipReadCloser) Read(p []byte) (int, error) { return g.gz.Read(p) }
-func (g *gzipReadCloser) Close() error               { return g.inner.Close() }
+func (g *gzipIdentityBody) Close() error {
+	err := g.Reader.Close()
+	if cerr := g.underlying.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}

@@ -455,7 +455,7 @@ func (h *MediaHandler) forwardSystemoneRequest(w http.ResponseWriter, r *http.Re
 		// x-opencode-session-id, x-session-affinity and x-session-id disagree
 		// with x-opencode-session (internal/integration/
 		// opencode_zen_gate_simulation_test.go), and b3/traceparent/
-		// x-opencode-project:global are also part of the live gate's identity
+		// x-opencode-project are also part of the live gate's identity
 		// contract. Forwarding every header BuildOpenCodeHeaders produces is
 		// also how the media lane stays in step if the chat lane's fingerprint
 		// gains a new mirror later.
