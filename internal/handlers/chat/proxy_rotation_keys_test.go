@@ -95,9 +95,9 @@ func TestProxyPoolRotation_OnlyAppliesToNoAuthProviders(t *testing.T) {
 // begins cycling their accounts.
 func TestProxyPoolRotation_DoesNotArmConnectionRotation(t *testing.T) {
 	tests := []struct {
-		name string
-		settings      string
-		wantConnRot   string
+		name        string
+		settings    string
+		wantConnRot string
 		// wantExplicit is the connection-rotation half actually stored for the
 		// provider. Round robin is the effective default now, so the invariant
 		// this table guards is that pool rotation never fills this field.
