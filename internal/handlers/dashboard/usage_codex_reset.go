@@ -120,7 +120,7 @@ func (h *DashboardHandler) HandleListCodexResetCredits(w http.ResponseWriter, r 
 	if !ok {
 		return
 	}
-	if !acquireQuotaSlot(w, r) {
+	if !acquireQuotaSlot(w, r, "codex") {
 		return
 	}
 
@@ -177,7 +177,7 @@ func (h *DashboardHandler) HandleConsumeCodexResetCredit(w http.ResponseWriter, 
 	if body.IdempotencyKey == "" {
 		body.IdempotencyKey = newResetCreditIdempotencyKey()
 	}
-	if !acquireQuotaSlot(w, r) {
+	if !acquireQuotaSlot(w, r, "codex") {
 		return
 	}
 

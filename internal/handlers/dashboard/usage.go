@@ -6,6 +6,7 @@ import (
 	json "encoding/json/v2"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"9routerx/proxy/internal/fetchgate"
@@ -14,7 +15,7 @@ import (
 	"9routerx/proxy/internal/providers"
 )
 
-// quotaFetchGate paces every live quota read this handler makes (issue #30).
+// Live quota reads are paced per provider (issue #30).
 //
 // The quota tracker refreshes every visible connection in one tick, so a user
 // with ten accounts behind one office IP fired ten quota reads within a few
@@ -23,18 +24,41 @@ import (
 // the paid combos down with them. Upstream decolua/9router has no throttle here
 // either, so this is a deliberate gap and not a parity regression.
 //
-// The floor is 250ms with up to 120ms of jitter on top: enough that a burst
-// stops looking like a fleet sharing one egress IP, cheap enough that ten
-// accounts still refresh inside a couple of seconds. Only the start of a
-// request is paced, so a single account's manual refresh is never delayed.
-var quotaFetchGate = fetchgate.New(250*time.Millisecond, 120*time.Millisecond)
+// The pacing is per provider, not process-wide: the burst that provokes a 429
+// is a burst against ONE upstream, and a single global gate serialized reads to
+// unrelated providers too. On an installation with hundreds of connections
+// that turned one tracker refresh into a multi-minute queue. A provider's
+// accounts still share one gate, so the anti-fleet floor is unchanged.
+const (
+	quotaFetchGap    = 250 * time.Millisecond
+	quotaFetchJitter = 120 * time.Millisecond
+)
+
+var (
+	quotaGateMu sync.Mutex
+	quotaGates  = map[string]*fetchgate.Gate{}
+	// newQuotaGate builds one provider's gate; a test swaps it for a fast one.
+	newQuotaGate = func() *fetchgate.Gate { return fetchgate.New(quotaFetchGap, quotaFetchJitter) }
+)
+
+// quotaGateFor returns the gate pacing one provider's quota reads.
+func quotaGateFor(provider string) *fetchgate.Gate {
+	quotaGateMu.Lock()
+	defer quotaGateMu.Unlock()
+	g, ok := quotaGates[provider]
+	if !ok {
+		g = newQuotaGate()
+		quotaGates[provider] = g
+	}
+	return g
+}
 
 // acquireQuotaSlot blocks until this request may talk to the provider. It
 // returns false when the client gave up while queued — usually a dashboard
 // that navigated away mid-refresh — in which case the caller abandons the
 // fetch instead of spending an upstream request on a response nobody reads.
-func acquireQuotaSlot(w http.ResponseWriter, r *http.Request) bool {
-	if err := quotaFetchGate.Acquire(r.Context()); err != nil {
+func acquireQuotaSlot(w http.ResponseWriter, r *http.Request, provider string) bool {
+	if err := quotaGateFor(provider).Acquire(r.Context()); err != nil {
 		if r.Context().Err() == nil {
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		}
@@ -79,7 +103,7 @@ func (h *DashboardHandler) HandleGetConnectionUsage(w http.ResponseWriter, r *ht
 
 	// Live provider quota fetchers (ports of open-sse/services/usage/*.js).
 	// Antigravity keeps its existing dedicated path below.
-	if !acquireQuotaSlot(w, r) {
+	if !acquireQuotaSlot(w, r, conn.Provider) {
 		return
 	}
 
