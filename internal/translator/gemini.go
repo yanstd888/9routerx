@@ -1156,7 +1156,8 @@ func geminiFinishToOpenAI(reason string) string {
 	switch strings.ToUpper(reason) {
 	case "MAX_TOKENS":
 		return "length"
-	case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT":
+	case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT",
+		"LANGUAGE", "SPII", "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION":
 		return "content_filter"
 	default:
 		return "stop"
