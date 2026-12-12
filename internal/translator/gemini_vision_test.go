@@ -50,8 +50,10 @@ func TestOpenAIToGemini_HttpImageUrl_FileData(t *testing.T) {
 	if parts[1].FileData.FileUri != "https://example.com/photo.jpg" {
 		t.Errorf("expected fileUri https://example.com/photo.jpg, got %s", parts[1].FileData.FileUri)
 	}
-	if parts[1].FileData.MimeType != "image/*" {
-		t.Errorf("expected mimeType image/*, got %s", parts[1].FileData.MimeType)
+	// Antigravity rejects the wildcard with 400 "Unsupported mime type:
+	// image/*", so the extension decides a concrete type.
+	if parts[1].FileData.MimeType != "image/jpeg" {
+		t.Errorf("expected mimeType image/jpeg for a .jpg URL, got %s", parts[1].FileData.MimeType)
 	}
 }
 

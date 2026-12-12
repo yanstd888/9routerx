@@ -34,6 +34,9 @@ type ClaudeStreamToolCall struct {
 	Index int
 	ID    string
 	Name  string
+	// StreamedInput records that at least one input_json_delta was relayed, so
+	// content_block_stop knows whether the arguments still need closing.
+	StreamedInput bool
 }
 
 // TranslateClaudeChunkToOpenAI converts a single Claude SSE payload into OpenAI SSE format chunk(s).
@@ -173,6 +176,7 @@ func TranslateClaudeChunkToOpenAI(payload []byte, state *ClaudeToOpenAIStreamSta
 			case "input_json_delta":
 				if partial, ok := delta["partial_json"].(string); ok {
 					if tc, exists := state.ToolCalls[blockIdx]; exists {
+						tc.StreamedInput = true
 						writeChunk(map[string]any{
 							"tool_calls": []map[string]any{
 								{
@@ -228,6 +232,29 @@ func TranslateClaudeChunkToOpenAI(payload []byte, state *ClaudeToOpenAIStreamSta
 				state.FinishReasonSent = true
 				writeChunk(map[string]any{}, &finishReason, state.Usage)
 			}
+		}
+
+	case "content_block_stop":
+		// A tool that takes no input streams no input_json_delta, so its
+		// arguments are still "". OpenAI clients parse the accumulated
+		// arguments as JSON and reject "" (the non-streaming path already
+		// sends "{}"), so close it as an empty object. Mirrors upstream
+		// decolua/9router f597cd2d.
+		idxVal, _ := raw["index"].(float64)
+		blockIdx := int(idxVal)
+		if tc, exists := state.ToolCalls[blockIdx]; exists && !tc.StreamedInput {
+			tc.StreamedInput = true // close once, even if the event repeats
+			writeChunk(map[string]any{
+				"tool_calls": []map[string]any{
+					{
+						"index": tc.Index,
+						"id":    tc.ID,
+						"function": map[string]any{
+							"arguments": "{}",
+						},
+					},
+				},
+			}, nil, nil)
 		}
 
 	case "message_stop":
