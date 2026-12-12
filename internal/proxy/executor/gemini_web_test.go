@@ -64,6 +64,10 @@ type geminiWebFakeUpstream struct {
 	uploadPath string
 	// uploadStatus overrides the HTTP status the upload answers with.
 	uploadStatus int
+	// fallbackUploadURL, when set, is answered by the resumable upload service
+	// as its x-goog-upload-url target: the server-named URL the session would
+	// carry its cookies to and dial.
+	fallbackUploadURL string
 }
 
 func newGeminiWebFakeUpstream(t *testing.T) *geminiWebFakeUpstream {
@@ -142,6 +146,13 @@ func (f *geminiWebFakeUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request
 		if f.uploadPath != "" {
 			w.Write([]byte(f.uploadPath))
 		}
+	case r.URL.Path == geminiWebUploadFallbackPath:
+		if f.fallbackUploadURL == "" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("x-goog-upload-url", f.fallbackUploadURL)
+		w.WriteHeader(http.StatusOK)
 	case strings.Contains(r.URL.Path, "batchexecute"):
 		w.WriteHeader(f.registryStatus)
 		w.Write([]byte(")]}'\n\n" + f.registryBody + "\n"))

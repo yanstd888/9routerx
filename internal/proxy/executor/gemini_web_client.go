@@ -20,8 +20,50 @@ import (
 
 	"9routerx/proxy/internal/log"
 
+	"9routerx/proxy/internal/handlerutil"
+
+	"9routerx/proxy/internal/proxy"
+
 	"9routerx/proxy/internal/providers"
 )
+
+// geminiWebAssertServerURLAllowed refuses a URL the server named (the resumable
+// upload's x-goog-upload-url) when it is not a public http(s) endpoint.
+//
+// The session's cookies are copied to that URL's host and the image is posted
+// to it, so an answer pointing at a private, loopback, or metadata address
+// would hand the account's session and the user's bytes to an internal
+// service. The check resolves the hostname, so a name that merely resolves
+// internally is refused too; the dialer's socket-level guard covers the
+// rebinding window after this check.
+//
+// The operator's private-networking opt-in (the same switches the dispatch
+// guard honours) admits private hosts, because a deployment that runs a
+// mirror on its own network names it deliberately. Cloud metadata endpoints
+// are refused either way.
+func geminiWebAssertServerURLAllowed(rawURL string) error {
+	trimmed := strings.TrimSpace(rawURL)
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return fmt.Errorf("gemini-web: the server named an unparseable upload URL: %w", err)
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return fmt.Errorf("gemini-web: the server named an upload URL with an unsupported scheme %q", parsed.Scheme)
+	}
+	if parsed.Host == "" {
+		return fmt.Errorf("gemini-web: the server named an upload URL without a host")
+	}
+	if handlerutil.IsCloudMetadataURLLiterals(trimmed) {
+		return fmt.Errorf("gemini-web: refusing the server-named upload URL: cloud instance metadata endpoint")
+	}
+	if proxy.AllowPrivateProviderURLs() || proxy.IsPrivateNetworkingAllowed() {
+		return nil
+	}
+	if err := handlerutil.AssertPublicURL(trimmed); err != nil {
+		return fmt.Errorf("gemini-web: refusing the server-named upload URL: %w", err)
+	}
+	return nil
+}
 
 var (
 	// The bootstrap page carries its session tokens in an inline

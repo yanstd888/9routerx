@@ -436,6 +436,11 @@ func (s *geminiWebSession) uploadResumable(ctx context.Context, image geminiWebI
 	if uploadURL == "" {
 		return geminiWebAttachment{}, fmt.Errorf("gemini-web: the resumable upload returned no target URL")
 	}
+	// The URL is named by the server, and the session's cookies are copied to
+	// its host and the image posted to it: judge it before either happens.
+	if err := geminiWebAssertServerURLAllowed(uploadURL); err != nil {
+		return geminiWebAttachment{}, err
+	}
 	putHeaders := map[string]string{
 		"content-type":          "application/x-www-form-urlencoded;charset=UTF-8",
 		"origin":                s.endpoints.origin,

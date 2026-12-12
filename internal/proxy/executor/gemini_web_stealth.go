@@ -15,6 +15,8 @@ import (
 	fhttp "github.com/bogdanfinn/fhttp"
 	tls_client "github.com/bogdanfinn/tls-client"
 	"github.com/bogdanfinn/tls-client/profiles"
+
+	"9routerx/proxy/internal/proxy"
 )
 
 // geminiWebRotateTimeout bounds one rotation call. The endpoint answers in
@@ -55,6 +57,17 @@ var geminiWebTLSProfile = profiles.Chrome_150_PSK
 // egress assignment would silently not apply to this provider — the request
 // would leave from the host IP while the dashboard showed it as proxied.
 func newGeminiWebStealthClient(reference *http.Client, origin, credential string) (*geminiWebStealthClient, error) {
+	proxyURL := geminiWebProxyFrom(reference)
+	// The dialer carries the gateway's SSRF guard: the TLS client dials the
+	// site, the content-push service, and whatever upload URL the server names,
+	// so each resolved address is judged at connect time (DNS rebinding is only
+	// closed there). The operator's own egress proxy is exempted, since the
+	// request never dials the target through it directly.
+	dialer := net.Dialer{
+		Timeout:   10 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}
+	dialer.ControlContext = proxy.NewSafeDialerForProxy(proxyURL).ControlContext
 	options := []tls_client.HttpClientOption{
 		// The client's own overall timeout stays disabled: this provider streams,
 		// and the two clocks that matter — first byte and idle — are enforced by
@@ -66,15 +79,12 @@ func newGeminiWebStealthClient(reference *http.Client, origin, credential string
 		// with a fixed order is itself distinctive.
 		tls_client.WithRandomTLSExtensionOrder(),
 		tls_client.WithCookieJar(tls_client.NewCookieJar()),
-		tls_client.WithDialer(net.Dialer{
-			Timeout:   10 * time.Second,
-			KeepAlive: 30 * time.Second,
-		}),
+		tls_client.WithDialer(dialer),
 		// The site answers a magic-prefixed line stream, not a redirect chain;
 		// following one would hide the real response behind a login page.
 		tls_client.WithNotFollowRedirects(),
 	}
-	if proxyURL := geminiWebProxyFrom(reference); proxyURL != "" {
+	if proxyURL != "" {
 		options = append(options, tls_client.WithProxyUrl(proxyURL))
 	}
 	client, err := tls_client.NewHttpClient(tls_client.NewNoopLogger(), options...)
@@ -218,6 +228,12 @@ func (s *geminiWebStealthClient) shareCredentialTo(target string) {
 		return
 	}
 	if source.Host == destination.Host {
+		return
+	}
+	// The target is named by the server: do not hand the session's cookies to
+	// a host that is not a public http(s) endpoint. A refusal here is silent on
+	// purpose (the caller has no error path); the dial itself is guarded too.
+	if geminiWebAssertServerURLAllowed(target) != nil {
 		return
 	}
 	shared := make([]*fhttp.Cookie, 0, 8)

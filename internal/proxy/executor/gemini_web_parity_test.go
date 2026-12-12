@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"9routerx/proxy/internal/translator"
@@ -469,12 +470,67 @@ func TestGeminiWebCarriesTheSessionToTheUploadHost(t *testing.T) {
 	}
 }
 
-// TestGeminiWebDoesNotCarryTheSessionToTheSiteItself proves the copy does not
-// reach the site twice.
+// TestGeminiWebRefusesToCarryTheSessionToAnInternalUploadHost pins the other
+// half of the cross-host cookie copy: the destination is named by the server,
+// so it must be judged before the session is copied to it and dialed.
+//
+// The resumable upload service answers x-goog-upload-url, and the session posts
+// the image to whatever URL that is, with the Google session cookies shared to
+// its host. A server-named URL pointing at an internal address would therefore
+// receive the account's session and the image bytes. The internal host here is
+// a local test server that records what reaches it: it must receive nothing.
+func TestGeminiWebRefusesToCarryTheSessionToAnInternalUploadHost(t *testing.T) {
+	// The package's TestMain opts into private networking so the other tests can
+	// reach their own httptest servers; this one checks the guard itself.
+	t.Setenv("ALLOW_PRIVATE_NETWORKING", "false")
+	upstream := newGeminiWebFakeUpstream(t)
+	upstream.streamBody = geminiWebStreamFixture("it is blue")
+	server := withGeminiWebUpstream(t, upstream)
+
+	var internalHits atomic.Int32
+	var internalCookie atomic.Value
+	internalCookie.Store("")
+	internal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		internalHits.Add(1)
+		internalCookie.Store(r.Header.Get("cookie"))
+		w.Write([]byte("/should-never-be-used"))
+	}))
+	t.Cleanup(internal.Close)
+	upstream.fallbackUploadURL = internal.URL + "/upload"
+
+	png := base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nfake"))
+	rec := httptest.NewRecorder()
+	// The turn fails once the fallback upload is refused; the error is expected.
+	_ = ForwardGeminiWeb(rec, &Request{
+		Ctx:    context.Background(),
+		Config: geminiWebTestConfig(server),
+		APIKey: "__Secure-1PSID=psid-value; SAPISID=sapisid-value",
+		Body: geminiWebTestBody(t, "gemini-3.1-flash-lite", "what colour?", map[string]any{
+			"messages": []map[string]any{{
+				"role": "user",
+				"content": []map[string]any{
+					{"type": "text", "text": "what colour?"},
+					{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64," + png}},
+				},
+			}},
+		}),
+	})
+
+	if hits := internalHits.Load(); hits != 0 {
+		t.Fatalf("the server-named upload host received %d request(s), want none", hits)
+	}
+	if cookie, _ := internalCookie.Load().(string); strings.Contains(cookie, "__Secure-1PSID") {
+		t.Errorf("the server-named upload host received the session cookie %q", cookie)
+	}
+}
+
+
 //
 // The site's own jar already carries these cookies, and a hand-written header
 // would be appended to the jar's rather than replace it — the same name twice,
 // which the site reads as a cancelled session.
+// TestGeminiWebDoesNotCarryTheSessionToTheSiteItself proves the copy does not
+// reach the site twice.
 func TestGeminiWebDoesNotCarryTheSessionToTheSiteItself(t *testing.T) {
 	upstream := newGeminiWebFakeUpstream(t)
 	upstream.streamBody = geminiWebStreamFixture("ok")

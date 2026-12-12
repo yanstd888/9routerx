@@ -79,6 +79,22 @@ func NewSafeDialer() *net.Dialer {
 	return newSafeDialerForProxy(ambientProxyAllowlist())
 }
 
+// NewSafeDialerForProxy returns NewSafeDialer's dialer with one explicitly
+// configured proxy endpoint exempted from the private-IP guard.
+//
+// A caller that installs its own proxy (rather than inheriting the
+// environment's) has to name it here, or the guard refuses the proxy's own
+// address when the proxy runs on loopback or a private network. An empty or
+// unparseable proxyURL behaves exactly like NewSafeDialer.
+func NewSafeDialerForProxy(proxyURL string) *net.Dialer {
+	if proxyURL != "" {
+		if u, err := url.Parse(proxyURL); err == nil && u.Host != "" {
+			return newSafeDialerForProxy(newProxyAllowlist(u.Host))
+		}
+	}
+	return NewSafeDialer()
+}
+
 // proxyAllowlist holds the outbound-proxy endpoints a transport is allowed to
 // dial even though they resolve to a private address.
 //
