@@ -14,3 +14,7 @@ fix(proxy): align provider lane identity and transport init
   before viper loaded .env, freezing an empty proxy view for the process.
 - web catalog: gptme now lists its served models (GPT-6 Luna, GPT-6.1 Terra)
   in the provider detail view.
+- gzip: a request that pinned Accept-Encoding: identity now has a forced
+  Content-Encoding: gzip response transparently decoded on the shared
+  DoRequest path. The previous helper was unexported, took a request body it
+  could not read headers from, and had no production caller.
