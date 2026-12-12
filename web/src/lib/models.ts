@@ -22,6 +22,7 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "agnes-cn": "agnescn",
   "alibaba-cn": "ali-cn",
   "zcode": "zcode",
+  "gptme": "gptme",
   "agnes": "agnes",
   "bai": "bai",
   "atria": "atria",
@@ -4391,6 +4392,10 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
       "id": "glm-4.5-air",
       "name": "GLM-4.5-Air"
     }
+  ],
+  "gptme": [
+    { id: "gpt-6-luna", name: "GPT-6 Luna", contextLength: 1050000 },
+    { id: "gpt-6-1-terra", name: "GPT-6.1 Terra", contextLength: 1050000 },
   ],
   "zcode": [
     {

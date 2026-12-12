@@ -289,9 +289,10 @@ func BuildOpenCodeHeaders(rawHeaders map[string]string, sessionID string, isStre
 		"x-session-id":          session,
 		"b3":                    b3,
 		"traceparent":           traceparent,
-		// Upstream defaults the project to "global"
-		// (open-sse/executors/opencode.js buildHeaders).
-		"x-opencode-project": "global",
+		// The free-tier gate accounts quota per project; "global" is the
+		// shared bucket every gateway-shaped client exhausts first. Derive
+		// this installation's id the way the CLI resolves a session's.
+		"x-opencode-project": OpenCodeProjectID(),
 	}
 	if isStream {
 		res["Accept"] = "text/event-stream"
