@@ -6,6 +6,8 @@ import (
 	"bufio"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -40,9 +42,38 @@ const (
 	downloadTimeout = 10 * time.Minute
 )
 
+// cloudflaredVersion is the pinned upstream release. Bumping it means
+// refreshing cloudflaredSHA256 from the published assets in the same commit:
+// an unknown asset or digest is refused, not downloaded.
+const cloudflaredVersion = "2026.12.0"
+
 // releaseBaseURL is where the official binaries live. It is a variable so a
 // test can point at a local file server instead of GitHub.
-var releaseBaseURL = "https://github.com/cloudflare/cloudflared/releases/latest/download"
+var releaseBaseURL = "https://github.com/cloudflare/cloudflared/releases/download/" + cloudflaredVersion
+
+// cloudflaredSHA256 pins the SHA-256 of every asset this package can download
+// for cloudflaredVersion. It is a map rather than constants so a test can
+// substitute the digest of a fake asset; production code never writes it.
+var cloudflaredSHA256 = map[string]string{
+	"cloudflared-darwin-amd64.tgz":  "09d1bf18ac1659e14d008e4111be2e312b0227173ace39f96219c8e1fa3bf5a7",
+	"cloudflared-darwin-arm64.tgz":  "898c3fbb9660b56c1badc03e9cb978e9c503c206dc9ce611126da681de726d60",
+	"cloudflared-linux-386":         "91f85383f7e22e59c0dd0ff6cbb5063bb4784c34cb9905c4aa5b76cd82205a7c",
+	"cloudflared-linux-amd64":       "55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef",
+	"cloudflared-linux-arm64":       "113022beb797eb4bb1fa4a32f451aac7ea013dbfad1a55ee22b59c424bf2d373",
+	"cloudflared-windows-386.exe":   "77b5d4ca359c6672b8a4904777cdb073f868cad23c52d5bedf7d245ed545e7c4",
+	"cloudflared-windows-amd64.exe": "d0e5ea55d46d0d28e5b55029f5a960b08751594634eb75e43652aeeb0082bcba",
+}
+
+// expectedSHA256 resolves an asset's pinned digest. A missing entry is an
+// error: downloading an asset nobody pinned would reintroduce exactly the
+// unverified path this map exists to close.
+func expectedSHA256(asset string) (string, error) {
+	sum, ok := cloudflaredSHA256[asset]
+	if !ok || len(sum) != 64 {
+		return "", fmt.Errorf("tunnel.expectedSHA256: no pinned digest for %s at cloudflared %s", asset, cloudflaredVersion)
+	}
+	return sum, nil
+}
 
 // Seams so tests never download a real binary or spawn a real process.
 var (
@@ -207,7 +238,7 @@ func EnsureCloudflared(ctx context.Context) (string, error) {
 	log.Info("tunnel", "downloading cloudflared", "url", url, "platform", runtime.GOOS+"/"+runtime.GOARCH)
 
 	if strings.HasSuffix(asset, ".tgz") {
-		p, err := downloadAndExtract(ctx, url)
+		p, err := downloadAndExtract(ctx, url, asset)
 		if err != nil {
 			// The caller (tunnel.Manager.Enable) logs the returned error;
 			// logging here too would double-record the same failure.
@@ -216,7 +247,7 @@ func EnsureCloudflared(ctx context.Context) (string, error) {
 		log.Info("tunnel", "cloudflared installed", "path", p)
 		return p, nil
 	}
-	p, err := downloadBinary(ctx, url, BinPath())
+	p, err := downloadBinary(ctx, url, asset, BinPath())
 	if err != nil {
 		return "", fmt.Errorf("tunnel.EnsureCloudflared: download %s: %w", url, err)
 	}
@@ -228,7 +259,7 @@ func EnsureCloudflared(ctx context.Context) (string, error) {
 // renames it into place. Writing beside the target keeps the rename on one
 // filesystem, so it is atomic rather than a copy that can be interrupted
 // half-written.
-func downloadBinary(ctx context.Context, url, dest string) (string, error) {
+func downloadBinary(ctx context.Context, url, asset, dest string) (string, error) {
 	tmp, err := os.CreateTemp(binDir(), ".cloudflared-*.tmp")
 	if err != nil {
 		return "", fmt.Errorf("tunnel.downloadBinary: create temp: %w", err)
@@ -236,7 +267,7 @@ func downloadBinary(ctx context.Context, url, dest string) (string, error) {
 	tmpName := tmp.Name()
 	defer func() { _ = os.Remove(tmpName) }() // no-op once the rename succeeds
 
-	if err := fetchToFile(ctx, url, tmp); err != nil {
+	if err := fetchVerified(ctx, url, asset, tmp); err != nil {
 		_ = tmp.Close()
 		return "", err
 	}
@@ -260,7 +291,7 @@ func downloadBinary(ctx context.Context, url, dest string) (string, error) {
 // downloadAndExtract handles the macOS .tgz release, which wraps the binary in
 // a tarball. The archive is streamed rather than buffered, and only the
 // cloudflared member is written out.
-func downloadAndExtract(ctx context.Context, url string) (string, error) {
+func downloadAndExtract(ctx context.Context, url, asset string) (string, error) {
 	tmp, err := os.CreateTemp(binDir(), ".cloudflared-*.tgz.tmp")
 	if err != nil {
 		return "", fmt.Errorf("tunnel.downloadAndExtract: create temp: %w", err)
@@ -268,7 +299,7 @@ func downloadAndExtract(ctx context.Context, url string) (string, error) {
 	tmpName := tmp.Name()
 	defer func() { _ = os.Remove(tmpName) }()
 
-	if err := fetchToFile(ctx, url, tmp); err != nil {
+	if err := fetchVerified(ctx, url, asset, tmp); err != nil {
 		_ = tmp.Close()
 		return "", err
 	}
@@ -329,6 +360,26 @@ func downloadAndExtract(ctx context.Context, url string) (string, error) {
 		return "", fmt.Errorf("tunnel.downloadAndExtract: extracted binary is not valid for %s", runtime.GOOS)
 	}
 	return dest, nil
+}
+
+// fetchVerified streams url into w while hashing it, and fails when the result
+// does not match the digest pinned for asset. The write happens either way
+// (the caller owns a temp file it removes on error), but nothing is renamed or
+// extracted until the digest matches.
+func fetchVerified(ctx context.Context, url, asset string, w io.Writer) error {
+	want, err := expectedSHA256(asset)
+	if err != nil {
+		return err
+	}
+	h := sha256.New()
+	if err := fetchToFile(ctx, url, io.MultiWriter(w, h)); err != nil {
+		return err
+	}
+	got := hex.EncodeToString(h.Sum(nil))
+	if got != want {
+		return fmt.Errorf("tunnel.fetchVerified: %s sha256 %s does not match the pinned %s digest %s", asset, got, cloudflaredVersion, want)
+	}
+	return nil
 }
 
 // fetchToFile streams url into w, following redirects (the GitHub release URL

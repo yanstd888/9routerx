@@ -44,6 +44,26 @@ trap 'rm -rf "$TMP"' EXIT
 info "downloading $URL ..."
 curl -fsSL --retry 3 -o "$TMP/9routerx" "$URL" \
   || fatal "download failed — check https://github.com/$REPO/releases"
+
+# Verify the artifact against the checksum manifest shipped beside it in the
+# same release before it is made executable or installed. This catches a
+# corrupted download or a swapped asset; it cannot catch a compromised release
+# account, since the manifest comes from the same origin.
+SUMS_URL="${URL%/*}/SHA256SUMS.txt"
+curl -fsSL --retry 3 -o "$TMP/SHA256SUMS.txt" "$SUMS_URL" \
+  || fatal "could not download $SUMS_URL"
+expected="$(awk -v asset="$ASSET" '$2 == asset { print $1; exit }' "$TMP/SHA256SUMS.txt")"
+[ -n "$expected" ] || fatal "SHA256SUMS.txt has no entry for $ASSET"
+if command -v sha256sum >/dev/null 2>&1; then
+  actual="$(sha256sum "$TMP/9routerx" | awk '{print $1}')"
+elif command -v shasum >/dev/null 2>&1; then
+  actual="$(shasum -a 256 "$TMP/9routerx" | awk '{print $1}')"
+else
+  fatal "no SHA-256 tool found (need sha256sum or shasum)"
+fi
+[ "$actual" = "$expected" ] \
+  || fatal "checksum mismatch for $ASSET: expected $expected, got $actual"
+
 chmod +x "$TMP/9routerx"
 
 if [ -w "$BINDIR" ]; then

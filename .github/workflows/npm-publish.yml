@@ -63,8 +63,8 @@ jobs:
           - { os: darwin, arch: amd64, ext: '', npm_os: darwin, npm_arch: x64 }
           - { os: darwin, arch: arm64, ext: '', npm_os: darwin, npm_arch: arm64 }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
           registry-url: https://registry.npmjs.org/
@@ -75,6 +75,49 @@ jobs:
         run: |
           gh release download "${RELEASE_TAG}" --pattern "9routerx-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}*" --clobber
           ls -la
+
+      # A release asset can be replaced by anyone with asset-edit rights. The
+      # independent digest is the one version.json on main publishes (the same
+      # digest the Go updater verifies before self-update), so nothing is
+      # packaged or published unless it matches. Experimental tags are not in
+      # the stable manifest: they fail closed rather than ship unverified.
+      - name: Verify release binary against version.json on main
+        run: |
+          set -euo pipefail
+          VERSION="${RELEASE_TAG#v}"
+          KEY="${{ matrix.os }}_${{ matrix.arch }}"
+          ASSET="9routerx-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}"
+          MANIFEST_URL="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/version.json"
+          # The release is published before release.yml pushes the manifest to
+          # main, so the first fetch for a brand-new tag can still show the
+          # previous version. Wait for the manifest to name this tag; a tag it
+          # never names (an experimental build) fails closed.
+          MANIFEST=""
+          for attempt in $(seq 1 18); do
+            if MANIFEST="$(curl -fsSL --retry 3 "$MANIFEST_URL")" \
+               && [ "$(printf '%s' "$MANIFEST" | jq -r '.latestVersion // ""')" = "$VERSION" ]; then
+              break
+            fi
+            MANIFEST=""
+            echo "version.json on main does not advertise $VERSION yet (attempt $attempt/18); retrying in 10s"
+            sleep 10
+          done
+          if [ -z "$MANIFEST" ]; then
+            echo "::error::version.json on main never advertised $VERSION; refusing to publish unverified assets"
+            exit 1
+          fi
+          WANT="$(printf '%s' "$MANIFEST" | jq -er --arg v "$VERSION" --arg k "$KEY" '
+            if .latestVersion != $v then
+              error("version.json on main advertises \(.latestVersion), not \($v)")
+            elif (.sha256s[$k] // "") == "" then
+              error("version.json has no sha256 for \($k)")
+            else .sha256s[$k] end')"
+          GOT="$(sha256sum "$ASSET" | awk '{print $1}')"
+          if [ "$GOT" != "$WANT" ]; then
+            echo "::error::$ASSET sha256 $GOT does not match version.json ($WANT)"
+            exit 1
+          fi
+          echo "$ASSET matches version.json ($WANT)"
 
       # Probe, don't gate on `secrets.` inside `if:` (unrecognized named-value
       # at workflow load). One `npm whoami` resolves both the credential
@@ -157,8 +200,8 @@ jobs:
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
           registry-url: https://registry.npmjs.org/

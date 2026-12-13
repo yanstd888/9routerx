@@ -55,7 +55,7 @@ jobs:
       docker_tags: ${{ steps.resolve.outputs.docker_tags }}
       has_dockerhub: ${{ steps.dockerhub.outputs.has }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       # Secrets cannot be referenced from an `if` condition — GitHub rejects the
       # whole workflow file at load time ("Unrecognized named-value: 'secrets'",
@@ -171,10 +171,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.2
 
@@ -185,7 +185,7 @@ jobs:
           bun run build
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.27.5"
           cache: true
@@ -312,7 +312,7 @@ jobs:
       # read — regenerating the notes in a second job would duplicate the
       # 40-line fallback chain and let the two answers disagree.
       - name: Share release notes with the notify job
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-notes
           path: /tmp/notes.md
@@ -328,7 +328,7 @@ jobs:
         # Manual dispatches from main have no tag: skip the release upload
         # (binaries are still built as the CI proof); tag runs upload as usual.
         if: ${{ startsWith(github.ref, 'refs/tags/v') }}
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           # What marks the GitHub Release itself as experimental, which is what
           # keeps it out of /releases/latest. The YAML value must be a real
@@ -493,16 +493,16 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - name: Log in to GHCR
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -513,13 +513,13 @@ jobs:
       # (metadata-action leaves a fully-qualified image reference as-is).
       - name: Extract metadata (GHCR)
         id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ghcr.io/${{ github.repository_owner }}/9routerx
           tags: ${{ needs.channel.outputs.docker_tags }}
 
       - name: Build and push (GHCR)
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -535,7 +535,7 @@ jobs:
         id: hub_login
         if: needs.channel.outputs.has_dockerhub == 'true'
         continue-on-error: true
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -543,7 +543,7 @@ jobs:
       - name: Extract Docker Hub metadata (optional bonus)
         id: meta_hub
         if: needs.channel.outputs.has_dockerhub == 'true'
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ${{ env.DOCKERHUB_IMAGE }}
           tags: ${{ needs.channel.outputs.docker_tags }}
@@ -553,7 +553,7 @@ jobs:
       - name: Build and push (Docker Hub, optional bonus)
         if: needs.channel.outputs.has_dockerhub == 'true' && steps.hub_login.outcome == 'success'
         continue-on-error: true
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -582,10 +582,10 @@ jobs:
     timeout-minutes: 5
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Download release notes
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-notes
           path: /tmp

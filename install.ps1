@@ -65,6 +65,26 @@ $Tmp = Join-Path $env:TEMP '9routerx-download.exe'
 
 Write-Info "downloading $Url ..."
 Invoke-WebRequest -Uri $Url -OutFile $Tmp -UseBasicParsing
+
+# Verify the artifact against the checksum manifest shipped beside it in the
+# same release before it is installed. This catches a corrupted download or a
+# swapped asset; it cannot catch a compromised release account, since the
+# manifest comes from the same origin.
+$SumsUrl = $Url.Substring(0, $Url.LastIndexOf('/') + 1) + 'SHA256SUMS.txt'
+$SumsTmp = Join-Path $env:TEMP '9routerx-SHA256SUMS.txt'
+Write-Info "downloading $SumsUrl ..."
+Invoke-WebRequest -Uri $SumsUrl -OutFile $SumsTmp -UseBasicParsing
+$Line = Select-String -Path $SumsTmp -Pattern ("^[0-9a-fA-F]{64}\s+\*?" + [regex]::Escape($Asset) + '$') | Select-Object -First 1
+if (-not $Line) {
+  throw "SHA256SUMS.txt has no entry for $Asset"
+}
+$Expected = ($Line.Line -split '\s+')[0].ToLower()
+$Actual = (Get-FileHash -Algorithm SHA256 -Path $Tmp).Hash.ToLower()
+if ($Actual -ne $Expected) {
+  Remove-Item -Path $Tmp -Force -ErrorAction SilentlyContinue
+  throw "checksum mismatch for ${Asset}: expected $Expected, got $Actual"
+}
+
 Move-Item -Path $Tmp -Destination $Dest -Force
 
 # Add install dir to the *user* PATH so `9routerx` works in new terminals.
