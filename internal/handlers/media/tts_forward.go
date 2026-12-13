@@ -244,7 +244,7 @@ func (h *MediaHandler) tryNvidiaTTSConn(w http.ResponseWriter, r *http.Request, 
 	}
 
 	if h.Repo != nil {
-		h.Repo.RecordConnectionSuccess(conn)
+		_ = h.Repo.RecordConnectionSuccess(conn)
 		// A probe must not clear production state: the lock belongs to a real
 		// failure, and one click of Test would erase the backoff the
 		// operator is relying on. RecordConnectionSuccess still runs — the

@@ -393,7 +393,7 @@ func (h *MediaHandler) codexImageUpstreamError(r *http.Request, status int, body
 // the dashboard shows.
 func (h *MediaHandler) finishCodexImageConn(conn *models.ProviderConnection, cleanModel string) {
 	if h.Repo != nil && conn != nil {
-		h.Repo.RecordConnectionSuccess(conn)
+		_ = h.Repo.RecordConnectionSuccess(conn)
 	}
 	usagetracker.GetTracker().PushRecent(usagetracker.RecentRequest{
 		Timestamp: time.Now().UTC().Format(time.RFC3339),

@@ -250,7 +250,7 @@ func (h *MediaHandler) runAimlapiTool(r *http.Request, tool string, input map[st
 	}
 
 	if h.Repo != nil {
-		h.Repo.RecordConnectionSuccess(conn)
+		_ = h.Repo.RecordConnectionSuccess(conn)
 		if !handlerutil.IsProbeContext(r.Context()) {
 			_ = h.Repo.UnlockConnectionModel(conn.ID, model)
 		}
