@@ -1,0 +1,8 @@
+### Fixed
+- Owner-reported provider and model issues. A custom provider (a compatible node) now uses the same Add Model surface as a registered provider: the shared modal with Capabilities, Thinking and Token limits (and bulk paste), with the compatible list reloaded after a save; the inline field it used before is gone. `supertoken` is registered with its live `/v1/models` catalogue, so its page shows Check Latest Models and Sync Models.
+- One model's error no longer takes the whole provider down. The generic OpenAI lane wraps every non-200 answer as an upstream error, but the provider-wide circuit breaker was charged with the transport-failure code for all of them, so a 400, a 401, a 429 or one model's 500 could open it and answer every model with `503 provider temporarily unavailable`. The real status is used now (non-provider statuses do not charge the breaker) and a 5xx that names the requested model is charged to the per-model layer only, which the fallback locks for that model. A generic 5xx or a genuine transport failure still charges the breaker.
+
+### Verification
+- Red-first tests: the supertoken catalogue capability, a source-contract test that the shared Add Model modal is rendered for compatible nodes, and `TestModelNamedUpstreamErrorDoesNotChargeTheBreaker` (breaker failure count 2 before the fix, 0 after).
+- `go test ./internal/handlers/chat/ ./internal/handlers/dashboard/ ./internal/providers/` green; `bun test src` 958 pass; `bun run build` and the svelte-check ratchet green.
+- Residual: a 5xx that names no model still charges the provider breaker by design.
