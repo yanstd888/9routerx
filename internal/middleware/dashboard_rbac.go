@@ -3,6 +3,7 @@ package middleware
 
 import (
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -59,6 +60,20 @@ func isSecretMaterialRead(method, path string) bool {
 		return false
 	}
 	return path == "/api/keys" || isExportKeysPath(path)
+}
+
+// isSecretMaterialWrite matches the non-GET routes that answer with provider
+// credentials read out of a browser session: import-chrome and browser-login
+// return cookies and localStorage tokens, and renew-deepseek returns a fresh
+// user token and cookie. They are the POST siblings of isSecretMaterialRead,
+// so a write token that may manage the install still cannot lift the
+// operator's upstream sessions.
+func isSecretMaterialWrite(path string) bool {
+	if strings.HasPrefix(path, "/api/providers/") &&
+		(strings.HasSuffix(path, "/browser-login") || strings.HasSuffix(path, "/import-chrome")) {
+		return true
+	}
+	return strings.HasPrefix(path, "/api/connections/") && strings.HasSuffix(path, "/renew-deepseek")
 }
 
 // AccessTokenScope resolves the presented access token to its scope. The
@@ -118,7 +133,7 @@ func AccessTokenScopeAllows(scope, method, path string) bool {
 	case db.DashboardTokenScopeAdmin:
 		return true
 	case db.DashboardTokenScopeWrite:
-		if isSecretMaterialRead(method, path) {
+		if isSecretMaterialRead(method, path) || isSecretMaterialWrite(path) {
 			return false
 		}
 		return !IsAlwaysProtectedPath(path) && !adminOnlyDashboardPaths[path] && !isExportKeysPath(path)
@@ -128,7 +143,7 @@ func AccessTokenScopeAllows(scope, method, path string) bool {
 			// route's handler runs, whatever the route is.
 			return false
 		}
-		if isSecretMaterialRead(method, path) {
+		if isSecretMaterialRead(method, path) || isSecretMaterialWrite(path) {
 			return false
 		}
 		return !IsAlwaysProtectedPath(path) && !adminOnlyDashboardPaths[path] && !isExportKeysPath(path)

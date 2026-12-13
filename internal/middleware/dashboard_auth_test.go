@@ -248,6 +248,91 @@ func TestRequireDashboardAuth_ProtectsAntigravityExchange(t *testing.T) {
 	}
 }
 
+// The OAuth proxy start/stop routes are GETs with side effects: they bind or
+// release a loopback listener and register the caller's state and verifier. A
+// top-level cross-site GET carries the SameSite=Lax session cookie, so the
+// method-gated Origin check does not cover them; they need the check too.
+func TestRequireDashboardAuthChecksOriginOnOAuthProxyControlGETs(t *testing.T) {
+	t.Setenv("JWT_SECRET", "middleware-test-secret")
+	t.Setenv("DATA_DIR", t.TempDir())
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+
+	gate := RequireDashboardAuth(repo)(okHandler())
+	token, err := auth.Sign(auth.Secret(), time.Now())
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	serve := func(path string, headers map[string]string) int {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		gate.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	paths := []string{
+		"/api/oauth/openference/start-proxy",
+		"/api/oauth/openference/stop-proxy",
+		"/api/oauth/codex/start-proxy",
+		"/api/oauth/codex/stop-proxy",
+		"/api/oauth/devin-desktop/start-proxy",
+		"/api/oauth/devin-desktop/stop-proxy",
+	}
+	for _, path := range paths {
+		if code := serve(path, map[string]string{"Origin": "https://evil.example"}); code != http.StatusForbidden {
+			t.Errorf("cross-site GET %s = %d, want 403", path, code)
+		}
+		if code := serve(path, map[string]string{"Origin": "http://example.com"}); code != http.StatusOK {
+			t.Errorf("same-origin GET %s = %d, want 200", path, code)
+		}
+	}
+	// A read-only proxy GET is not a side effect and stays reachable.
+	if code := serve("/api/oauth/codex/poll-status", map[string]string{"Origin": "https://evil.example"}); code != http.StatusOK {
+		t.Errorf("cross-site GET poll-status = %d, want 200", code)
+	}
+}
+
+// RequireAdminAuth fronts shutdown, self-update, auto-update and the health
+// reset, all state-changing. A cross-site request must not carry the victim's
+// authority into them, so the same Origin/Sec-Fetch-Site check the dashboard
+// gate applies has to run here too, before any credential is honoured.
+func TestRequireAdminAuthRejectsCrossSiteMutation(t *testing.T) {
+	t.Setenv("JWT_SECRET", "middleware-test-secret")
+
+	gate := RequireAdminAuth()(okHandler())
+	serve := func(method, path, origin string) int {
+		req := httptest.NewRequest(method, path, nil)
+		req.Header.Set(auth.CLITokenHeader, auth.CLIToken())
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		rec := httptest.NewRecorder()
+		gate.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	if code := serve(http.MethodPost, "/api/version/shutdown", "https://evil.example"); code != http.StatusForbidden {
+		t.Errorf("cross-site POST shutdown = %d, want 403", code)
+	}
+	// Same-origin (Origin host equals the request Host) still passes.
+	if code := serve(http.MethodPost, "/api/version/shutdown", "http://example.com"); code != http.StatusOK {
+		t.Errorf("same-origin POST shutdown = %d, want 200", code)
+	}
+	// No Origin at all is the CLI/curl shape and stays allowed.
+	if code := serve(http.MethodPost, "/api/version/shutdown", ""); code != http.StatusOK {
+		t.Errorf("CLI POST shutdown = %d, want 200", code)
+	}
+	// A cross-site GET is not a state change and is not checked.
+	if code := serve(http.MethodGet, "/api/update/debug", "https://evil.example"); code != http.StatusOK {
+		t.Errorf("cross-site GET = %d, want 200", code)
+	}
+}
+
 func TestRequireAdminAuth(t *testing.T) {
 	t.Setenv("JWT_SECRET", "middleware-test-secret")
 	t.Setenv("DATA_DIR", t.TempDir())
@@ -498,6 +583,46 @@ func TestRequireDashboardPage_Redirects(t *testing.T) {
 // endpoints (security log, notifications, teams) sit behind: a dashboard session
 // or the local CLI token passes, an engine client API key does not, and an
 // install with login disabled stays open because it has no session to present.
+// RequireDashboardSessionAuth mounts the console-log DELETE and level PUT. The
+// session cookie is SameSite=Lax, so a same-site origin still carries it; the
+// mutation must therefore pass the same Origin check RequireDashboardAuth
+// applies, or a sibling subdomain can clear the operator's log buffer.
+func TestRequireDashboardSessionAuthRejectsCrossSiteMutation(t *testing.T) {
+	t.Setenv("JWT_SECRET", "middleware-test-secret")
+	t.Setenv("DATA_DIR", t.TempDir())
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+
+	gate := RequireDashboardSessionAuth(repo)(okHandler())
+	token, err := auth.Sign(auth.Secret(), time.Now())
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	serve := func(method, path, origin string) int {
+		req := httptest.NewRequest(method, path, nil)
+		req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		rec := httptest.NewRecorder()
+		gate.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodDelete, "/api/translator/console-logs"},
+		{http.MethodPut, "/api/translator/console-logs/level"},
+	} {
+		if code := serve(tc.method, tc.path, "https://evil.example"); code != http.StatusForbidden {
+			t.Errorf("cross-site %s %s = %d, want 403", tc.method, tc.path, code)
+		}
+		if code := serve(tc.method, tc.path, "http://example.com"); code != http.StatusOK {
+			t.Errorf("same-origin %s %s = %d, want 200", tc.method, tc.path, code)
+		}
+	}
+}
+
 func TestRequireDashboardSessionAuth(t *testing.T) {
 	t.Setenv("JWT_SECRET", "middleware-test-secret")
 	t.Setenv("DATA_DIR", t.TempDir())

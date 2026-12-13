@@ -4,6 +4,7 @@ package middleware
 import (
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"9routerx/proxy/internal/auth"
@@ -139,6 +140,13 @@ func dashboardEngineCredential(w http.ResponseWriter, r *http.Request, repo *db.
 func RequireDashboardSessionAuth(repo *db.Repo) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// CSRF defense-in-depth, matching RequireDashboardAuth: the
+			// console-log DELETE and level PUT change state, and SameSite=Lax
+			// still sends the session cookie from a sibling subdomain.
+			if isStateChangingMethod(r.Method) && !isSafeCSRFOrigin(r) {
+				http.Error(w, "CSRF: invalid origin", http.StatusForbidden)
+				return
+			}
 			// N5: an access token's scope is checked first and is final. The
 			// security-log and notification surfaces here are observability,
 			// which is exactly what a read token exists for; its writes stay
@@ -203,6 +211,13 @@ func CallerIsDashboardPrivileged(repo *db.Repo, r *http.Request) bool {
 func RequireAdminAuth(repos ...*db.Repo) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// CSRF defense-in-depth, the same check RequireDashboardAuth
+			// applies: this gate fronts shutdown, update and health reset, and a
+			// cross-site page must not state-change with the victim's session.
+			if isStateChangingMethod(r.Method) && !isSafeCSRFOrigin(r) {
+				http.Error(w, "CSRF: invalid origin", http.StatusForbidden)
+				return
+			}
 			// N5: only the admin scope rides past this gate — shutdown,
 			// self-update and the health reset are the surfaces a narrower
 			// token exists to be refused at.
@@ -231,11 +246,18 @@ func RequireDashboardAuth(repo *db.Repo) func(http.Handler) http.Handler {
 			// is bypassed by sub-domain attacks, older browsers, and
 			// SameSite=None configurations behind a reverse proxy. Check
 			// Origin/Referer for POST/PUT/DELETE/PATCH.
-			if r.Method == "POST" || r.Method == "PUT" || r.Method == "DELETE" || r.Method == "PATCH" {
+			if isStateChangingMethod(r.Method) {
 				if !isSafeCSRFOrigin(r) {
 					http.Error(w, "CSRF: invalid origin", http.StatusForbidden)
 					return
 				}
+			} else if isOAuthProxyControlPath(r.URL.Path) && !isSafeCSRFOrigin(r) {
+				// These GETs bind or release a loopback listener and register
+				// the caller's state/verifier. A top-level cross-site GET still
+				// carries the SameSite=Lax cookie, so the method gate above
+				// would leave them open.
+				http.Error(w, "CSRF: invalid origin", http.StatusForbidden)
+				return
 			}
 			// N5: the access token's scope decides the management API —
 			// admin everywhere, write minus the destructive and secret
@@ -306,6 +328,26 @@ func tunnelPageBlocked(repo *db.Repo, r *http.Request) bool {
 		return false
 	}
 	return auth.TunnelLoginBlocked(r, raw)
+}
+
+// isStateChangingMethod reports whether a request can change server state and
+// therefore needs the CSRF origin check.
+func isStateChangingMethod(method string) bool {
+	switch method {
+	case http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch:
+		return true
+	default:
+		return false
+	}
+}
+
+// isOAuthProxyControlPath matches the side-effecting OAuth proxy GETs, which
+// start or stop a loopback callback listener.
+func isOAuthProxyControlPath(path string) bool {
+	if !strings.HasPrefix(path, "/api/oauth/") {
+		return false
+	}
+	return strings.HasSuffix(path, "/start-proxy") || strings.HasSuffix(path, "/stop-proxy")
 }
 
 // isSafeCSRFOrigin checks the Origin/Referer header for state-changing requests.

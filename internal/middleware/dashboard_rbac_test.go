@@ -24,6 +24,56 @@ func mintToken(t *testing.T, repo *db.Repo, plaintext, scope string) {
 	}
 }
 
+// TestWriteScopeCannotReadBrowserCredentials pins that the routes answering
+// with a provider credential taken from a signed-in browser are admin-only.
+// The write scope is documented to cover the management API but not the
+// surfaces that hand out secrets; /api/keys and export-keys already refuse it,
+// and import-chrome, browser-login and renew-deepseek answer with the same
+// class of material: cookies and localStorage tokens reusable at the provider.
+func TestWriteScopeCannotReadBrowserCredentials(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+
+	plainWrite := "9rdt_browser_write0"
+	plainAdmin := "9rdt_browser_admin0"
+	mintToken(t, repo, plainWrite, "write")
+	mintToken(t, repo, plainAdmin, "admin")
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	gate := RequireDashboardAuth(repo)
+	run := func(token, path string) int {
+		InvalidateDashboardTokenCache()
+		req := httptest.NewRequest(http.MethodPost, path, nil)
+		req.Header.Set(DashboardAccessTokenHeader, token)
+		rec := httptest.NewRecorder()
+		gate(handler).ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	paths := []string{
+		"/api/providers/gemini-web/import-chrome",
+		"/api/providers/gemini-web/browser-login",
+		"/api/providers/deepseek-web/import-chrome",
+		"/api/providers/deepseek-web/browser-login",
+		"/api/providers/grok-web/browser-login",
+		"/api/providers/grok-web/import-chrome",
+		"/api/connections/conn-1/renew-deepseek",
+	}
+	for _, path := range paths {
+		t.Run(path, func(t *testing.T) {
+			if code := run(plainWrite, path); code != http.StatusForbidden {
+				t.Errorf("write token on %s = %d, want 403: the route hands out provider credentials", path, code)
+			}
+			if code := run(plainAdmin, path); code != http.StatusOK {
+				t.Errorf("admin token on %s = %d, want 200", path, code)
+			}
+		})
+	}
+}
+
 // TestAccessTokenScopeMatrix pins the route/method rules each scope obeys.
 func TestAccessTokenScopeMatrix(t *testing.T) {
 	cases := []struct {

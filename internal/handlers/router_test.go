@@ -455,6 +455,54 @@ func TestSetupServerRouter_CLIToolsStatusAPIKeyAliasUnchanged(t *testing.T) {
 	}
 }
 
+// TestSetupServerRouter_UsageChartAndDebugTracesAreOperatorReads pins that
+// /usage/chart and /debug/traces are dashboard reads, not engine endpoints. An
+// API key is the credential handed to a client app; these two answer with
+// install-wide aggregate tokens, cost and model mix, and with every recent
+// span's provider, model, status and latency, so one key must not read them.
+func TestSetupServerRouter_UsageChartAndDebugTracesAreOperatorReads(t *testing.T) {
+	t.Setenv("JWT_SECRET", "router-test-secret")
+
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	repo := db.NewRepo(database)
+	if _, err := database.Exec(
+		`INSERT INTO apiKeys (id, key, name, isActive, createdAt) VALUES ('op-read', 'op-read-key', 'op-read', 1, '2026-01-01T00:00:00Z')`,
+	); err != nil {
+		t.Fatalf("seed key: %v", err)
+	}
+
+	r := chi.NewRouter()
+	SetupServerRouter(r, repo, nil)
+
+	paths := []string{"/usage/chart", "/debug/traces"}
+	for _, path := range paths {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer op-read-key")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code == http.StatusOK {
+			t.Errorf("engine API key read %s (status %d): operator usage and traces must not be key-readable",
+				path, rec.Code)
+		}
+	}
+
+	token, err := auth.Sign("router-test-secret", time.Now())
+	if err != nil {
+		t.Fatalf("sign session token: %v", err)
+	}
+	for _, path := range paths {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("dashboard session on %s = %d, want 200: %s", path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 // TestSetupServerRouter_CodexResetCreditsAreLive pins that the reset-credit
 // routes are registered on the router the server actually mounts.
 //
