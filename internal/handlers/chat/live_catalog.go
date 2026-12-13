@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -288,9 +289,14 @@ func kiroFingerprintHeaders(seed, accessToken string) map[string]string {
 	}
 }
 
+// kiroRegionLabel is what an AWS region may look like. The region becomes a
+// DNS label in the catalog URL's authority, so anything else (a slash, an @,
+// a dot) could move the host and carry the Kiro access token there.
+var kiroRegionLabel = regexp.MustCompile(`^[a-z0-9-]+$`)
+
 func kiroRegion(profileArn string) string {
 	parts := strings.Split(profileArn, ":")
-	if len(parts) >= 4 && parts[3] != "" {
+	if len(parts) >= 4 && kiroRegionLabel.MatchString(parts[3]) {
 		return parts[3]
 	}
 	return kiroDefaultRegion
@@ -328,8 +334,19 @@ func (h *ChatHandler) fetchKiroLiveCatalog(ctx context.Context, conn *models.Pro
 	}
 	endpoint := fmt.Sprintf(kiroCatalogBaseURL, kiroRegion(profileArn)) + "/ListAvailableModels?" + query.Encode()
 
+	// The endpoint carries the stored access token, so it is judged like any
+	// other dispatch: metadata endpoints always refused, private targets only
+	// under the operator's opt-in.
+	allowLocal := internalproxy.AllowPrivateProviderURLs() || internalproxy.IsPrivateNetworkingAllowed() || internalproxy.IsLoopbackAllowed(ctx)
+	if err := internalproxy.AssertDispatchURLAllowed(endpoint, allowLocal); err != nil {
+		log.Warn("models", "kiro catalog endpoint blocked", "conn", conn.ID, "error", err)
+		return nil
+	}
 	reqCtx, cancel := context.WithTimeout(ctx, kiroCatalogHTTP)
 	defer cancel()
+	if allowLocal {
+		reqCtx = internalproxy.WithAllowLoopback(reqCtx)
+	}
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		log.Warn("models", "kiro catalog request failed", "conn", conn.ID, "error", err)

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/proxy"
 )
 
@@ -64,7 +65,12 @@ func String(m map[string]any, key string) string {
 	return strings.TrimSpace(s)
 }
 
-// Guard also marks permitted loopback dials; DNS rebinding remains the safe dialer's responsibility.
+// Guard also marks permitted loopback dials. The literal dispatch check is not
+// enough on its own here: when the request rides an egress proxy, the safe
+// dialer only sees the proxy's address (exempted from its guard) and the proxy
+// resolves the target, so a hostname that resolves to an internal address would
+// be fetched anyway. Resolving the name at the URL layer refuses that before
+// dispatch; the dialer still re-checks a direct connection at connect time.
 func Guard(ctx context.Context, raw string) (context.Context, error) {
 	if _, err := parseHTTPS(raw); err != nil {
 		return ctx, err
@@ -72,6 +78,11 @@ func Guard(ctx context.Context, raw string) (context.Context, error) {
 	allow := proxy.AllowPrivateProviderURLs() || proxy.IsPrivateNetworkingAllowed() || proxy.IsLoopbackAllowed(ctx)
 	if err := proxy.AssertDispatchURLAllowed(raw, allow); err != nil {
 		return ctx, err
+	}
+	if !allow {
+		if err := handlerutil.AssertPublicURL(raw); err != nil {
+			return ctx, err
+		}
 	}
 	if allow {
 		ctx = proxy.WithAllowLoopback(ctx)

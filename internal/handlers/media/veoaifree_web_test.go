@@ -187,6 +187,26 @@ func TestHandleVeoFreeWebVideo(t *testing.T) {
 	}
 }
 
+// The artifact host is checked by name before the download, but that check and
+// the dial resolve separately. The dial itself must run through the guarded
+// transport so a rebinding answer cannot steer it into the operator's network.
+func TestVeoFreeArtifactDialIsGuarded(t *testing.T) {
+	t.Setenv("ALLOW_PRIVATE_NETWORKING", "false")
+	internal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("INTERNAL"))
+	}))
+	defer internal.Close()
+	prev := veoFreeAllowPrivateHosts
+	veoFreeAllowPrivateHosts = false
+	t.Cleanup(func() { veoFreeAllowPrivateHosts = prev })
+
+	resp, err := veoFreeDo(context.Background(), &veoFreeSession{}, http.MethodGet, internal.URL, nil, nil)
+	if err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("an artifact dial reached an internal server")
+	}
+}
+
 func TestVeoFreeArtifactGuards(t *testing.T) {
 	t.Run("private artifact host is refused", func(t *testing.T) {
 		if err := veoFreeAssertPublicHost(context.Background(), "127.0.0.1"); err == nil {

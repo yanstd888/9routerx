@@ -10,14 +10,17 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"9routerx/proxy/internal/handlers/chat"
 	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/log"
+	"9routerx/proxy/internal/proxy"
 )
 
 // UC web (uncensored.com persona) media provider, ported from upstream
@@ -199,13 +202,47 @@ func ucDecodeJWT(token string) map[string]any {
 // The persona endpoints are fixed HTTPS origins in production; they are vars
 // so the test suite can aim them at fakes.
 var (
-	ucHTTPClient   = &http.Client{Timeout: 60 * time.Second}
-	ucClerkFAPI    = "https://clerk.uncensored.com"
-	ucImageURL     = "https://internal.chatuncensored.ai/v2/image-gen"
-	ucVideoURL     = "https://internal.chatuncensored.ai/image_to_video"
-	ucSignedURL    = "https://internal-6.pubyar.com/generate-signed-url"
-	ucPollInterval = 5 * time.Second
+	ucHTTPClientOnce sync.Once
+	ucHTTPClientVal  *http.Client
+	ucClerkFAPI      = "https://clerk.uncensored.com"
+	ucImageURL       = "https://internal.chatuncensored.ai/v2/image-gen"
+	ucVideoURL       = "https://internal.chatuncensored.ai/image_to_video"
+	ucSignedURL      = "https://internal-6.pubyar.com/generate-signed-url"
+	ucPollInterval   = 5 * time.Second
 )
+
+// ucHTTPClient is the client every UC request uses. It is built lazily so the
+// SSRF-guarded transport's http.ProxyFromEnvironment lookup is not frozen by
+// package init before main() syncs the environment.
+func ucHTTPClient() *http.Client {
+	ucHTTPClientOnce.Do(func() {
+		ucHTTPClientVal = &http.Client{Timeout: 60 * time.Second, Transport: proxy.NewSafeTransport()}
+	})
+	return ucHTTPClientVal
+}
+
+// ucGuardURL judges a URL before the gateway fetches it on a caller's or the
+// upstream's behalf: metadata endpoints are refused always, private and
+// loopback targets only under the operator's opt-ins, and plain http only when
+// a local target is permitted. The guarded transport re-judges the resolved
+// address at connect time, which is what closes DNS rebinding.
+func ucGuardURL(ctx context.Context, raw string) (context.Context, error) {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" {
+		return ctx, ucFail(400, "invalid media URL")
+	}
+	allowLocal := proxy.AllowPrivateProviderURLs() || proxy.IsPrivateNetworkingAllowed() || proxy.IsLoopbackAllowed(ctx)
+	if err := proxy.AssertDispatchURLAllowed(raw, allowLocal); err != nil {
+		return ctx, ucFail(403, "media URL blocked by SSRF guard: %v", err)
+	}
+	if !allowLocal && parsed.Scheme != "https" {
+		return ctx, ucFail(400, "media URL must use HTTPS")
+	}
+	if allowLocal {
+		ctx = proxy.WithAllowLoopback(ctx)
+	}
+	return ctx, nil
+}
 
 // ucSession is a minted Clerk session.
 type ucSession struct {
@@ -248,7 +285,7 @@ func ucMintSession(ctx context.Context, cookieHeader string) (*ucSession, error)
 			for k, v := range clerkHeaders() {
 				req.Header.Set(k, v)
 			}
-			if resp, err := ucHTTPClient.Do(req); err == nil {
+			if resp, err := ucHTTPClient().Do(req); err == nil {
 				rotated = ucReadSetCookie(resp, "__client")
 				body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 				_ = resp.Body.Close()
@@ -305,7 +342,7 @@ func ucMintSession(ctx context.Context, cookieHeader string) (*ucSession, error)
 	req.Header.Set("Origin", ucOrigin)
 	req.Header.Set("Referer", ucOrigin+"/")
 	req.Header.Set("Cookie", jar.header())
-	resp, err := ucHTTPClient.Do(req)
+	resp, err := ucHTTPClient().Do(req)
 	if err != nil {
 		return nil, ucFail(502, "UC Clerk token mint failed: %v", err)
 	}
@@ -423,6 +460,10 @@ func ucAspectFor(size string, allowed []string) map[string]any {
 // A 4xx other than 429 is logged and polling continues — the artifact can
 // appear after a transient probe failure.
 func ucPollResult(ctx context.Context, url string, timeout time.Duration) error {
+	ctx, err := ucGuardURL(ctx, url)
+	if err != nil {
+		return err
+	}
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		select {
@@ -435,7 +476,7 @@ func ucPollResult(ctx context.Context, url string, timeout time.Duration) error 
 			return err
 		}
 		req.Header.Set("Referer", ucOrigin+"/")
-		resp, err := ucHTTPClient.Do(req)
+		resp, err := ucHTTPClient().Do(req)
 		if err != nil {
 			continue // transient network — keep polling
 		}
@@ -453,12 +494,16 @@ func ucPollResult(ctx context.Context, url string, timeout time.Duration) error 
 
 // ucDownload fetches the finished artifact as base64.
 func ucDownload(ctx context.Context, url string) (b64, mime string, err error) {
+	ctx, err = ucGuardURL(ctx, url)
+	if err != nil {
+		return "", "", err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return "", "", err
 	}
 	req.Header.Set("Referer", ucOrigin+"/")
-	resp, err := ucHTTPClient.Do(req)
+	resp, err := ucHTTPClient().Do(req)
 	if err != nil {
 		return "", "", err
 	}
@@ -486,13 +531,17 @@ func ucResolveImageBytes(ctx context.Context, ref string) ([]byte, error) {
 		return base64.StdEncoding.DecodeString(m[1])
 	}
 	if strings.HasPrefix(ref, "http://") || strings.HasPrefix(ref, "https://") {
+		ctx, err := ucGuardURL(ctx, ref)
+		if err != nil {
+			return nil, err
+		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, ref, nil)
 		if err != nil {
 			return nil, err
 		}
 		req.Header.Set("Accept", "image/*")
 		req.Header.Set("User-Agent", ucBrowserUA)
-		resp, err := ucHTTPClient.Do(req)
+		resp, err := ucHTTPClient().Do(req)
 		if err != nil {
 			return nil, err
 		}
@@ -683,12 +732,16 @@ func (h *MediaHandler) handleUcWebVideo(w http.ResponseWriter, r *http.Request, 
 			if signed.SignedURL == "" || signed.BlobName == "" {
 				return "", "", ucFail(502, "UC signed-url response missing signed_url or blob_name")
 			}
-			putReq, err := http.NewRequestWithContext(r.Context(), http.MethodPut, signed.SignedURL, bytes.NewReader(imageBytes))
+			putCtx, err := ucGuardURL(r.Context(), signed.SignedURL)
+			if err != nil {
+				return "", "", err
+			}
+			putReq, err := http.NewRequestWithContext(putCtx, http.MethodPut, signed.SignedURL, bytes.NewReader(imageBytes))
 			if err != nil {
 				return "", "", err
 			}
 			putReq.Header.Set("Content-Type", "image/png")
-			putResp, err := ucHTTPClient.Do(putReq)
+			putResp, err := ucHTTPClient().Do(putReq)
 			if err != nil {
 				return "", "", ucFail(502, "UC input-image upload failed: %v", err)
 			}
@@ -787,7 +840,7 @@ func ucPostJSONInto(ctx context.Context, url string, headers map[string]string, 
 	for k, v := range headers {
 		req.Header.Set(k, fmt.Sprint(v))
 	}
-	resp, err := ucHTTPClient.Do(req)
+	resp, err := ucHTTPClient().Do(req)
 	if err != nil {
 		return ucFail(502, "UC request failed: %v", err)
 	}

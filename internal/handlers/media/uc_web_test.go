@@ -345,6 +345,35 @@ func TestHandleUcWebVideo(t *testing.T) {
 	})
 }
 
+// The caller-supplied image URL and the upstream-named result URL are dialed
+// by the gateway, so they owe the same SSRF guard as any other request-
+// influenced target: a loopback server must stay unreachable when the
+// operator has not opted into private networking.
+func TestUcFetchedURLsAreGuarded(t *testing.T) {
+	t.Setenv("ALLOW_PRIVATE_NETWORKING", "false")
+	var hits atomic.Int32
+	internal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "image/png")
+		w.Write([]byte("INTERNAL"))
+	}))
+	defer internal.Close()
+
+	t.Run("caller image URL", func(t *testing.T) {
+		if _, err := ucResolveImageBytes(context.Background(), internal.URL+"/img.png"); err == nil {
+			t.Fatal("the caller's image URL reached an internal server")
+		}
+	})
+	t.Run("upstream result URL", func(t *testing.T) {
+		if _, _, err := ucDownload(context.Background(), internal.URL+"/artifact"); err == nil {
+			t.Fatal("the upstream's result URL reached an internal server")
+		}
+	})
+	if got := hits.Load(); got != 0 {
+		t.Errorf("internal server was dialed %d times", got)
+	}
+}
+
 func TestUcAspectFor(t *testing.T) {
 	tests := []struct {
 		name    string

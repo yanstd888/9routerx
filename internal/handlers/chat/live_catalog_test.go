@@ -132,6 +132,11 @@ func TestKiroRegion(t *testing.T) {
 		{profileArn: "arn:aws:codewhisperer:eu-west-1:123456789012:profile/ABC", want: "eu-west-1"},
 		{profileArn: "", want: kiroDefaultRegion},
 		{profileArn: "not-an-arn", want: kiroDefaultRegion},
+		// The region becomes a DNS label in the catalog URL's authority; a
+		// value carrying URL syntax must not move the host.
+		{profileArn: "arn:aws:codewhisperer:x@evil.com/:123456789012:profile/ABC", want: kiroDefaultRegion},
+		{profileArn: "arn:aws:codewhisperer:us-east-1.evil.com:123456789012:profile/ABC", want: kiroDefaultRegion},
+		{profileArn: "arn:aws:codewhisperer:US-EAST-1:123456789012:profile/ABC", want: kiroDefaultRegion},
 	}
 	for _, tt := range tests {
 		if got := kiroRegion(tt.profileArn); got != tt.want {

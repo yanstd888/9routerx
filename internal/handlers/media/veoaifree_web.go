@@ -14,10 +14,12 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"9routerx/proxy/internal/handlers/chat"
 	"9routerx/proxy/internal/log"
+	"9routerx/proxy/internal/proxy"
 )
 
 // veoaifree.com free media generator, ported from upstream
@@ -55,7 +57,28 @@ var (
 			return http.ErrUseLastResponse
 		},
 	}
+	veoFreeGuardedOnce   sync.Once
+	veoFreeGuardedClient *http.Client
 )
+
+// veoFreeDialClient is the client the no-private-hosts mode dials through. The
+// public-host check before a download resolves the name once, but the dial
+// resolves it again; the SSRF-guarded transport judges the resolved address at
+// connect time, so a rebinding answer cannot steer the download into the
+// operator's network. Built lazily so package init does not freeze
+// http.ProxyFromEnvironment before main() syncs the environment.
+func veoFreeDialClient() *http.Client {
+	veoFreeGuardedOnce.Do(func() {
+		veoFreeGuardedClient = &http.Client{
+			Timeout: veoFreeFetchTimeout,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+			Transport: proxy.NewSafeTransport(),
+		}
+	})
+	return veoFreeGuardedClient
+}
 
 var veoFreeNonceRE = regexp.MustCompile(`nonce":"([a-f0-9]+)"`)
 
@@ -99,7 +122,11 @@ func veoFreeDo(ctx context.Context, session *veoFreeSession, method, target stri
 	if cookie := session.cookieHeader(); cookie != "" && req.Header.Get("Cookie") == "" {
 		req.Header.Set("Cookie", cookie)
 	}
-	resp, err := veoFreeClient.Do(req)
+	client := veoFreeClient
+	if !veoFreeAllowPrivateHosts {
+		client = veoFreeDialClient()
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}

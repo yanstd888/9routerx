@@ -187,6 +187,33 @@ func TestSuggestedModelsOpenRouterFree(t *testing.T) {
 	}
 }
 
+// The url parameter is caller-controlled; with the operator's private-network
+// opt-in off, a loopback feed must not be fetched at all.
+func TestSuggestedModelsFeedURLIsGuarded(t *testing.T) {
+	t.Setenv("ALLOW_PRIVATE_NETWORKING", "false")
+	var hits int
+	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"data":[{"id":"a-free","pricing":{"prompt":"0","completion":"0"},"context_length":250000}]}`))
+	}))
+	defer feed.Close()
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL)+"&type=openrouter-free", nil)
+	rec := httptest.NewRecorder()
+	HandleSuggestedModels(rec, req)
+	if hits != 0 {
+		t.Fatalf("loopback feed was fetched %d times", hits)
+	}
+	var out struct {
+		Data []suggestedModel `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Data) != 0 {
+		t.Fatalf("expected empty data, got %s (%v)", rec.Body.String(), err)
+	}
+}
+
 func TestSuggestedModelsBadRequests(t *testing.T) {
 	for _, target := range []string{
 		"/api/providers/suggested-models",
