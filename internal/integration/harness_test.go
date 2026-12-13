@@ -66,6 +66,9 @@ func newEnv(t *testing.T) *Env {
 func newEnvWithTokenSaver(t *testing.T, build func(*db.Repo) *handlers.TokenSaverConfig) *Env {
 	t.Helper()
 	t.Setenv("ALLOW_PRIVATE_NETWORKING", "true")
+	// The suite exercises the web-session lanes themselves; the kill switch has
+	// its own unit tests, so the harness turns it on rather than every web test.
+	t.Setenv("ENABLE_WEB_EXECUTORS", "true")
 
 	// The usage-write assertions read rows straight after the HTTP response,
 	// so the harness runs the usage writer inline like the synchronous path

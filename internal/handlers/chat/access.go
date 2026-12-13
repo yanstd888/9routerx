@@ -264,6 +264,22 @@ func modelAllowed(patterns []string, candidates ...string) bool {
 	return false
 }
 
+// modelDenied reports whether a deny term of the policy matches one of the
+// candidates. It is the deny half of modelAllowed, for callers the allowlist
+// does not bind (a combo's seats, which the combo-name grant covers) but an
+// explicit exclusion still does.
+func modelDenied(patterns []string, candidates ...string) bool {
+	_, denies, _ := parseAllowRules(patterns)
+	for _, deny := range denies {
+		for _, candidate := range candidates {
+			if providers.MatchDenyEntry(deny, candidate) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // parseAllowRules splits an allowlist into its positive patterns and its deny
 // terms, and reports how many non-blank entries the list held.
 //
@@ -325,15 +341,18 @@ func (h *ChatHandler) accessCandidates(modelID string) []string {
 	return out
 }
 
-// comboSeatsAllowed drops the seats of a combo the calling key's model policy
-// forbids, before any of them is dispatched. The entry-point gate only judged
-// the requested id (the combo name), so without this a restricted key could
-// spend every seat behind it, including models its deny list excludes.
+// comboSeatsAllowed drops the seats of a combo that the calling key's policy
+// explicitly denies, before any of them is dispatched. The entry-point gate
+// judged the requested id (the combo name), and a combo grant deliberately
+// covers its seats for the allowlist (the grant names the combo, see
+// TestComboGrantDoesNotGrantDirectLeafAccess) - but a deny term is an explicit
+// exclusion, and without this a restricted key could spend every seat behind a
+// combo, including models its deny list names.
 //
-// The allowlist is loaded once for the whole ladder. A policy read failure
-// aborts the request with the same 503 the entry gate writes: dropping every
-// seat instead would surface as "all combo models failed" and hide a policy
-// outage the client has to see. It reports false when the response was written.
+// The policy is loaded once for the whole ladder. A policy read failure aborts
+// the request with the same 503 the entry gate writes: dropping every seat
+// instead would surface as "all combo models failed" and hide a policy outage
+// the client has to see. It reports false when the response was written.
 func (h *ChatHandler) comboSeatsAllowed(ctx context.Context, cw *committedResponseWriter, seats []string) ([]string, bool) {
 	key := requestKeyFromContext(ctx)
 	patterns, err := h.effectiveAllowedModels(key)
@@ -347,8 +366,8 @@ func (h *ChatHandler) comboSeatsAllowed(ctx context.Context, cw *committedRespon
 			log.Info("combo", "seat hidden for api key, skipping", "model", seat)
 			continue
 		}
-		if !modelAllowed(patterns, h.accessCandidates(seat)...) {
-			log.Info("combo", "seat denied by api key allowlist, skipping", "model", seat)
+		if modelDenied(patterns, h.accessCandidates(seat)...) {
+			log.Info("combo", "seat denied by api key policy, skipping", "model", seat)
 			continue
 		}
 		out = append(out, seat)
