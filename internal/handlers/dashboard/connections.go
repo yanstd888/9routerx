@@ -1593,14 +1593,17 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 	baseURL = strings.TrimSuffix(baseURL, "/")
 	// The stored baseUrl is write-scope input; the probe carries the stored key.
 	// Metadata is refused either way, and private or loopback targets only
-	// under the operator's existing opt-ins. The guarded probe client below
-	// re-judges the resolved address at dial time, so a rebind between this
-	// check and the dial still fails.
+	// under the operator's existing opt-ins (or, for loopback, a dashboard
+	// request that comes from the same machine, the rule the provider-node
+	// write path applies). The guarded probe client below re-judges the
+	// resolved address at dial time, so a rebind between this check and the
+	// dial still fails.
 	if handlerutil.IsCloudMetadataURL(r.Context(), baseURL) {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "base URL is not allowed")
 		return
 	}
-	if !probeAllowsPrivate(r.Context()) {
+	allowLocal := probeAllowLocal(r)
+	if !allowLocal {
 		if err := handlerutil.AssertPublicURL(baseURL); err != nil {
 			handlerutil.WriteJSONError(w, http.StatusBadRequest, "base URL is not allowed")
 			return
@@ -1615,7 +1618,7 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 	} else {
 		headers["Authorization"] = "Bearer " + connData.APIKey
 	}
-	status, body, err := validateProbeDo(r.Context(), http.MethodGet, baseURL+"/models", headers, nil)
+	status, body, err := validateProbeDo(probeContextFor(r, allowLocal), http.MethodGet, baseURL+"/models", headers, nil)
 	if err != nil {
 		statusCode, _, errMsg := ClassifyUpstreamNetworkError(err)
 		handlerutil.WriteJSONError(w, statusCode, "failed to fetch models: "+errMsg)

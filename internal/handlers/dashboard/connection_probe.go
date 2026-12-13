@@ -308,7 +308,14 @@ func (h *DashboardHandler) HandleTestConnection(w http.ResponseWriter, r *http.R
 	}
 	data := parseConnectionProbeData(raw)
 
-	out := h.testSingleConnection(r.Context(), conn, data, raw)
+	// A probe started from the gateway's own machine may target a service on
+	// it (a local ollama or LM Studio behind a custom node); the guarded
+	// probe client otherwise refuses loopback. Remote callers get no marker.
+	probeCtx := r.Context()
+	if nodeRequestIsLocal(r) {
+		probeCtx = proxy.WithAllowLoopback(probeCtx)
+	}
+	out := h.testSingleConnection(probeCtx, conn, data, raw)
 	h.persistProbeResult(conn, raw, out)
 
 	payload := map[string]any{

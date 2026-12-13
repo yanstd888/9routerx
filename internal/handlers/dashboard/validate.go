@@ -81,6 +81,29 @@ func probeAllowsPrivate(ctx context.Context) bool {
 	return proxy.AllowPrivateProviderURLs() || proxy.IsPrivateNetworkingAllowed() || proxy.IsLoopbackAllowed(ctx)
 }
 
+// probeAllowLocal is probeAllowsPrivate plus the request-locality rule the
+// provider-node write path already applies: a dashboard request from loopback
+// may target a service on the operator's own machine (a local ollama, an
+// LM Studio). A remote caller gets no such allowance.
+func probeAllowLocal(r *http.Request) bool {
+	if r == nil {
+		return probeAllowsPrivate(context.Background())
+	}
+	return probeAllowsPrivate(r.Context()) || nodeRequestIsLocal(r)
+}
+
+// probeContextFor returns the request context prepared for a probe: when the
+// target may be local, it carries the loopback marker the guarded dialer reads
+// (the marker relaxes only loopback; other private ranges still need
+// ALLOW_PRIVATE_NETWORKING).
+func probeContextFor(r *http.Request, allowLocal bool) context.Context {
+	ctx := r.Context()
+	if allowLocal && !proxy.IsLoopbackAllowed(ctx) {
+		ctx = proxy.WithAllowLoopback(ctx)
+	}
+	return ctx
+}
+
 // probeRedirectPolicy is the CheckRedirect of every probe client. A probe is a
 // credential-bearing request to one configured endpoint; a redirect is the
 // upstream naming a different one. Same-origin hops (a trailing slash, a path
