@@ -1,0 +1,7 @@
+### Fixed
+- Resource exhaustion and quadratic work (security audit, section 2, 57 findings). Upstream success bodies and streams that were read whole now carry a cap and answer a clear error when it is exceeded (media lanes, antigravity, deepseek/muse/meta streams, windsurf frames, qoder and trae lines). Buffers that grew per delta are `[]byte` with amortized append and a byte cap (tool arguments, grok held tool calls, SSE collect writer), and the quadratic rebuilds in the translator (truncated-JSON repair, tool-response fix-up, fingerprint alias numbering, tool-call-id uniquifier, Gemini function-response sanitizer) are one-pass. Leaks that nothing swept are swept or capped: a2a tasks, daemon run log, reversible-recall store, upstream leases, freebuff pending sessions, minimax voice cache, FreePI affinity pins (ids hashed, not truncated). The HTTP server gained a `ReadTimeout`, the MITM listener handshake/read deadlines and a connection cap, batch pages are clamped, and the provider share import checks its size before reading and its caps before decoding.
+
+### Verification
+- Red-first test for each finding, with structural assertions (caps applied, entries released, allocation budgets) rather than wall-clock thresholds; each test failed on the pre-fix code and passes after.
+- Full `go test ./...` green; `golangci-lint` ratchet 0 issues; `bun test src` and `bun run build` green for the web changes.
+- No new dependencies.
