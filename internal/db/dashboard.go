@@ -35,7 +35,7 @@ func (r *Repo) UpdateProviderConnection(id string, name string, priority *int, i
 	if err != nil {
 		return err
 	}
-	_, err = r.db.Exec(
+	_, err = r.db.ExecContext(context.Background(),
 		`UPDATE providerConnections SET name = ?, priority = ?, isActive = ?, data = ?, updatedAt = ? WHERE id = ?`,
 		nameVal, priority, activeInt, sealed, now, id,
 	)

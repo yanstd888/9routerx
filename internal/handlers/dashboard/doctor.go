@@ -117,7 +117,7 @@ func (h *DashboardHandler) HandleGetDoctor(w http.ResponseWriter, r *http.Reques
 			"point the backup destination somewhere writable in Profile", started)
 	} else {
 		name := probe.Name()
-		probe.Close()
+		_ = probe.Close()
 		_ = os.Remove(name)
 		add("backups", "pass", dir+" writable", "", started)
 	}
