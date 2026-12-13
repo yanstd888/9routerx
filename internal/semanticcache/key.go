@@ -58,7 +58,7 @@ func buildCacheKey(ownerID, sessionID string, req *translator.OpenAIRequest) str
 func writeFramed(h io.Writer, label, value string) {
 	_, _ = h.Write([]byte(label))
 	_, _ = h.Write([]byte(":"))
-	_, _ = h.Write([]byte(fmt.Sprintf("%d", len(value))))
+	_, _ = fmt.Fprintf(h, "%d", len(value))
 	_, _ = h.Write([]byte(":"))
 	_, _ = h.Write([]byte(value))
 	_, _ = h.Write([]byte("\n"))
