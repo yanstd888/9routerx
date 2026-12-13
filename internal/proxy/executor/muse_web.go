@@ -13,6 +13,7 @@ import (
 
 	json "encoding/json/v2"
 
+	"9routerx/proxy/internal/constants"
 	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/proxy"
 	"9routerx/proxy/internal/translator"
@@ -34,9 +35,9 @@ func ForwardMuseWeb(w http.ResponseWriter, req *Request) error {
 	}
 
 	var parsed struct {
-		Model    string                   `json:"model"`
+		Model    string                     `json:"model"`
 		Messages []translator.OpenAIMessage `json:"messages"`
-		Stream   bool                     `json:"stream"`
+		Stream   bool                       `json:"stream"`
 	}
 	if err := json.Unmarshal(req.Body, &parsed); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "muse-web: invalid request body")
@@ -156,7 +157,7 @@ func renderBaiduMusePrompt(messages []translator.OpenAIMessage) string {
 }
 
 func streamBaiduMuseResponse(w http.ResponseWriter, upstream io.Reader, model string, isStream bool) error {
-	scanner := bufio.NewScanner(upstream)
+	scanner := bufio.NewScanner(io.LimitReader(upstream, constants.MaxUpstreamBodyBytes))
 	scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
 
 	flusher, isFlusher := w.(http.Flusher)
@@ -200,7 +201,6 @@ func streamBaiduMuseResponse(w http.ResponseWriter, upstream io.Reader, model st
 		}
 
 		if deltaText != "" {
-			accumulated.WriteString(deltaText)
 			if isStream {
 				chunk := map[string]any{
 					"id":      id,
@@ -220,6 +220,10 @@ func streamBaiduMuseResponse(w http.ResponseWriter, upstream io.Reader, model st
 				if isFlusher {
 					flusher.Flush()
 				}
+			} else {
+				// The accumulated answer is only read when the whole
+				// response is folded; in streaming mode it would just grow.
+				accumulated.WriteString(deltaText)
 			}
 		}
 	}

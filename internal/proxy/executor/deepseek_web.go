@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"9routerx/proxy/internal/constants"
 	"9routerx/proxy/internal/providers"
 	"9routerx/proxy/internal/proxy"
 )
@@ -424,7 +425,7 @@ func deepSeekStreamToClient(w http.ResponseWriter, req *Request, upstream io.Rea
 	// and never the tags.
 	var scrubber deepSeekDSMLScrubber
 	thinkingSent, contentSent, roleAnnounced := 0, 0, false
-	scanErr := proxy.ScanStream(upstream, func(payload []byte) {
+	scanErr := proxy.ScanStream(io.LimitReader(upstream, constants.MaxUpstreamBodyBytes), func(payload []byte) {
 		if emitErr != nil {
 			return
 		}
@@ -554,7 +555,7 @@ func deepSeekCollectToClient(w http.ResponseWriter, req *Request, upstream io.Re
 // answer has to outlive the read: it decides whether the conversation can be
 // continued and whether the account has to be cooled down.
 func deepSeekDrain(upstream io.Reader, accumulator *deepSeekStreamAccumulator) error {
-	return proxy.ScanStream(upstream, func(payload []byte) {
+	return proxy.ScanStream(io.LimitReader(upstream, constants.MaxUpstreamBodyBytes), func(payload []byte) {
 		accumulator.consume(payload)
 	})
 }

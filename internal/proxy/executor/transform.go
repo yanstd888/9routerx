@@ -7,7 +7,6 @@ import (
 	json "encoding/json/v2"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 
 	"9routerx/proxy/internal/providers"
@@ -135,6 +134,64 @@ func clampCallID(id string) string {
 	return id
 }
 
+// repairResponsesCallIDs pairs each Responses input output with the call it
+// answers, and gives an output that lost its call_id the oldest unmatched one
+// (PR #4090).
+func repairResponsesCallIDs(inList []any) {
+	// pendingCallIDs keeps arrival order for an output that carries no id;
+	// the counts give O(1) matching instead of a scan per output.
+	var pendingCallIDs []string
+	pendingCallCount := map[string]int{}
+	toolSeq := 0
+	for _, item := range inList {
+		itemMap, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		itemType, _ := itemMap["type"].(string)
+		switch itemType {
+		case "function_call", "custom_tool_call":
+			cid, _ := itemMap["call_id"].(string)
+			if cid == "" {
+				cid = fmt.Sprintf("call_%d", toolSeq)
+				toolSeq++
+				itemMap["call_id"] = cid
+			}
+			if len(cid) > maxCallIDLen {
+				cid = cid[:maxCallIDLen]
+				itemMap["call_id"] = cid
+			}
+			pendingCallIDs = append(pendingCallIDs, cid)
+			pendingCallCount[cid]++
+		case "function_call_output", "custom_tool_call_output":
+			cid, _ := itemMap["call_id"].(string)
+			if cid != "" {
+				if pendingCallCount[cid] > 0 {
+					pendingCallCount[cid]--
+				}
+			} else {
+				// Drop entries that were already matched by id.
+				for len(pendingCallIDs) > 0 && pendingCallCount[pendingCallIDs[0]] == 0 {
+					pendingCallIDs = pendingCallIDs[1:]
+				}
+				if len(pendingCallIDs) > 0 {
+					cid = pendingCallIDs[0]
+					pendingCallIDs = pendingCallIDs[1:]
+					pendingCallCount[cid]--
+					itemMap["call_id"] = cid
+				} else {
+					cid = fmt.Sprintf("call_%d", toolSeq)
+					toolSeq++
+					itemMap["call_id"] = cid
+				}
+			}
+			if len(cid) > maxCallIDLen {
+				itemMap["call_id"] = cid[:maxCallIDLen]
+			}
+		}
+	}
+}
+
 // buildResponsesBody transforms OpenAI Chat Completions body → Responses API body.
 // Returns (responsesBody, modelName, error).
 func buildResponsesBody(body []byte) ([]byte, string, error) {
@@ -210,48 +267,7 @@ func buildResponsesBody(body []byte) ([]byte, string, error) {
 
 			// PR #4090: Repair missing call_id and clamp call_id in existing input items
 			if inList, ok := m["input"].([]any); ok {
-				var pendingCallIDs []string
-				toolSeq := 0
-				for _, item := range inList {
-					if itemMap, ok := item.(map[string]any); ok {
-						itemType, _ := itemMap["type"].(string)
-						switch itemType {
-						case "function_call", "custom_tool_call":
-							cid, _ := itemMap["call_id"].(string)
-							if cid == "" {
-								cid = fmt.Sprintf("call_%d", toolSeq)
-								toolSeq++
-								itemMap["call_id"] = cid
-							}
-							if len(cid) > maxCallIDLen {
-								cid = cid[:maxCallIDLen]
-								itemMap["call_id"] = cid
-							}
-							pendingCallIDs = append(pendingCallIDs, cid)
-						case "function_call_output", "custom_tool_call_output":
-							cid, _ := itemMap["call_id"].(string)
-							if cid != "" {
-								for idx, p := range pendingCallIDs {
-									if p == cid {
-										pendingCallIDs = slices.Delete(pendingCallIDs, idx, idx+1)
-										break
-									}
-								}
-							} else if len(pendingCallIDs) > 0 {
-								cid = pendingCallIDs[0]
-								pendingCallIDs = pendingCallIDs[1:]
-								itemMap["call_id"] = cid
-							} else {
-								cid = fmt.Sprintf("call_%d", toolSeq)
-								toolSeq++
-								itemMap["call_id"] = cid
-							}
-							if len(cid) > maxCallIDLen {
-								itemMap["call_id"] = cid[:maxCallIDLen]
-							}
-						}
-					}
-				}
+				repairResponsesCallIDs(inList)
 			}
 
 			// Strip Unicode property escapes from existing tools parameters (Codex /responses validator parity #3922)
@@ -324,6 +340,7 @@ func buildResponsesBody(body []byte) ([]byte, string, error) {
 	var inputItems []map[string]any
 	instructions := oreq.Instructions
 	var pendingToolCallIDs []string
+	pendingToolCallCount := map[string]int{}
 	toolSeq := 0
 
 	for i, msg := range messages {
@@ -383,6 +400,7 @@ func buildResponsesBody(body []byte) ([]byte, string, error) {
 					cid = fmt.Sprintf("call_%d_%d", toolSeq, tcIdx)
 				}
 				pendingToolCallIDs = append(pendingToolCallIDs, cid)
+				pendingToolCallCount[cid]++
 				inputItems = append(inputItems, map[string]any{
 					"type":      "function_call",
 					"call_id":   clampCallID(cid),
@@ -395,17 +413,20 @@ func buildResponsesBody(body []byte) ([]byte, string, error) {
 			text := ExtractSimpleText(msg.Content)
 			cid := msg.ToolCallID
 			if cid != "" {
-				for idx, p := range pendingToolCallIDs {
-					if p == cid {
-						pendingToolCallIDs = slices.Delete(pendingToolCallIDs, idx, idx+1)
-						break
-					}
+				if pendingToolCallCount[cid] > 0 {
+					pendingToolCallCount[cid]--
 				}
-			} else if len(pendingToolCallIDs) > 0 {
-				cid = pendingToolCallIDs[0]
-				pendingToolCallIDs = pendingToolCallIDs[1:]
 			} else {
-				cid = fmt.Sprintf("call_tool_%d", i)
+				for len(pendingToolCallIDs) > 0 && pendingToolCallCount[pendingToolCallIDs[0]] == 0 {
+					pendingToolCallIDs = pendingToolCallIDs[1:]
+				}
+				if len(pendingToolCallIDs) > 0 {
+					cid = pendingToolCallIDs[0]
+					pendingToolCallIDs = pendingToolCallIDs[1:]
+					pendingToolCallCount[cid]--
+				} else {
+					cid = fmt.Sprintf("call_tool_%d", i)
+				}
 			}
 			inputItems = append(inputItems, map[string]any{
 				"type":    "function_call_output",

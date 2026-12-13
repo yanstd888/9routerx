@@ -210,7 +210,7 @@ func ForwardFreepi(w http.ResponseWriter, req *Request) error {
 	if err := ForwardOpenAI(capture, req); err != nil {
 		return err
 	}
-	if capture.status == http.StatusUpgradeRequired {
+	if capture.status == http.StatusUpgradeRequired && !capture.released {
 		required := ParseFreepiRequiredVersion(capture.body)
 		if required != "" && compareFreepiVersions(required, currentFreepiVersion()) > 0 {
 			liftFreepiVersion(required)
@@ -234,6 +234,11 @@ func freepiTokenFingerprint(token string) string {
 	return strconv.FormatUint(uint64(sum), 16)
 }
 
+// freepiMaxProbeBody bounds the 426 body the probe buffers. The version lift
+// only needs the small JSON error document; a larger body is streamed through
+// instead of being held.
+const freepiMaxProbeBody = 64 << 10
+
 // freepiHeaderProbe buffers a non-streaming response just long enough to
 // inspect a 426 body. Everything else is written through unchanged.
 type freepiHeaderProbe struct {
@@ -244,6 +249,9 @@ type freepiHeaderProbe struct {
 	decided   bool
 	buffering bool
 	flushed   bool
+	// released is set once the body outgrew the buffer and was passed through:
+	// the response can no longer be replaced by a version-lift retry.
+	released bool
 }
 
 func (p *freepiHeaderProbe) WriteHeader(status int) {
@@ -268,15 +276,22 @@ func (p *freepiHeaderProbe) Write(b []byte) (int, error) {
 		p.WriteHeader(http.StatusOK)
 	}
 	if p.buffering {
-		p.body = append(p.body, b...)
-		return len(b), nil
+		if len(p.body)+len(b) <= freepiMaxProbeBody {
+			p.body = append(p.body, b...)
+			return len(b), nil
+		}
+		// The body outgrew what the version lift needs: write what was held and
+		// stream the rest, so the upstream cannot grow the buffer any further.
+		p.release()
 	}
 	return p.ResponseWriter.Write(b)
 }
-func (p *freepiHeaderProbe) flush() {
-	if p.flushed || !p.buffering {
-		return
-	}
+
+// release gives up on replacing the response: the buffered prefix is written
+// out and everything after it is passed through.
+func (p *freepiHeaderProbe) release() {
+	p.buffering = false
+	p.released = true
 	p.flushed = true
 	if p.status == 0 {
 		p.status = http.StatusOK
@@ -287,7 +302,17 @@ func (p *freepiHeaderProbe) flush() {
 		}
 	}
 	p.ResponseWriter.WriteHeader(p.status)
-	_, _ = p.ResponseWriter.Write(p.body)
+	if len(p.body) > 0 {
+		_, _ = p.ResponseWriter.Write(p.body)
+	}
+	p.body = nil
+}
+
+func (p *freepiHeaderProbe) flush() {
+	if p.flushed || !p.buffering {
+		return
+	}
+	p.release()
 }
 
 // freepiHash is a small FNV-1a; used only to key in-memory queue slots.

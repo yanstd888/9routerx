@@ -195,3 +195,16 @@ func TestQoderSleepContextCancelled(t *testing.T) {
 }
 
 func ptrFloat(v float64) *float64 { return &v }
+
+// TestQoderPeekFirstFrameBoundsLine feeds a first frame with no newline: the
+// peek must refuse it at the same cap the non-streaming path uses instead of
+// growing the consumed buffer with the upstream.
+func TestQoderPeekFirstFrameBoundsLine(t *testing.T) {
+	peek, err := qoderPeekFirstFrame(strings.NewReader(strings.Repeat("x", maxQoderSSEBytes+1)))
+	if err == nil {
+		t.Fatalf("peeked %d bytes without an error", len(peek.consumed))
+	}
+	if len(peek.consumed) > maxQoderSSEBytes {
+		t.Fatalf("peek retained %d bytes, want at most %d", len(peek.consumed), maxQoderSSEBytes)
+	}
+}

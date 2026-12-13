@@ -3,6 +3,7 @@ package executor
 
 import (
 	"encoding/base64"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -253,5 +254,28 @@ func TestForwardGrokWebNativeCard(t *testing.T) {
 	}
 	if !strings.Contains(body, `"finish_reason":"tool_calls"`) {
 		t.Errorf("finish_reason tool_calls missing:\n%s", body)
+	}
+}
+
+// TestForwardGrokWebCapsHeldToolCall streams an opened <tool_call> block that
+// never closes: the held buffer must stop at its cap instead of growing with
+// the whole upstream stream.
+func TestForwardGrokWebCapsHeldToolCall(t *testing.T) {
+	token := strings.Repeat("x", 64<<10)
+	lines := []string{`{"result":{"response":{"token":"<tool_call>"}}}`}
+	for total := 0; total <= grokMaxHeldToolCallBytes; total += len(token) {
+		lines = append(lines, fmt.Sprintf(`{"result":{"response":{"token":%q}}}`, token))
+	}
+	ndjson := strings.Join(lines, "\n")
+	grokTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(ndjson))
+	})
+
+	rec := httptest.NewRecorder()
+	req := grokChatRequest(t, `{"model":"grok-4.1-fast","messages":[{"role":"user","content":"hi"}],`+
+		`"tools":[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object"}}}]}`,
+		"sso=abc", true)
+	if err := ForwardGrokWeb(rec, req); err == nil {
+		t.Fatalf("a held tool call past the cap was accepted (%d bytes written)", rec.Body.Len())
 	}
 }

@@ -191,3 +191,27 @@ func TestForwardWindsurf_UpstreamError(t *testing.T) {
 		t.Errorf("expected 400, got %d", ue.StatusCode)
 	}
 }
+
+// TestWSReadFramesRejectsOversizedFrame sends a header that declares a 4 GiB
+// frame followed by streamed data: the reader must refuse the declared length
+// instead of buffering until the stream ends.
+func TestWSReadFramesRejectsOversizedFrame(t *testing.T) {
+	body := append([]byte{0, 0xff, 0xff, 0xff, 0xff}, make([]byte, 64<<10)...)
+	err := wsReadFrames(context.Background(), bytes.NewReader(body), func(byte, []byte) bool { return true })
+	if err == nil {
+		t.Fatal("an oversized frame length was accepted")
+	}
+}
+
+// TestWSDecodeDoneChunkIgnoresOversizedField carries a length-delimited usage
+// field whose declared length is 2^63: advancing the offset by it goes
+// negative and the next varint read would index out of range.
+func TestWSDecodeDoneChunkIgnoresOversizedField(t *testing.T) {
+	usage := []byte{0x1a}                                                             // field 3, wire type 2
+	usage = append(usage, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01) // varint 2^63
+	done := append([]byte{0x0a, byte(len(usage))}, usage...)                          // field 1, length-delimited
+	prompt, completion := wsDecodeDoneChunk(done)
+	if prompt != 0 || completion != 0 {
+		t.Fatalf("usage = (%d, %d), want zeros from a malformed field", prompt, completion)
+	}
+}

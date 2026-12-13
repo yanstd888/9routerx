@@ -2,6 +2,8 @@
 package executor
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"sync"
 	"time"
 )
@@ -23,6 +25,16 @@ type freepiPin struct {
 	expires time.Time
 }
 
+const (
+	// freepiAffinityMaxPins bounds the pins. The conversation ids are supplied
+	// by the client, so an honest client's few conversations must not be the
+	// only thing keeping the map small.
+	freepiAffinityMaxPins = 4096
+	// freepiAffinityMaxIDLen is the longest conversation id stored as-is;
+	// longer ones are stored as their hash.
+	freepiAffinityMaxIDLen = 256
+)
+
 func newFreepiAffinity(ttl time.Duration, now func() time.Time) *freepiAffinity {
 	if now == nil {
 		now = time.Now
@@ -36,14 +48,44 @@ func (a *freepiAffinity) Pin(conversation, candidate string) string {
 	if conversation == "" {
 		return candidate
 	}
+	if len(conversation) > freepiAffinityMaxIDLen {
+		// Hash rather than truncate: two long ids that share a prefix must not
+		// share a pin (one conversation would be sent to another's account).
+		sum := sha256.Sum256([]byte(conversation))
+		conversation = "sha256:" + hex.EncodeToString(sum[:])
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.now()
 	if p, ok := a.pins[conversation]; ok && now.Before(p.expires) {
 		return p.account
 	}
+	if _, ok := a.pins[conversation]; !ok && len(a.pins) >= freepiAffinityMaxPins {
+		a.evictLocked(now)
+	}
 	a.pins[conversation] = freepiPin{account: candidate, expires: now.Add(a.ttl)}
 	return candidate
+}
+
+// evictLocked makes room for one pin: expired entries go first, and when none
+// are expired the pin closest to expiry (the oldest insert) is dropped.
+func (a *freepiAffinity) evictLocked(now time.Time) {
+	for id, p := range a.pins {
+		if !now.Before(p.expires) {
+			delete(a.pins, id)
+		}
+	}
+	if len(a.pins) < freepiAffinityMaxPins {
+		return
+	}
+	oldestID := ""
+	var oldest time.Time
+	for id, p := range a.pins {
+		if oldestID == "" || p.expires.Before(oldest) {
+			oldestID, oldest = id, p.expires
+		}
+	}
+	delete(a.pins, oldestID)
 }
 
 // sweep drops expired pins so idle conversations cannot pin memory forever.

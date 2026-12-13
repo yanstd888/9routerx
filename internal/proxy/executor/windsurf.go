@@ -36,6 +36,10 @@ const (
 	wsExtVers  = "3.14.0"
 	wsLocale   = "en-US"
 	wsReadSize = 32 << 10
+	// wsMaxFrameBytes bounds one gRPC-web frame. The 4-byte header is
+	// upstream-controlled, and a declared length larger than this (or than the
+	// data that follows) would otherwise be buffered until the stream ends.
+	wsMaxFrameBytes = 8 << 20
 )
 
 // wsModelAliases maps dashboard catalog model names to Windsurf wire names.
@@ -264,6 +268,9 @@ func wsDecodeDoneChunk(buf []byte) (int, int) {
 		} else if wireType == 2 {
 			ln, o := wsReadVarint(usage, off)
 			off = o
+			if ln > uint64(len(usage)-off) {
+				break
+			}
 			off += int(ln)
 		} else {
 			break
@@ -575,7 +582,11 @@ func wsReadFrames(ctx context.Context, body io.Reader, onFrame func(flag byte, p
 		if n > 0 {
 			pending = append(pending, buf[:n]...)
 			var continueReading bool
-			pending, continueReading = wsDrainFrames(pending, onFrame)
+			var drainErr error
+			pending, continueReading, drainErr = wsDrainFrames(pending, onFrame)
+			if drainErr != nil {
+				return drainErr
+			}
 			if !continueReading {
 				return nil
 			}
@@ -592,26 +603,30 @@ func wsReadFrames(ctx context.Context, body io.Reader, onFrame func(flag byte, p
 		default:
 		}
 	}
-	_, _ = wsDrainFrames(pending, onFrame)
-	return nil
+	_, _, err := wsDrainFrames(pending, onFrame)
+	return err
 }
 
 // wsDrainFrames pulls every complete frame from pending (5-byte header + payload),
-// returning the leftover bytes and false if onFrame said stop.
-func wsDrainFrames(pending []byte, onFrame func(flag byte, payload []byte) bool) ([]byte, bool) {
+// returning the leftover bytes and false if onFrame said stop. A declared length
+// past wsMaxFrameBytes is a protocol error, not something to buffer.
+func wsDrainFrames(pending []byte, onFrame func(flag byte, payload []byte) bool) ([]byte, bool, error) {
 	off := 0
 	for off+5 <= len(pending) {
 		flag := pending[off]
 		ln := int(pending[off+1])<<24 | int(pending[off+2])<<16 | int(pending[off+3])<<8 | int(pending[off+4])
-		if ln < 0 || off+5+ln > len(pending) {
+		if ln < 0 || ln > wsMaxFrameBytes {
+			return nil, false, fmt.Errorf("windsurf: gRPC frame length %d exceeds %d bytes", ln, wsMaxFrameBytes)
+		}
+		if off+5+ln > len(pending) {
 			break
 		}
 		if !onFrame(flag, pending[off+5:off+5+ln]) {
-			return pending[off:], false
+			return pending[off:], false, nil
 		}
 		off += 5 + ln
 	}
-	return pending[off:], true
+	return pending[off:], true, nil
 }
 
 func wsJSONError(message string) []byte {

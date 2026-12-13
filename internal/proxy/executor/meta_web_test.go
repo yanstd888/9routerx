@@ -4,6 +4,10 @@ package executor
 
 import (
 	"context"
+	"fmt"
+	"strings"
+
+	"github.com/gorilla/websocket"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -161,4 +165,35 @@ func (t *hostRewriteTransport) RoundTrip(req *http.Request) (*http.Response, err
 	clone.URL.Host = parsed.Host
 	clone.Host = parsed.Host
 	return t.base.RoundTrip(clone)
+}
+
+// TestMetaAIWSChatBoundsReply streams more than the reply cap through a fake
+// gateway: the per-message read limit alone leaves the total to the link
+// speed and the exchange timeout.
+func TestMetaAIWSChatBoundsReply(t *testing.T) {
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for i := 0; i < 2; i++ { // intro + prompt
+			_, _, _ = conn.ReadMessage()
+		}
+		value := strings.Repeat("x", 3<<20)
+		frame := fmt.Sprintf(`{"type":"patch","operations":[{"op":"delta","path":"/sections/0/view_model/primitive/text","value":%q}]}`, value)
+		for i := 0; i < 3; i++ {
+			_ = conn.WriteMessage(websocket.TextMessage, []byte(frame))
+		}
+	}))
+	defer srv.Close()
+	previous := metaAIWSURL
+	metaAIWSURL = "ws" + strings.TrimPrefix(srv.URL, "http")
+	t.Cleanup(func() { metaAIWSURL = previous })
+
+	result := metaAIWSChat(context.Background(), "ecto1:token", "cookie=1", "hi", "conv", "")
+	if result.error == "" {
+		t.Fatalf("a reply of %d bytes was accepted without an error", len(result.content))
+	}
 }

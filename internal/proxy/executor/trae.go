@@ -381,6 +381,10 @@ func traeCreateSession(ctx context.Context, client *http.Client, baseURL string,
 	return out.Data.ChatSessionID, out.Data.MessageID, nil
 }
 
+// maxTraeLineBytes bounds one SSE line from the Trae event stream, matching the
+// CommandCode reader's 256 KiB scanner cap.
+const maxTraeLineBytes = 256 << 10
+
 // traeStreamUpstream reads the events SSE until onEvent returns stop=true, the
 // stream ends, or an error. Non-parseable data lines are passed through as
 // {"_raw": ...} (mirroring the reference implementation).
@@ -403,11 +407,11 @@ func traeStreamUpstream(ctx context.Context, client *http.Client, baseURL string
 		return &proxy.UpstreamError{StatusCode: resp.StatusCode, Body: body}
 	}
 
-	reader := bufio.NewReader(resp.Body)
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, maxTraeLineBytes), maxTraeLineBytes)
 	ev := ""
-	for {
-		line, readErr := reader.ReadString('\n')
-		line = strings.TrimRight(line, "\r\n")
+	for scanner.Scan() {
+		line := strings.TrimRight(scanner.Text(), "\r\n")
 		switch {
 		case strings.HasPrefix(line, "event:"):
 			ev = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
@@ -431,13 +435,11 @@ func traeStreamUpstream(ctx context.Context, client *http.Client, baseURL string
 		case line == "":
 			ev = ""
 		}
-		if readErr != nil {
-			if readErr == io.EOF {
-				return nil
-			}
-			return readErr
-		}
 	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	return nil
 }
 
 func traeJSONError(message string) []byte {

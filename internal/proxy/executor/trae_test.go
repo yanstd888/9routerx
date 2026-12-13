@@ -3,6 +3,7 @@ package executor
 
 import (
 	"context"
+	jsontext "encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
 	"net/http"
@@ -178,5 +179,22 @@ func TestForwardTrae_NonStream(t *testing.T) {
 	}
 	if out.Usage.TotalTokens != 13 {
 		t.Errorf("expected total_tokens 13, got %d", out.Usage.TotalTokens)
+	}
+}
+
+// TestTraeStreamUpstreamBoundsLine serves one line with no newline before it
+// is longer than any SSE frame should be: the reader must stop with an error
+// instead of allocating the whole upstream.
+func TestTraeStreamUpstreamBoundsLine(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(strings.Repeat("x", maxTraeLineBytes+1)))
+	}))
+	defer srv.Close()
+
+	err := traeStreamUpstream(context.Background(), srv.Client(), srv.URL, nil, "s", "m",
+		func(string, jsontext.Value) (bool, error) { return false, nil })
+	if err == nil {
+		t.Fatal("an oversized line was read without an error")
 	}
 }

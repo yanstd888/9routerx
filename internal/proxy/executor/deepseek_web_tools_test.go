@@ -272,3 +272,42 @@ func joinContentDeltas(body string) string {
 	}
 	return b.String()
 }
+
+// TestDeepSeekFindJSONObjectsStaysLinear measures the work at two input sizes:
+// an unmatched '{' used to restart a full scan of the remaining text, so the
+// cost grew quadratically, while a single-pass scan grows with the input.
+func TestDeepSeekFindJSONObjectsStaysLinear(t *testing.T) {
+	measure := func(unmatched int) float64 {
+		input := strings.Repeat("{", unmatched) + `{"ok":1}`
+		if objects := deepSeekFindJSONObjects(input); len(objects) != 1 || objects[0] != `{"ok":1}` {
+			t.Fatalf("found %q, want the trailing object", objects)
+		}
+		return measureNsPerOp(func() { deepSeekFindJSONObjects(input) })
+	}
+	measure(1024) // warm up
+	large := measure(65536)
+	// A single pass over 64 KiB is microseconds; the quadratic rescan took
+	// seconds at this size. The bound is generous so only a complexity
+	// regression, not a slow machine, can cross it.
+	if budget := float64(100 * time.Millisecond); large > budget {
+		t.Fatalf("scanning 64 KiB took %.0f ns, want under %.0f", large, budget)
+	}
+}
+
+// measureNsPerOp times f over enough iterations that the window is well above
+// the platform clock's resolution, returning nanoseconds per call.
+func measureNsPerOp(f func()) float64 {
+	const minWindow = 20 * time.Millisecond
+	iterations := 1
+	for {
+		start := time.Now()
+		for i := 0; i < iterations; i++ {
+			f()
+		}
+		elapsed := time.Since(start)
+		if elapsed >= minWindow || iterations >= 1<<20 {
+			return float64(elapsed) / float64(iterations)
+		}
+		iterations *= 4
+	}
+}

@@ -12,7 +12,7 @@ type clovaFrame struct {
 }
 
 type clovaResult struct {
-	frames    string
+	frames    strings.Builder
 	content   strings.Builder
 	reasoning strings.Builder
 	toolCalls []any
@@ -71,7 +71,7 @@ func clovaDelta(result *clovaResult, id, model string, created int64, field, tex
 		delta["role"] = "assistant"
 	}
 	delta[field] = text
-	result.frames += clovaChunk(id, model, created, delta, "", nil)
+	result.frames.WriteString(clovaChunk(id, model, created, delta, "", nil))
 	result.chunks++
 }
 
@@ -126,7 +126,7 @@ func clovaConvert(raw []byte, id, model string, created int64) clovaResult {
 						if result.chunks == 0 {
 							delta["role"] = "assistant"
 						}
-						result.frames += clovaChunk(id, model, created, delta, "", nil)
+						result.frames.WriteString(clovaChunk(id, model, created, delta, "", nil))
 						result.chunks++
 						toolStarted = true
 						result.toolCalls = append(result.toolCalls, map[string]any{
@@ -144,7 +144,7 @@ func clovaConvert(raw []byte, id, model string, created int64) clovaResult {
 						delta := map[string]any{"tool_calls": []any{map[string]any{
 							"index": 0, "function": map[string]any{"arguments": fragment},
 						}}}
-						result.frames += clovaChunk(id, model, created, delta, "", nil)
+						result.frames.WriteString(clovaChunk(id, model, created, delta, "", nil))
 						result.chunks++
 					}
 				}
@@ -175,11 +175,11 @@ func clovaConvert(raw []byte, id, model string, created int64) clovaResult {
 				}
 			}
 		}
-		result.frames += clovaChunk(id, model, created, map[string]any{}, result.finish, result.usage)
-		result.frames += "data: [DONE]\n\n"
+		result.frames.WriteString(clovaChunk(id, model, created, map[string]any{}, result.finish, result.usage))
+		result.frames.WriteString("data: [DONE]\n\n")
 	}
-	if result.frames == "" {
-		result.frames = clovaChunk(id, model, created, map[string]any{}, "stop", nil) + "data: [DONE]\n\n"
+	if result.frames.Len() == 0 {
+		result.frames.WriteString(clovaChunk(id, model, created, map[string]any{}, "stop", nil) + "data: [DONE]\n\n")
 		result.finish = "stop"
 	}
 	return result

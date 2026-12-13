@@ -46,8 +46,6 @@ const (
 	metaAIModeSwitchDocID = "c32bbe999c48e64e855dc63177d5153f"
 	// metaAIWSAppID is the Meta web client app id sent in the WS URL params.
 	metaAIWSAppID = "1522763855472543"
-	// metaAIWSURL is the WebSocket gateway endpoint.
-	metaAIWSURL = "wss://gateway.meta.ai/ws/clippy"
 	// metaAIWSChatTimeout bounds one WS chat exchange. A hung gateway must
 	// not block the request indefinitely.
 	metaAIWSChatTimeout = 60 * time.Second
@@ -56,12 +54,19 @@ const (
 	// metaAIWSMsgSizeLimit bounds one inbound WS message (the gateway sends
 	// JSON text frames; a runaway reply must not OOM the process).
 	metaAIWSMsgSizeLimit = 4 << 20
+	// metaAIWSReplyBytesLimit bounds the whole reply. The per-message limit
+	// alone leaves the total to the link speed and the exchange timeout.
+	metaAIWSReplyBytesLimit = 8 << 20
 	// metaConvCacheMax caps the continuation cache; entries are ~250 B so
 	// 5000 is ~1.25 MB.
 	metaConvCacheMax = 5000
 	// metaConvCacheTTL bounds how long a cached conversation id stays valid.
 	metaConvCacheTTL = 30 * time.Minute
 )
+
+// metaAIWSURL is the WebSocket gateway endpoint; var so the test suite can aim
+// it at a fake gateway.
+var metaAIWSURL = "wss://gateway.meta.ai/ws/clippy"
 
 // metaAIConversation is a cached (connection, model, history-prefix) -> meta.ai
 // conversation mapping.
@@ -451,6 +456,7 @@ func metaAIWSChat(ctx context.Context, wsAuth string, cookieHeader, prompt, conv
 		return result
 	}
 
+	replyBytes := 0
 	for {
 		if dialCtx.Err() != nil {
 			if result.content == "" {
@@ -476,6 +482,12 @@ func metaAIWSChat(ctx context.Context, wsAuth string, cookieHeader, prompt, conv
 				return result
 			}
 			result.error = fmt.Sprintf("meta-web: WS read: %v", err)
+			return result
+		}
+
+		replyBytes += len(raw)
+		if replyBytes > metaAIWSReplyBytesLimit {
+			result.error = fmt.Sprintf("meta-web: WS reply exceeded %d bytes", metaAIWSReplyBytesLimit)
 			return result
 		}
 

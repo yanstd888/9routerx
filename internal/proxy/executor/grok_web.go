@@ -33,6 +33,11 @@ const (
 	grokWebOrigin       = "https://grok.com"
 )
 
+// grokMaxHeldToolCallBytes bounds the text held while a <tool_call> block is
+// open. A real call is KB-sized; the cap is what stops an upstream that opens
+// a block and then streams forever from growing the gateway's heap.
+const grokMaxHeldToolCallBytes = 8 << 20
+
 // grokWebChatURL is the endpoint every chat and media turn posts to; var so
 // the test suite can aim it at a fake site.
 var grokWebChatURL = grokWebOrigin + grokWebChatEndpoint
@@ -567,8 +572,9 @@ func grokStreamToClient(w http.ResponseWriter, req *Request, upstream io.Reader,
 
 	_ = emit(map[string]any{"role": "assistant"}, nil)
 
-	pending := ""
+	pending := []byte(nil)
 	holding := false
+	holdOverflow := false
 	var nativeCalls []grokOpenAIToolCall
 
 	scanErr := grokScanNDJSON(upstream, func(chunk grokChunk) {
@@ -585,7 +591,7 @@ func grokStreamToClient(w http.ResponseWriter, req *Request, upstream io.Reader,
 		default:
 			if chunk.fullMsg != "" && registry.enabled {
 				// A snapshot replaces the buffered tail.
-				pending = chunk.fullMsg
+				pending = append(pending[:0], chunk.fullMsg...)
 				return
 			}
 			if chunk.fullMsg != "" {
@@ -599,22 +605,29 @@ func grokStreamToClient(w http.ResponseWriter, req *Request, upstream io.Reader,
 				_ = emit(map[string]any{"content": chunk.delta}, nil)
 				return
 			}
-			pending += chunk.delta
-			if grokHasOpenToolCallMarkup(pending) {
-				holding = true
+			if holding {
+				if len(pending)+len(chunk.delta) > grokMaxHeldToolCallBytes {
+					holdOverflow = true
+					return
+				}
+				// An open block is never scanned again: the buffer is kept for
+				// the final parse, so appending costs only the delta.
+				pending = append(pending, chunk.delta...)
 				return
 			}
-			if holding {
+			pending = append(pending, chunk.delta...)
+			if grokHasOpenToolCallMarkup(string(pending)) {
+				holding = true
 				return
 			}
 			// Flush the safe prefix, keep a small tail in case a <tool_call>
 			// opens across chunks.
 			keep := min(12, len(pending))
 			flush := pending[:len(pending)-keep]
-			if flush != "" {
-				_ = emit(map[string]any{"content": flush}, nil)
+			if len(flush) > 0 {
+				_ = emit(map[string]any{"content": string(flush)}, nil)
 			}
-			pending = pending[len(pending)-keep:]
+			pending = append(pending[:0], pending[len(pending)-keep:]...)
 		}
 	})
 	if scanErr != nil {
@@ -628,8 +641,17 @@ func grokStreamToClient(w http.ResponseWriter, req *Request, upstream io.Reader,
 	if emitErr != nil {
 		return emitErr
 	}
+	if holdOverflow {
+		message := fmt.Sprintf("grok-web: tool call markup exceeded %d bytes", grokMaxHeldToolCallBytes)
+		_, _ = hw.Write(proxy.BuildStreamErrorBytes(http.StatusBadGateway, message, proxy.SSEFormatOpenAI))
+		_, _ = hw.Write([]byte("data: [DONE]\n\n"))
+		if flusher != nil {
+			flusher.Flush()
+		}
+		return proxy.UpstreamFailure(http.StatusBadGateway, message)
+	}
 
-	calls := grokParseClientToolCallMarkup(pending, registry)
+	calls := grokParseClientToolCallMarkup(string(pending), registry)
 	if calls == nil {
 		calls = nativeCalls
 	}
@@ -644,8 +666,8 @@ func grokStreamToClient(w http.ResponseWriter, req *Request, upstream io.Reader,
 		}
 		_ = emit(map[string]any{}, "tool_calls")
 	} else {
-		if pending != "" {
-			_ = emit(map[string]any{"content": pending}, nil)
+		if len(pending) > 0 {
+			_ = emit(map[string]any{"content": string(pending)}, nil)
 		}
 		_ = emit(map[string]any{}, "stop")
 	}

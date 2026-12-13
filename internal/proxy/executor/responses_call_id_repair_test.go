@@ -3,7 +3,10 @@ package executor
 
 import (
 	json "encoding/json/v2"
+	"fmt"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestBuildResponsesBody_RepairMissingCallID(t *testing.T) {
@@ -58,5 +61,33 @@ func TestBuildResponsesBody_RepairMissingCallID(t *testing.T) {
 	}
 	if lastItem["call_id"] != "call_xyz789" {
 		t.Errorf("expected call_id 'call_xyz789', got %v", lastItem["call_id"])
+	}
+}
+
+// TestRepairResponsesCallIDsStaysLinear measures the pairing at two sizes: a
+// scan of the pending list per output grows quadratically, a lookup does not.
+func TestRepairResponsesCallIDsStaysLinear(t *testing.T) {
+	measure := func(n int) float64 {
+		inList := make([]any, 0, 2*n)
+		for i := 0; i < n; i++ {
+			inList = append(inList, map[string]any{
+				"type": "function_call", "call_id": fmt.Sprintf("%064d", i),
+			})
+		}
+		missing := strings.Repeat("z", maxCallIDLen)
+		for i := 0; i < n; i++ {
+			inList = append(inList, map[string]any{
+				"type": "function_call_output", "call_id": missing,
+			})
+		}
+		return measureNsPerOp(func() { repairResponsesCallIDs(inList) })
+	}
+	measure(1024) // warm up
+	large := measure(131072)
+	// The map lookup is O(1) per item; the quadratic scan took seconds at
+	// this size. The bound is generous so only a complexity regression, not
+	// a slow machine, can cross it.
+	if budget := float64(200 * time.Millisecond); large > budget {
+		t.Fatalf("pairing 131072 items took %.0f ns, want under %.0f", large, budget)
 	}
 }

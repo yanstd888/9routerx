@@ -87,7 +87,8 @@ func ForwardClovaStudio(w http.ResponseWriter, req *Request) error {
 	id := fmt.Sprintf("chatcmpl-clova-%x", time.Now().UnixNano())
 	created := time.Now().Unix()
 	if req.IsStream {
-		return execSSEStream(w, strings.NewReader(clovaConvert(raw, id, model, created).frames), req)
+		converted := clovaConvert(raw, id, model, created)
+		return execSSEStream(w, strings.NewReader(converted.frames.String()), req)
 	}
 	completion, err := clovaCompletion(raw, id, model, created)
 	if err != nil {

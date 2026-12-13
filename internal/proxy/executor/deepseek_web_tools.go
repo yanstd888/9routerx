@@ -356,14 +356,12 @@ func deepSeekSurroundingText(answer string, raws ...string) string {
 // reads as a leak.
 func deepSeekFindJSONObjects(s string) []string {
 	var objects []string
+	matches := deepSeekBraceMatches(s)
 	for i := 0; i < len(s); i++ {
-		if s[i] != '{' {
+		if s[i] != '{' || matches[i] < 0 {
 			continue
 		}
-		end := deepSeekMatchBrace(s, i)
-		if end <= i {
-			continue
-		}
+		end := matches[i]
 		candidate := s[i : end+1]
 		if !deepSeekValidJSON(candidate) {
 			continue
@@ -376,14 +374,21 @@ func deepSeekFindJSONObjects(s string) []string {
 	return objects
 }
 
-// deepSeekMatchBrace returns the index of the '}' closing the '{' at start, or
-// -1. Quotes and escapes are tracked so a brace inside a string does not end
-// the object early.
-func deepSeekMatchBrace(s string, start int) int {
-	depth := 0
-	inString := false
-	escaped := false
-	for i := start; i < len(s); i++ {
+// deepSeekBraceMatches pairs every '{' with its closing '}', in one pass, so
+// finding objects costs O(n) instead of rescanning the rest of the text from
+// each unmatched '{'.
+//
+// Quotes and escapes are tracked so a brace inside a string is not counted.
+// A '{' with no match stays -1, which lets the caller keep the old recovery:
+// an unmatched brace in prose does not hide a later, balanced object.
+func deepSeekBraceMatches(s string) []int {
+	matches := make([]int, len(s))
+	for i := range matches {
+		matches[i] = -1
+	}
+	var open []int
+	inString, escaped := false, false
+	for i := 0; i < len(s); i++ {
 		c := s[i]
 		switch {
 		case escaped:
@@ -395,13 +400,15 @@ func deepSeekMatchBrace(s string, start int) int {
 		case inString:
 			// Braces inside a string are literal text.
 		case c == '{':
-			depth++
+			open = append(open, i)
 		case c == '}':
-			depth--
-			if depth == 0 {
-				return i
+			if len(open) == 0 {
+				continue
 			}
+			start := open[len(open)-1]
+			open = open[:len(open)-1]
+			matches[start] = i
 		}
 	}
-	return -1
+	return matches
 }

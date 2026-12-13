@@ -449,3 +449,27 @@ type providersConfigType = struct{}
 
 var _ = fmt.Sprintf
 var _ = strings.Contains
+
+// TestPerplexityApplyMarkdownDiffBoundsChunks pins the chunk buffer to its cap:
+// a patch index and a seeded chunk array must not grow it without limit.
+func TestPerplexityApplyMarkdownDiffBoundsChunks(t *testing.T) {
+	state := &pplxExtractState{}
+	state.applyMarkdownDiff([]any{
+		map[string]any{"path": "/chunks/100000", "value": "x"},
+	})
+	if got := len(state.chunks); got > pplxMaxChunks {
+		t.Fatalf("a patch index grew chunks to %d, want at most %d", got, pplxMaxChunks)
+	}
+
+	seeded := &pplxExtractState{}
+	values := make([]any, pplxMaxChunks*2)
+	for i := range values {
+		values[i] = "x"
+	}
+	seeded.applyMarkdownDiff([]any{
+		map[string]any{"path": "", "value": values},
+	})
+	if got := len(seeded.chunks); got > pplxMaxChunks {
+		t.Fatalf("a seeded array grew chunks to %d, want at most %d", got, pplxMaxChunks)
+	}
+}

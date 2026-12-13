@@ -60,3 +60,34 @@ func TestZcodeEnvelopeError_passesThroughRealResponses(t *testing.T) {
 		t.Error("429 body was dropped")
 	}
 }
+
+type zcodeTrackingBody struct {
+	io.Reader
+	closed bool
+}
+
+func (b *zcodeTrackingBody) Close() error {
+	b.closed = true
+	return nil
+}
+
+// TestZcodeReplayBodyKeepsFullUpstream pins the hand-back after the envelope
+// check: the client must still read the whole body, and closing the replayed
+// body must close the original upstream body.
+func TestZcodeReplayBodyKeepsFullUpstream(t *testing.T) {
+	original := &zcodeTrackingBody{Reader: strings.NewReader("rest-of-body")}
+	body := zcodeReplayBody(original, []byte("prefix-"))
+	all, err := io.ReadAll(body)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(all) != "prefix-rest-of-body" {
+		t.Fatalf("replayed body = %q, want the prefix followed by the unread remainder", all)
+	}
+	if err := body.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if !original.closed {
+		t.Fatal("closing the replayed body did not close the upstream body")
+	}
+}

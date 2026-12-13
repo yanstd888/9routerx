@@ -396,8 +396,18 @@ type qoderPeekResult struct {
 func qoderPeekFirstFrame(r io.Reader) (qoderPeekResult, error) {
 	br := bufio.NewReaderSize(r, 64*1024)
 	out := qoderPeekResult{reader: br}
+	var line []byte
 	for {
-		line, err := br.ReadBytes('\n')
+		part, readErr := br.ReadSlice('\n')
+		line = append(line, part...)
+		// The peek hands its head back to the completion, so the whole read is
+		// held at once: bound it like the non-streaming path does.
+		if len(out.consumed)+len(line) > maxQoderSSEBytes {
+			return out, fmt.Errorf("qoder stream peek: the first frame exceeds %d bytes", maxQoderSSEBytes)
+		}
+		if readErr == bufio.ErrBufferFull {
+			continue
+		}
 		if len(line) > 0 {
 			out.consumed = append(out.consumed, line...)
 			trimmed := strings.TrimSpace(string(line))
@@ -412,11 +422,12 @@ func qoderPeekFirstFrame(r io.Reader) (qoderPeekResult, error) {
 				}
 			}
 		}
-		if err != nil {
-			if err == io.EOF {
+		line = line[:0]
+		if readErr != nil {
+			if readErr == io.EOF {
 				return out, nil
 			}
-			return out, fmt.Errorf("qoder stream peek: %w", err)
+			return out, fmt.Errorf("qoder stream peek: %w", readErr)
 		}
 	}
 }

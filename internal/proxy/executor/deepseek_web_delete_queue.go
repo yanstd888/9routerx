@@ -71,6 +71,10 @@ var (
 	}
 )
 
+// deepSeekDeleteQueueMax bounds the pending retirements, matching the session
+// store's ceiling: each entry keeps a turn with its credentials alive.
+const deepSeekDeleteQueueMax = maxDeepSeekSessions
+
 // add queues one session for retirement. The batch flushes as soon as it
 // reaches the cycle's batch size, or on the cycle's window timer otherwise,
 // whichever comes first.
@@ -81,6 +85,14 @@ func (q *deepSeekDeleteQueue) add(entry deepSeekDeleteQueueEntry) {
 
 	q.mu.Lock()
 	q.pending = append(q.pending, entry)
+	if dropped := len(q.pending) - deepSeekDeleteQueueMax; dropped > 0 {
+		// The oldest retirements are the least likely to still matter, and an
+		// unbounded queue would keep every turn's credentials alive.
+		copy(q.pending, q.pending[dropped:])
+		clear(q.pending[len(q.pending)-dropped:])
+		q.pending = q.pending[:len(q.pending)-dropped]
+		log.Warn("deepseek-web", "dropped queued session deletes", "count", dropped)
+	}
 	ready := len(q.pending) >= deepSeekDeleteBatchSize()
 	if !ready && q.timer == nil {
 		q.timer = time.AfterFunc(deepSeekDeleteWindow(), q.flushAsync)

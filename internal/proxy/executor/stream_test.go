@@ -356,3 +356,22 @@ func TestProcessCodexEvent_ErrorRecorded(t *testing.T) {
 		t.Fatalf("error event must be recorded on state")
 	}
 }
+
+// TestSSECollectWriterBoundsBuffer pins the collector to the same cap as the
+// Codex non-stream path: a folded stream must stop growing at the limit and
+// report the overflow to its caller.
+func TestSSECollectWriterBoundsBuffer(t *testing.T) {
+	collect := &sseCollectWriter{}
+	if _, err := collect.Write(make([]byte, maxCodexSSEBytes)); err != nil {
+		t.Fatalf("write within the cap: %v", err)
+	}
+	if _, err := collect.Write([]byte("x")); err == nil {
+		t.Fatal("write past the cap succeeded")
+	}
+	if got := collect.buf.Len(); got > maxCodexSSEBytes {
+		t.Fatalf("collector retained %d bytes, want at most %d", got, maxCodexSSEBytes)
+	}
+	if !collect.overflow {
+		t.Fatal("overflow not reported")
+	}
+}

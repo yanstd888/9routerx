@@ -2,6 +2,7 @@
 package executor
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,8 @@ import (
 	"testing"
 
 	json "encoding/json/v2"
+
+	"9routerx/proxy/internal/constants"
 )
 
 func TestMuseWebExecutorDisabledByDefault(t *testing.T) {
@@ -175,5 +178,35 @@ func TestMuseMetaRemainsDistinct(t *testing.T) {
 	webExec := Get("muse-web")
 	if webExec == nil {
 		t.Fatal("executor for 'muse-web' (Baidu) not registered")
+	}
+}
+
+// TestStreamBaiduMuseResponseBoundsUpstream feeds more than the upstream body
+// cap through the non-stream folding path: the retained answer must not grow
+// with the upstream's stream length.
+func TestStreamBaiduMuseResponseBoundsUpstream(t *testing.T) {
+	line := fmt.Sprintf("data: {\"content\":%q}\n", strings.Repeat("x", 1000))
+	body := strings.Repeat(line, (16<<20)/len(line))
+
+	rec := httptest.NewRecorder()
+	if err := streamBaiduMuseResponse(rec, strings.NewReader(body), "muse", false); err != nil {
+		t.Fatalf("streamBaiduMuseResponse: %v", err)
+	}
+	var out struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("parse response: %v", err)
+	}
+	if len(out.Choices) != 1 {
+		t.Fatalf("choices = %d, want 1", len(out.Choices))
+	}
+	if got := len(out.Choices[0].Message.Content); got > int(constants.MaxUpstreamBodyBytes) {
+		t.Fatalf("retained %d answer bytes from a %d-byte upstream, want at most %d",
+			got, len(body), constants.MaxUpstreamBodyBytes)
 	}
 }

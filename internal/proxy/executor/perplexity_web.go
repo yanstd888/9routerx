@@ -636,6 +636,11 @@ func (s *pplxExtractState) extractPlanGoals(event map[string]any) string {
 	return joined
 }
 
+// pplxMaxChunks bounds the answer chunks one extraction keeps. A diff patch
+// names its target by index, so without a bound a single small event could ask
+// for an index that allocates gigabytes of empty chunk headers.
+const pplxMaxChunks = 4096
+
 // pplxApplyMarkdownDiff folds one RFC-6902-style patch into the answer
 // state: path "" replaces the whole answer (seeding chunks when the value
 // is an array), path "/chunks/<n>" sets one chunk index.
@@ -654,6 +659,9 @@ func (s *pplxExtractState) applyMarkdownDiff(patches []any) {
 			case []any:
 				s.chunks = s.chunks[:0]
 				for _, cAny := range value {
+					if len(s.chunks) >= pplxMaxChunks {
+						break
+					}
 					c, _ := cAny.(string)
 					s.chunks = append(s.chunks, c)
 				}
@@ -661,7 +669,7 @@ func (s *pplxExtractState) applyMarkdownDiff(patches []any) {
 		default:
 			if rest, ok := strings.CutPrefix(path, "/chunks/"); ok {
 				var idx int
-				if _, err := fmt.Sscanf(rest, "%d", &idx); err == nil && idx >= 0 {
+				if _, err := fmt.Sscanf(rest, "%d", &idx); err == nil && idx >= 0 && idx < pplxMaxChunks {
 					value, _ := patch["value"].(string)
 					for len(s.chunks) <= idx {
 						s.chunks = append(s.chunks, "")

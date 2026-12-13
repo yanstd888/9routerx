@@ -384,7 +384,7 @@ func ForwardZcode(w http.ResponseWriter, req *Request) error {
 	if envBody, code, ok := zcodeEnvelopeError(resp); ok {
 		return &proxy.UpstreamError{StatusCode: code, Body: envBody, Header: resp.Header}
 	} else if envBody != nil {
-		resp.Body = io.NopCloser(bytes.NewReader(envBody))
+		resp.Body = zcodeReplayBody(resp.Body, envBody)
 	}
 
 	forwardUpstreamResponseHeaders(w, resp.Header)
@@ -499,6 +499,20 @@ func zcodeIsConcurrencyEnvelope(body []byte) bool {
 	}
 	return env.Code == 3009
 }
+
+// zcodeReplayBody puts a prefix that was read for inspection back in front of
+// the body, so the caller still sees the whole upstream response. Closing it
+// closes the original, because the caller only sees the replacement.
+func zcodeReplayBody(orig io.ReadCloser, prefix []byte) io.ReadCloser {
+	return &zcodeReplayedBody{Reader: io.MultiReader(bytes.NewReader(prefix), orig), original: orig}
+}
+
+type zcodeReplayedBody struct {
+	io.Reader
+	original io.Closer
+}
+
+func (b *zcodeReplayedBody) Close() error { return b.original.Close() }
 
 // zcodeEnvelopeError inspects a 200 response for the gateway's business-error
 // envelope ({code,msg,logid}) and maps it onto the HTTP status the rest of the
