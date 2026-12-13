@@ -7,6 +7,7 @@
 package sso
 
 import (
+	"context"
 	"crypto/x509"
 	"encoding/base64"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 
 	"9routerx/proxy/internal/db"
 	"9routerx/proxy/internal/handlerutil"
+	"9routerx/proxy/internal/proxy"
 )
 
 const (
@@ -73,6 +75,12 @@ func (h *Handler) HandleOidcTest(w http.ResponseWriter, r *http.Request) {
 
 	if issuerURL == "" {
 		writeError(w, http.StatusBadRequest, "Issuer URL is required")
+		return
+	}
+	// issuerUrl is caller-supplied and the gateway fetches it, so it passes the
+	// same gate as every other dashboard URL before any request goes out.
+	if err := assertOIDCURLAllowed(r.Context(), issuerURL); err != nil {
+		writeError(w, http.StatusBadRequest, "Issuer URL is not allowed")
 		return
 	}
 	if clientID == "" {
@@ -216,7 +224,7 @@ type probeOutcome struct {
 // fetchDiscovery loads <issuer>/.well-known/openid-configuration.
 func fetchDiscovery(issuerURL string) (*discoveryDocument, error) {
 	discoveryURL := strings.TrimRight(strings.TrimSpace(issuerURL), "/") + discoveryPath
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := guardedOIDCClient(15 * time.Second)
 	resp, err := client.Get(discoveryURL)
 	if err != nil {
 		return nil, fmt.Errorf("Failed to load OIDC discovery document from %s", discoveryURL)
@@ -234,6 +242,47 @@ func fetchDiscovery(issuerURL string) (*discoveryDocument, error) {
 		return nil, fmt.Errorf("Failed to parse OIDC discovery document from %s", discoveryURL)
 	}
 	return &doc, nil
+}
+
+// guardedOIDCClient is the client every OIDC discovery and token request goes
+// through. The transport refuses private/reserved dial targets after DNS
+// resolution (rebinding included), and CheckRedirect re-judges each hop
+// because a redirect target is the next URL actually fetched.
+func guardedOIDCClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: proxy.NewSafeTransport(),
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("stopped after 10 redirects")
+			}
+			return assertOIDCURLAllowed(req.Context(), req.URL.String())
+		},
+	}
+}
+
+// assertOIDCURLAllowed judges one URL the SSO flow is about to fetch: cloud
+// metadata endpoints are refused unconditionally, private/loopback targets
+// only under the operator's ALLOW_PRIVATE_NETWORKING opt-in, and a public
+// issuer must be https. The resolved address is the dialer's job.
+func assertOIDCURLAllowed(ctx context.Context, rawURL string) error {
+	if handlerutil.IsCloudMetadataURL(ctx, rawURL) {
+		return fmt.Errorf("URL is not allowed: cloud metadata endpoint")
+	}
+	allowLocal := proxy.IsPrivateNetworkingAllowed()
+	if !allowLocal {
+		if err := handlerutil.AssertPublicURL(rawURL); err != nil {
+			return err
+		}
+	}
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("invalid URL")
+	}
+	if u.Scheme != "https" && !(allowLocal && u.Scheme == "http") {
+		return fmt.Errorf("URL must use https")
+	}
+	return nil
 }
 
 var (
@@ -267,7 +316,17 @@ func probeClientSecret(tokenEndpoint, clientID, clientSecret, redirectURI string
 	form.Set("redirect_uri", redirectURI)
 	form.Set("code_verifier", testCodeVerifier)
 
-	client := &http.Client{Timeout: 15 * time.Second}
+	// The token endpoint comes from the remote discovery document, so it is
+	// judged like the issuer before the client secret is posted to it.
+	if err := assertOIDCURLAllowed(context.Background(), tokenEndpoint); err != nil {
+		return &probeOutcome{
+			tested:  true,
+			valid:   false,
+			message: "Token endpoint is not an allowed URL.",
+		}, nil
+	}
+
+	client := guardedOIDCClient(15 * time.Second)
 	resp, err := client.PostForm(tokenEndpoint, form)
 	if err != nil {
 		return nil, err

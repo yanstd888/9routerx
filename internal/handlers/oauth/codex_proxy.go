@@ -343,7 +343,17 @@ func (p *codexProxy) redirectToDashboard(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "codex login was not started by this dashboard", http.StatusBadRequest)
 		return
 	}
-	target := "http://localhost:" + appPort + "/callback"
+	// app_port comes from the start-proxy query string, and this Location
+	// carries the callback's code and state: a value like "@attacker.example"
+	// would make the browser navigate to that host (userinfo before the real
+	// host). Only a real port may reach the header, and JoinHostPort keeps the
+	// host segment constant.
+	port, err := strconv.Atoi(appPort)
+	if err != nil || port < 1 || port > 65535 {
+		http.Error(w, "invalid app_port", http.StatusBadRequest)
+		return
+	}
+	target := "http://" + net.JoinHostPort("localhost", strconv.Itoa(port)) + "/callback"
 	if r.URL.RawQuery != "" {
 		target += "?" + r.URL.RawQuery
 	}

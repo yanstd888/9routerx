@@ -7,6 +7,7 @@ import (
 	net "net"
 	"net/http"
 	neturl "net/url"
+	"strings"
 	"time"
 
 	"9routerx/proxy/internal/log"
@@ -160,9 +161,38 @@ func probePath(ctx context.Context, baseURL, path string) bool {
 // paying a TCP handshake per tick.
 var healthClient = &http.Client{
 	Timeout: healthFetch,
-	// A tunnel URL redirects once at most; following it is correct here
-	// because the redirect target is still the operator's own gateway.
-	CheckRedirect: func(*http.Request, []*http.Request) error { return nil },
+	// A tunnel URL redirects once at most, and the target is still the
+	// operator's own gateway. Pin it to the probed host: the peer answering the
+	// URL controls Location, and following it anywhere would turn the probe
+	// into a blind GET against loopback/LAN services.
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return fmt.Errorf("tunnel: stopped after 10 redirects")
+		}
+		if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+			return fmt.Errorf("tunnel: redirect to unsupported scheme %q", req.URL.Scheme)
+		}
+		orig := via[0].URL
+		if !strings.EqualFold(req.URL.Hostname(), orig.Hostname()) || redirectPort(req.URL) != redirectPort(orig) {
+			return fmt.Errorf("tunnel: redirect to %s refused: host differs from %s", req.URL.Host, orig.Host)
+		}
+		return nil
+	},
+}
+
+// redirectPort is the effective port of u, so a redirect that only spells out
+// the scheme's default port is still the same target.
+func redirectPort(u *neturl.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	switch u.Scheme {
+	case "https":
+		return "443"
+	case "http":
+		return "80"
+	}
+	return ""
 }
 
 // WaitForHealth polls until the URL answers or the budget runs out. It is the

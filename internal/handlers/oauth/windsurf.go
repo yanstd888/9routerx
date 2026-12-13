@@ -27,6 +27,26 @@ var (
 	windsurfUserAgent        = "antigravity-cockpit-tools"
 )
 
+// windsurfClampAPIServer keeps apiServerUrl on the origin the OAuth client is
+// registered against. The register reply is upstream-controlled and the
+// firebase JWT-derived authToken is posted to whatever it names, so any other
+// origin (loopback, LAN, an attacker host) is dropped in favor of the default.
+func windsurfClampAPIServer(raw string) string {
+	raw = strings.TrimSuffix(strings.TrimSpace(raw), "/")
+	def, err := url.Parse(windsurfDefaultAPIServer)
+	if err != nil || def.Host == "" {
+		return windsurfDefaultAPIServer
+	}
+	got, err := url.Parse(raw)
+	if err != nil || got.Host == "" {
+		return windsurfDefaultAPIServer
+	}
+	if !strings.EqualFold(got.Scheme, def.Scheme) || !strings.EqualFold(got.Host, def.Host) {
+		return windsurfDefaultAPIServer
+	}
+	return raw
+}
+
 func windsurfSeatPost(ctx context.Context, baseURL, path string, body any) (map[string]any, error) {
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -164,10 +184,7 @@ func (h *OAuthHandler) HandleWindsurfExchange(w http.ResponseWriter, r *http.Req
 			handlerutil.WriteJSONError(w, http.StatusBadGateway, "Windsurf RegisterUser missing apiKey")
 			return
 		}
-		apiServerURL = windsurfStr(reg, "apiServerUrl", "api_server_url")
-		if apiServerURL == "" {
-			apiServerURL = windsurfDefaultAPIServer
-		}
+		apiServerURL = windsurfClampAPIServer(windsurfStr(reg, "apiServerUrl", "api_server_url"))
 	}
 
 	email, name := "", ""

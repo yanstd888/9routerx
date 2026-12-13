@@ -5,11 +5,13 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"sync"
 	"time"
+
+	"9routerx/proxy/internal/handlerutil"
+	"9routerx/proxy/internal/proxy"
 )
 
 // NetDialer is the production TCPDialer.
@@ -17,7 +19,11 @@ type NetDialer struct{}
 
 // Dial reports whether addr accepts a TCP connection within timeout.
 func (NetDialer) Dial(ctx context.Context, addr string, timeout time.Duration) bool {
-	d := net.Dialer{Timeout: timeout}
+	// Feed lines name arbitrary host:port, so the dial goes through the same
+	// guarded dialer as every other outbound connection: private/reserved
+	// addresses are refused after DNS resolution unless the operator opted in.
+	d := proxy.NewSafeDialer()
+	d.Timeout = timeout
 	conn, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return false
@@ -35,7 +41,16 @@ type HTTPFetcher struct {
 func (f HTTPFetcher) Fetch(ctx context.Context, feedURL string, maxBytes int64) ([]byte, error) {
 	client := f.Client
 	if client == nil {
-		client = &http.Client{Timeout: 15 * time.Second}
+		client = &http.Client{
+			Timeout:   15 * time.Second,
+			Transport: proxy.NewSafeTransport(),
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 10 {
+					return fmt.Errorf("stopped after 10 redirects")
+				}
+				return assertHarvestRedirectAllowed(req.URL.String())
+			},
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, feedURL, nil)
 	if err != nil {
@@ -68,7 +83,13 @@ func (p DualProber) Probe(ctx context.Context, proxyURL string) bool {
 	if err != nil {
 		return false
 	}
-	tr := &http.Transport{Proxy: http.ProxyURL(parsed), DisableKeepAlives: true}
+	tr := &http.Transport{
+		Proxy:             http.ProxyURL(parsed),
+		DisableKeepAlives: true,
+		// The proxy address comes from the feed, so it is guarded like any
+		// other outbound dial.
+		DialContext: proxy.NewSafeDialer().DialContext,
+	}
 	defer tr.CloseIdleConnections()
 	client := p.Client
 	if client == nil {
@@ -102,6 +123,20 @@ func httpProbe(ctx context.Context, client *http.Client, target string) bool {
 		_ = resp.Body.Close()
 	}
 	return err == nil && resp != nil && resp.StatusCode < 400
+}
+
+// assertHarvestRedirectAllowed judges one redirect target of a feed fetch.
+// Feed content and the feed server are untrusted, so a 30x must not aim the
+// fetch at loopback, LAN or metadata endpoints. No opt-in applies here: the
+// operator enabled harvesting of public proxy lists, not of internal hosts.
+func assertHarvestRedirectAllowed(rawURL string) error {
+	if handlerutil.IsCloudMetadataURLLiterals(rawURL) {
+		return fmt.Errorf("proxy harvester: cloud metadata endpoint refused")
+	}
+	if err := handlerutil.AssertPublicURLLiterals(rawURL); err != nil {
+		return fmt.Errorf("proxy harvester: redirect refused: %w", err)
+	}
+	return nil
 }
 
 // RunLoop runs Cycle every interval until ctx ends. spawned once by the caller

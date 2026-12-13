@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"9routerx/proxy/internal/handlerutil"
+	"9routerx/proxy/internal/proxy"
 
 	_ "modernc.org/sqlite"
 )
@@ -263,10 +264,25 @@ func (h *OAuthHandler) HandleGitlabPAT(w http.ResponseWriter, r *http.Request) {
 	if base == "" {
 		base = "https://gitlab.com"
 	}
+	// baseUrl is caller-supplied and the Private-Token header rides the same
+	// request, so it passes the same gate as every other dashboard URL:
+	// metadata endpoints unconditionally, private/loopback targets only under
+	// the operator's opt-in. The guarded transport re-checks the resolved
+	// address at dial time.
+	if handlerutil.IsCloudMetadataURL(ctx, base) {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "GitLab base URL is not allowed")
+		return
+	}
+	if !proxy.IsPrivateNetworkingAllowed() {
+		if err := handlerutil.AssertPublicURL(base); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "GitLab base URL is not allowed")
+			return
+		}
+	}
 	ureq, _ := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v4/user", nil)
 	ureq.Header.Set("Accept", "application/json")
 	ureq.Header.Set("Private-Token", token)
-	uresp, err := (&http.Client{Timeout: 15 * time.Second}).Do(ureq)
+	uresp, err := (&http.Client{Timeout: 15 * time.Second, Transport: proxy.NewSafeTransport()}).Do(ureq)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, fmt.Sprintf("GitLab request failed: %v", err))
 		return

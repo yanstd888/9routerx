@@ -77,6 +77,28 @@ func traeStr(m map[string]any, path ...string) string {
 	return ""
 }
 
+// traeAllowedLoginOrigin reports whether raw names one of the Trae origins the
+// login guidance may point at. The guidance reply is upstream-controlled and
+// its host becomes the URL the operator's browser opens, so an unlisted origin
+// is a phishing redirect carrying the gateway callback URL.
+func traeAllowedLoginOrigin(raw string) bool {
+	host := strings.TrimSpace(raw)
+	if !strings.HasPrefix(host, "http") {
+		host = "https://" + strings.TrimLeft(host, "/")
+	}
+	u, err := url.Parse(host)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return false
+	}
+	origin := "https://" + u.Host
+	for _, allowed := range traeAPIOrigins {
+		if strings.EqualFold(origin, allowed) {
+			return true
+		}
+	}
+	return false
+}
+
 // HandleTraeAuthorize returns the browser verification URL.
 // GET /api/oauth/trae/authorize — mirrors upstream GetLoginGuidance flow.
 func (h *OAuthHandler) HandleTraeAuthorize(w http.ResponseWriter, r *http.Request) {
@@ -110,6 +132,11 @@ func (h *OAuthHandler) HandleTraeAuthorize(w http.ResponseWriter, r *http.Reques
 			}
 		}
 		if loginHost != "" {
+			if !traeAllowedLoginOrigin(loginHost) {
+				lastErr = u + " LoginHost is not an allowed Trae origin"
+				loginHost = ""
+				continue
+			}
 			break
 		}
 		lastErr = u + " missing LoginHost"

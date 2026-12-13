@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"9routerx/proxy/internal/handlerutil"
+	"9routerx/proxy/internal/proxy"
 )
 
 // Event types this gateway pushes. The strings match internal/telegram's
@@ -97,6 +98,11 @@ const sendTimeout = 10 * time.Second
 // the send; the returned error reads like any other refused destination.
 var defaultClient = &http.Client{
 	Timeout: sendTimeout,
+	// The pre-dial guard resolves the destination, but net/http resolves it
+	// again at connect time: a rebinding hostname answers public for the guard
+	// and private for the dial. The guarded dialer judges the address actually
+	// connected to, closing that window.
+	Transport: proxy.NewSafeTransport(),
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if err := assertPublicURL(req.URL.String()); err != nil {
 			return fmt.Errorf("webhooks: redirect refused: %w", err)

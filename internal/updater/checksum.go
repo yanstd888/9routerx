@@ -10,7 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/log"
+	"9routerx/proxy/internal/proxy"
 )
 
 // checksumsAssetName is the manifest release.yml publishes next to every
@@ -119,11 +121,16 @@ func lookupAssetSHA256(ctx context.Context, assets []releaseAsset, downloadURL s
 }
 
 func fetchChecksumManifest(ctx context.Context, manifestURL string) ([]byte, error) {
+	// The checksum asset URL comes from the release payload, not from code:
+	// judge it like the binary download before fetching anything.
+	if err := assertUpdateHopAllowed(manifestURL, updateAllowLocal()); err != nil {
+		return nil, fmt.Errorf("%s URL: %w", checksumsAssetName, err)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, manifestURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("build checksum request: %w", err)
 	}
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	resp, err := guardedUpdateClient(10 * time.Second).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("fetch %s: %w", checksumsAssetName, err)
 	}
@@ -137,6 +144,58 @@ func fetchChecksumManifest(ctx context.Context, manifestURL string) ([]byte, err
 		return nil, fmt.Errorf("read %s: %w", checksumsAssetName, err)
 	}
 	return body, nil
+}
+
+// updateAllowLocal reports whether the operator opted into private or loopback
+// update endpoints (a local mirror). Same switch the provider dispatch guard
+// reads.
+func updateAllowLocal() bool { return proxy.IsPrivateNetworkingAllowed() }
+
+// assertUpdateHopAllowed judges one URL the updater is about to GET: cloud
+// metadata endpoints are refused unconditionally, private/loopback targets only
+// under the operator's opt-in, and anything else must be https. The resolved
+// address is the guarded dialer's job.
+//
+// allowLocal covers the URL the operator configured. A redirect is judged with
+// allowLocal=false: the opt-in names the mirror, not wherever it points next.
+func assertUpdateHopAllowed(rawURL string, allowLocal bool) error {
+	trimmed := strings.TrimSpace(rawURL)
+	if handlerutil.IsCloudMetadataURLLiterals(trimmed) {
+		return fmt.Errorf("update URL is not allowed: cloud metadata endpoint")
+	}
+	if !allowLocal {
+		if err := handlerutil.AssertPublicURLLiterals(trimmed); err != nil {
+			return err
+		}
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("invalid update URL %q", rawURL)
+	}
+	if u.Scheme == "https" {
+		return nil
+	}
+	isLoopback := u.Hostname() == "127.0.0.1" || u.Hostname() == "::1" || strings.EqualFold(u.Hostname(), "localhost")
+	if u.Scheme == "http" && allowLocal && isLoopback {
+		return nil
+	}
+	return fmt.Errorf("update URL must use HTTPS, got %q", rawURL)
+}
+
+// guardedUpdateClient is the client every update download goes through: the
+// transport refuses private/reserved dial targets after DNS resolution, and
+// CheckRedirect re-judges each hop because a 30x target is the next URL fetched.
+func guardedUpdateClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: proxy.NewDirectSafeTransport(),
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("stopped after 10 redirects")
+			}
+			return assertUpdateHopAllowed(req.URL.String(), false)
+		},
+	}
 }
 
 // logChecksumLookupFailure records why the checksum is missing. The check itself
