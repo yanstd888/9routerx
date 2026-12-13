@@ -547,3 +547,36 @@ func TestFreebuff_RequestSession_EmptyInstanceID(t *testing.T) {
 		t.Errorf("unexpected error message: %v", err)
 	}
 }
+
+type errorRoundTripper struct{ err error }
+
+func (e errorRoundTripper) RoundTrip(*http.Request) (*http.Response, error) { return nil, e.err }
+
+// TestDoFreebuffHTTPNoReplayOnGuardOrStrictProxy pins that the direct fallback
+// is not a way around the SSRF guard or a caller's strict-proxy decision.
+func TestDoFreebuffHTTPNoReplayOnGuardOrStrictProxy(t *testing.T) {
+	var hits int32
+	internal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		atomic.AddInt32(&hits, 1)
+	}))
+	defer internal.Close()
+
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, internal.URL, nil)
+	client := &http.Client{Transport: errorRoundTripper{err: errors.New("dial tcp: blocked-by-allowlist")}}
+	if _, err := DoFreebuffHTTP(context.Background(), client, req); err == nil {
+		t.Fatal("a guard refusal must surface as an error")
+	}
+	if got := atomic.LoadInt32(&hits); got != 0 {
+		t.Fatalf("guard refusal was replayed: %d hits", got)
+	}
+
+	req, _ = http.NewRequestWithContext(context.Background(), http.MethodGet, internal.URL, nil)
+	client = &http.Client{Transport: errorRoundTripper{err: errors.New("proxyconnect tcp: connect tunnel failed")}}
+	ctx := proxy.WithStrictProxy(context.Background(), true)
+	if _, err := DoFreebuffHTTP(ctx, client, req); err == nil {
+		t.Fatal("a strict-proxy failure must surface as an error")
+	}
+	if got := atomic.LoadInt32(&hits); got != 0 {
+		t.Fatalf("strict-proxy request was replayed: %d hits", got)
+	}
+}

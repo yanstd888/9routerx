@@ -414,3 +414,21 @@ func TestFetch_SuccessWithDefaultClient(t *testing.T) {
 		t.Errorf("expected plan plus, got %s", u.Plan)
 	}
 }
+
+// TestFetch_RedirectGuarded pins that a 3xx from the wham endpoint is re-judged
+// by the SSRF guard instead of being followed with the bearer attached.
+func TestFetch_RedirectGuarded(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://169.254.169.254/latest/meta-data", http.StatusFound)
+	}))
+	defer srv.Close()
+	withTestURL(t, srv.URL)
+	prev := fetchTimeout
+	fetchTimeout = time.Second
+	t.Cleanup(func() { fetchTimeout = prev })
+
+	_, err := Fetch(t.Context(), nil, "token")
+	if err == nil || !strings.Contains(err.Error(), "redirect refused") {
+		t.Fatalf("err = %v, want redirect refused", err)
+	}
+}

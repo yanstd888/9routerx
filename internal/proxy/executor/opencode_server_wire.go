@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 
+	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/netguard"
 	"9routerx/proxy/internal/translator"
 )
@@ -214,7 +215,9 @@ func opencodeServerFileAllowed(raw string) bool {
 	if ip := netguard.ParseIP(host); ip != nil {
 		return !netguard.IsPrivateOrReserved(ip)
 	}
-	return true
+	// A name is not enough: 127.0.0.1.nip.io is a public-looking hostname that
+	// resolves to loopback. Resolve it and reject any internal answer.
+	return handlerutil.AssertPublicURL(raw) == nil
 }
 func opencodeServerEncodeCall(id, name, arguments string, result bool) string {
 	envelope := map[string]any{"id": id}

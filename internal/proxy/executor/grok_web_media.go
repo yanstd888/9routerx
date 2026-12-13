@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"9routerx/proxy/internal/log"
+	"9routerx/proxy/internal/proxy"
 )
 
 // Grok Imagine media generation, ported from the generateMedia half of
@@ -322,16 +324,49 @@ func GenerateGrokMedia(ctx context.Context, reference *http.Client, cookieRaw, p
 	return results, nil
 }
 
+// grokAssetURLAllowed keeps the asset fetch on the configured asset origin and
+// behind the SSRF guard. The asset URL comes from the upstream stream body, and
+// the grok cookies ride along with the request, so an arbitrary absolute URL is
+// both an internal-network read and a credential leak.
+func grokAssetURLAllowed(ctx context.Context, rawURL string) error {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return fmt.Errorf("grok-web: parse asset URL: %w", err)
+	}
+	base, err := url.Parse(grokAssetsBase)
+	if err != nil || base.Host == "" {
+		return fmt.Errorf("grok-web: invalid asset origin %q", grokAssetsBase)
+	}
+	if parsed.Scheme != base.Scheme || parsed.Host != base.Host {
+		return fmt.Errorf("grok-web: asset URL %q is not on the configured asset origin %s", parsed.Host, base.Host)
+	}
+	return proxy.AssertDispatchURLAllowed(rawURL, proxy.IsPrivateNetworkingAllowed() || proxy.IsLoopbackAllowed(ctx))
+}
+
+// grokCookieHost reports whether host is grok.com or one of its subdomains.
+// The pasted sso/sso-rw/cf cookies belong to grok.com and are never sent to
+// any other host.
+func grokCookieHost(host string) bool {
+	host = strings.ToLower(host)
+	return host == "grok.com" || strings.HasSuffix(host, ".grok.com")
+}
+
 // grokDownloadAsset fetches one finished asset from assets.grok.com. The
 // content type is taken from the response when it names a type.
 func grokDownloadAsset(ctx context.Context, doer grokDoer, target, cookieHeader string) (string, string, error) {
+	if err := grokAssetURLAllowed(ctx, target); err != nil {
+		return "", "", err
+	}
 	callCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
-	response, err := doer.do(callCtx, http.MethodGet, target, [][2]string{
+	headers := [][2]string{
 		{"User-Agent", grokWebUserAgent},
 		{"Referer", grokWebOrigin + "/"},
-		{"Cookie", cookieHeader},
-	}, nil)
+	}
+	if parsed, err := url.Parse(target); err == nil && grokCookieHost(parsed.Hostname()) {
+		headers = append(headers, [2]string{"Cookie", cookieHeader})
+	}
+	response, err := doer.do(callCtx, http.MethodGet, target, headers, nil)
 	if err != nil {
 		return "", "", err
 	}

@@ -157,3 +157,59 @@ func TestGenerateGrokMediaGuards(t *testing.T) {
 		}
 	})
 }
+
+// TestGenerateGrokMediaAssetURLGuarded pins that the asset download stays on the
+// configured asset origin: the video/image URL is taken from the upstream body,
+// so an absolute URL naming another host must not be fetched.
+func TestGenerateGrokMediaAssetURLGuarded(t *testing.T) {
+	t.Setenv("ALLOW_PRIVATE_NETWORKING", "false")
+
+	var hits int
+	internal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Header().Set("Content-Type", "video/mp4")
+		_, _ = w.Write([]byte("internal"))
+	}))
+	defer internal.Close()
+
+	ndjson := `{"result":{"response":{"cardAttachment":{"jsonData":"{\"render\":{\"url\":\"` + internal.URL + `/v/evil.mp4\"}}"}}}}`
+	chat := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(ndjson))
+	}))
+	defer chat.Close()
+
+	prevURL, prevAssets, prevFactory := grokWebChatURL, grokAssetsBase, grokTransportFactory
+	grokWebChatURL, grokAssetsBase = chat.URL, "https://assets.grok.com"
+	grokTransportFactory = func(*http.Client, string) (grokDoer, error) { return &grokPlainDoer{}, nil }
+	t.Cleanup(func() { grokWebChatURL, grokAssetsBase, grokTransportFactory = prevURL, prevAssets, prevFactory })
+
+	if _, err := GenerateGrokMedia(context.Background(), nil, "sso=abc", "a dance", "video", "9:16", 8, 1); err == nil {
+		t.Fatal("asset URL off the configured origin must be refused")
+	}
+	if hits != 0 {
+		t.Fatalf("internal server was fetched %d times", hits)
+	}
+}
+
+// TestGrokDownloadAssetCookieScoped pins that the grok.com cookies are only
+// attached to grok.com (or its subdomains), never to another asset host.
+func TestGrokDownloadAssetCookieScoped(t *testing.T) {
+	var cookie string
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cookie = r.Header.Get("Cookie")
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write([]byte("jpeg"))
+	}))
+	defer site.Close()
+
+	prevAssets := grokAssetsBase
+	grokAssetsBase = site.URL
+	t.Cleanup(func() { grokAssetsBase = prevAssets })
+
+	if _, _, err := grokDownloadAsset(context.Background(), &grokPlainDoer{}, site.URL+"/img/a.jpg", "sso=secret"); err != nil {
+		t.Fatalf("grokDownloadAsset: %v", err)
+	}
+	if cookie != "" {
+		t.Fatalf("Cookie sent to non-grok host: %q", cookie)
+	}
+}

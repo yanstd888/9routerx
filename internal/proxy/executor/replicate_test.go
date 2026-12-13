@@ -295,3 +295,17 @@ func TestReplicateFlattensToolsAndFirstImage(t *testing.T) {
 		}
 	}
 }
+
+// TestReplicateDoRefusesRedirectToInternal pins that a 3xx from the upstream is
+// re-judged by the SSRF guard instead of being followed to an internal host.
+func TestReplicateDoRefusesRedirectToInternal(t *testing.T) {
+	replicateEnableLocalDispatch(t)
+	srv, _ := replicateServer(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		http.Redirect(w, r, "http://169.254.169.254/latest/meta-data", http.StatusFound)
+	})
+	client := &http.Client{Timeout: 2 * time.Second}
+	_, err := replicateDo(context.Background(), client, http.MethodGet, srv.URL, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "redirect refused") {
+		t.Fatalf("err = %v, want redirect refused", err)
+	}
+}

@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"9routerx/proxy/internal/proxy"
 )
 
 // The header set a chat call carries is the one the site's own client sends
@@ -245,5 +247,23 @@ func TestDeepSeekBanKeepsTheCachedToken(t *testing.T) {
 	_ = deepSeekAuthFailure(&deepSeekAPIError{Code: deepSeekCodeUserBanned, Message: "banned"}, "user-token-banned")
 	if _, ok := deepSeekTokens.get("user-token-banned"); !ok {
 		t.Error("the cached token was dropped for a ban — the credential is not the problem")
+	}
+}
+
+// TestNewDeepSeekTransportGuardsOrigin pins that the browser-fidelity stack
+// refuses a private origin unless the operator opted in, and carries the
+// socket-level guard.
+func TestNewDeepSeekTransportGuardsOrigin(t *testing.T) {
+	t.Setenv("ALLOW_PRIVATE_NETWORKING", "false")
+	t.Setenv("ALLOW_PRIVATE_PROVIDER_URLS", "false")
+	prior := proxy.AllowPrivateProviderURLs()
+	proxy.SetAllowPrivateProviderURLs(false)
+	t.Cleanup(func() { proxy.SetAllowPrivateProviderURLs(prior) })
+
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+
+	if _, err := newDeepSeekTransport(nil, srv.URL, ""); err == nil {
+		t.Fatal("loopback origin must be refused without the operator opt-in")
 	}
 }

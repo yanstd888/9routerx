@@ -74,6 +74,24 @@ func replicateDo(ctx context.Context, client *http.Client, method, rawURL string
 	if err := proxy.AssertDispatchURLAllowed(rawURL, proxy.AllowPrivateProviderURLs()); err != nil {
 		return nil, &replicateHTTPError{status: http.StatusForbidden, message: err.Error()}
 	}
+	// net/http follows redirects on its own, so a 3xx from the upstream would
+	// reach a target this guard never saw. Re-run it on every hop, keeping any
+	// policy the connection client already carries.
+	cloned := *client
+	previous := client.CheckRedirect
+	cloned.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := proxy.AssertDispatchURLAllowed(req.URL.String(), proxy.AllowPrivateProviderURLs()); err != nil {
+			return fmt.Errorf("replicate redirect refused: %w", err)
+		}
+		if previous != nil {
+			return previous(req, via)
+		}
+		if len(via) >= 10 {
+			return fmt.Errorf("replicate stopped after 10 redirects")
+		}
+		return nil
+	}
+	client = &cloned
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)

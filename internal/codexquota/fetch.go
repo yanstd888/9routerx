@@ -67,6 +67,27 @@ func proxyRefused(err error) bool {
 	return err != nil && strings.Contains(strings.ToLower(err.Error()), "forbidden")
 }
 
+// guardedClient re-runs the SSRF guard on every redirect hop. Go follows a 3xx
+// from the upstream on its own, so without this the bearer token (and a
+// replayed POST body) would go to whatever host the Location header names.
+func guardedClient(client *http.Client) *http.Client {
+	cloned := *client
+	previous := client.CheckRedirect
+	cloned.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := proxy.AssertDispatchURLAllowed(req.URL.String(), proxy.AllowPrivateProviderURLs() || proxy.IsPrivateNetworkingAllowed()); err != nil {
+			return fmt.Errorf("codexquota: redirect refused: %w", err)
+		}
+		if previous != nil {
+			return previous(req, via)
+		}
+		if len(via) >= 10 {
+			return fmt.Errorf("codexquota: stopped after 10 redirects")
+		}
+		return nil
+	}
+	return &cloned
+}
+
 // Fetch reads live quota for a Codex access token.
 //
 // Header parity with upstream getCodexUsage: exactly `Authorization: Bearer`
@@ -81,6 +102,7 @@ func Fetch(ctx context.Context, client *http.Client, accessToken string) (*Usage
 	if client == nil {
 		client = defaultClient
 	}
+	client = guardedClient(client)
 
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()

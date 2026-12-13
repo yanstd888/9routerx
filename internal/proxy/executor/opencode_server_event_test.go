@@ -2,10 +2,12 @@ package executor
 
 import (
 	"context"
+	"net"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/translator"
 )
 
@@ -117,6 +119,18 @@ func TestOpenCodeServerFilePartGuard(t *testing.T) {
 	opencodeServerAppendFile(&files, "data:image/png;base64,AAAA", "image/png")
 	if len(files) != 1 || files[0]["mime"] != "image/png" {
 		t.Fatalf("file parts = %+v", files)
+	}
+}
+
+func TestOpenCodeServerFilePartGuardResolved(t *testing.T) {
+	orig := handlerutil.ResolvePublicAddrs
+	handlerutil.ResolvePublicAddrs = func(context.Context, string) ([]net.IP, error) {
+		return []net.IP{net.ParseIP("127.0.0.1")}, nil
+	}
+	t.Cleanup(func() { handlerutil.ResolvePublicAddrs = orig })
+
+	if opencodeServerFileAllowed("https://127.0.0.1.nip.io/a.png") {
+		t.Fatal("hostname resolving to loopback must be refused")
 	}
 }
 

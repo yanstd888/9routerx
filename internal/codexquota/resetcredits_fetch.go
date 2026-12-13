@@ -48,6 +48,7 @@ func doResetCreditRequest(
 	if client == nil {
 		client = defaultClient
 	}
+	client = guardedClient(client)
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
 

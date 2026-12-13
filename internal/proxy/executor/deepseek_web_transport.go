@@ -16,6 +16,8 @@ import (
 	fhttp "github.com/bogdanfinn/fhttp"
 	tls_client "github.com/bogdanfinn/tls-client"
 	"github.com/bogdanfinn/tls-client/profiles"
+
+	"9routerx/proxy/internal/proxy"
 )
 
 // The transport chat.deepseek.com's own client is reached through.
@@ -77,6 +79,18 @@ type deepSeekTransport struct {
 // silently not apply to this provider — the request would leave from the
 // host IP while the dashboard showed it as proxied.
 func newDeepSeekTransport(reference *http.Client, origin, cookie string) (*deepSeekTransport, error) {
+	if err := proxy.AssertDispatchURLAllowed(origin, proxy.AllowPrivateProviderURLs() || proxy.IsPrivateNetworkingAllowed()); err != nil {
+		return nil, err
+	}
+	proxyURL := stealthProxyFrom(reference, origin)
+	// The tls-client dials the origin itself, so it needs the same socket-level
+	// guard the plain path gets from proxy.DoRequest: without it a DNS answer
+	// can steer the connection to a private or metadata address.
+	dialer := net.Dialer{
+		Timeout:   10 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}
+	dialer.ControlContext = proxy.NewSafeDialerForProxy(proxyURL).ControlContext
 	options := []tls_client.HttpClientOption{
 		tls_client.WithTimeoutSeconds(0),
 		tls_client.WithClientProfile(deepSeekWebTLSProfile),
@@ -84,15 +98,12 @@ func newDeepSeekTransport(reference *http.Client, origin, cookie string) (*deepS
 		// fingerprint with a fixed order is itself distinctive.
 		tls_client.WithRandomTLSExtensionOrder(),
 		tls_client.WithCookieJar(tls_client.NewCookieJar()),
-		tls_client.WithDialer(net.Dialer{
-			Timeout:   10 * time.Second,
-			KeepAlive: 30 * time.Second,
-		}),
+		tls_client.WithDialer(dialer),
 		// The API answers JSON, not a redirect chain; following one would
 		// hide the real response behind a login page.
 		tls_client.WithNotFollowRedirects(),
 	}
-	if proxyURL := stealthProxyFrom(reference, origin); proxyURL != "" {
+	if proxyURL != "" {
 		options = append(options, tls_client.WithProxyUrl(proxyURL))
 	}
 	client, err := tls_client.NewHttpClient(tls_client.NewNoopLogger(), options...)
