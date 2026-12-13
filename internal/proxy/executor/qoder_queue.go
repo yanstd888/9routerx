@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -405,7 +406,7 @@ func qoderPeekFirstFrame(r io.Reader) (qoderPeekResult, error) {
 		if len(out.consumed)+len(line) > maxQoderSSEBytes {
 			return out, fmt.Errorf("qoder stream peek: the first frame exceeds %d bytes", maxQoderSSEBytes)
 		}
-		if readErr == bufio.ErrBufferFull {
+		if errors.Is(readErr, bufio.ErrBufferFull) {
 			continue
 		}
 		if len(line) > 0 {

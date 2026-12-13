@@ -2,6 +2,7 @@
 package mitm
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"os"
@@ -67,7 +68,7 @@ func RemoveHostsEntries() error {
 	if err != nil {
 		return err
 	}
-	c := exec.Command("sudo", "tee", "/etc/hosts")
+	c := exec.CommandContext(context.Background(), "sudo", "tee", "/etc/hosts")
 	c.Stdin = strings.NewReader(removeHostsBlock(string(raw)))
 	return c.Run()
 }
