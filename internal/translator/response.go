@@ -617,7 +617,7 @@ func TranslateOpenAIToClaudeStreamSession(sessionKey string, openaiChunk []byte)
 			MessageId:      cleanID,
 			Model:          modelName,
 			ToolCalls:      make(map[int]ToolCallState),
-			ToolArgBuffers: make(map[int]string),
+			ToolArgBuffers: make(map[int][]byte),
 		}
 		states[stateKey] = state
 	}
@@ -784,7 +784,13 @@ func TranslateOpenAIToClaudeStreamSession(sessionKey string, openaiChunk []byte)
 			}
 		}
 		if tc.Function != nil && tc.Function.Arguments != "" {
-			state.ToolArgBuffers[idx] = state.ToolArgBuffers[idx] + tc.Function.Arguments
+			if len(state.ToolArgBuffers[idx])+len(tc.Function.Arguments) > maxToolArgBuffer ||
+				state.ToolArgBytes+len(tc.Function.Arguments) > maxToolArgBytes {
+				return nil, fmt.Errorf("streamed tool arguments for call %d exceed the %d-byte per-call or %d-byte per-stream limit",
+					idx, maxToolArgBuffer, maxToolArgBytes)
+			}
+			state.ToolArgBuffers[idx] = append(state.ToolArgBuffers[idx], tc.Function.Arguments...)
+			state.ToolArgBytes += len(tc.Function.Arguments)
 		}
 	}
 
@@ -797,7 +803,7 @@ func TranslateOpenAIToClaudeStreamSession(sessionKey string, openaiChunk []byte)
 		// per run, and the flushed stream bytes would differ every time.
 		for _, idx := range sortedIntKeys(state.ToolCalls) {
 			toolInfo := state.ToolCalls[idx]
-			buffered := state.ToolArgBuffers[idx]
+			buffered := string(state.ToolArgBuffers[idx])
 			sanitized := sanitizeToolArgs(toolInfo.Name, buffered)
 			results = append(results, map[string]any{
 				"type":  "content_block_delta",
@@ -887,7 +893,7 @@ func EnsureStreamClosed(sessionKey string) []byte {
 
 	for _, idx := range sortedIntKeys(state.ToolCalls) {
 		toolInfo := state.ToolCalls[idx]
-		buffered := state.ToolArgBuffers[idx]
+		buffered := string(state.ToolArgBuffers[idx])
 		sanitized := sanitizeToolArgs(toolInfo.Name, buffered)
 		results = append(results, map[string]any{
 			"type":  "content_block_delta",

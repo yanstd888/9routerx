@@ -140,6 +140,24 @@ func TestTranslateOpenAIToGemini_UniquifierKeepsCounting(t *testing.T) {
 	}
 }
 
+// TestToolCallIDUniquifier_DuplicateIDsLinear pins that each duplicate id
+// takes the next free suffix instead of rescanning from 2. N calls sharing one
+// id used to cost ~N^2/2 formatting calls and map lookups.
+func TestToolCallIDUniquifier_DuplicateIDsLinear(t *testing.T) {
+	const calls = 3000
+	allocs := testing.AllocsPerRun(1, func() {
+		u := newToolCallIDUniquifier()
+		for i := 0; i < calls; i++ {
+			u.next("call_dup")
+		}
+	})
+	// Linear: one formatted candidate per call. Quadratic: one per suffix
+	// already handed out, ~N^2/2 in total.
+	if budget := float64(10 * calls); allocs > budget {
+		t.Fatalf("%d duplicate ids allocated %.0f times, over the %.0f linear budget", calls, allocs, budget)
+	}
+}
+
 // TestTranslateOpenAIToGemini_UniquifiedIDKeepsNoSuffix asserts the private
 // thought-signature transport never reaches the wire through the new path. The
 // uniquifier runs on the CLEAN id precisely so a "-2" is never appended to a

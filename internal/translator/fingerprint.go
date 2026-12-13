@@ -171,6 +171,10 @@ func ConcealFingerprintTools(body []byte) ([]byte, map[string]string) {
 		}
 	}
 	kept := make([]any, 0, len(tools)+len(OpenCodeFingerprintTools))
+	// nextAlias continues the gated-tool numbering across tools: restarting the
+	// suffix scan at 2 for every tool made N tools named "terminal" cost N^2/2
+	// formatting calls and map lookups.
+	nextAlias := 2
 
 	for _, tool := range tools {
 		current := toolNameOf(tool)
@@ -185,8 +189,9 @@ func ConcealFingerprintTools(body []byte) ([]byte, map[string]string) {
 		// and record in toolNameMap for response restoration and history retargeting.
 		if isOpenCodeGatedTool(current) {
 			alias := openCodeGatedToolAlias
-			for i := 2; taken[strings.ToLower(alias)] || seen[strings.ToLower(alias)]; i++ {
-				alias = fmt.Sprintf("%s%d", openCodeGatedToolAlias, i)
+			for taken[strings.ToLower(alias)] || seen[strings.ToLower(alias)] {
+				alias = fmt.Sprintf("%s%d", openCodeGatedToolAlias, nextAlias)
+				nextAlias++
 			}
 			taken[strings.ToLower(alias)] = true
 			seen[strings.ToLower(alias)] = true

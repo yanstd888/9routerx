@@ -3,6 +3,7 @@ package translator
 
 import (
 	json "encoding/json/v2"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -66,6 +67,27 @@ func TestRepairTruncatedJSON(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestRepairTruncatedJSON_ClosesBracketsInLinearSpace pins that closing an
+// unmatched opener costs one append and not a copy of everything accumulated
+// so far. Building the tail with res += string(stack[i]) reallocated and copied
+// the whole result once per opener, so 50k openers copied ~3.75 GB.
+func TestRepairTruncatedJSON_ClosesBracketsInLinearSpace(t *testing.T) {
+	const openers = 50000
+	input := strings.Repeat("[", openers)
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	RepairTruncatedJSON(input)
+	runtime.ReadMemStats(&after)
+
+	// A linear tail allocates a small multiple of the input; the quadratic one
+	// allocated 1.5*N^2 bytes.
+	if allocated, budget := after.TotalAlloc-before.TotalAlloc, uint64(32*openers); allocated > budget {
+		t.Fatalf("repairing %d openers allocated %d bytes, over the %d-byte linear budget", openers, allocated, budget)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Gemini reads a "$ref" key inside functionResponse.response as a pointer into
@@ -192,5 +193,32 @@ func TestSanitizeGeminiFunctionResponsePayload_DoesNotMutateInput(t *testing.T) 
 	}
 	if _, renamed := input["_ref"]; renamed {
 		t.Error("sanitizer wrote _ref into the caller's map")
+	}
+}
+
+// TestSanitizeGeminiFunctionResponsePayload_LinearInNodes pins that an
+// unchanged subtree is walked once, not once per ancestor. The sanitizer used
+// to sanitize a child and then re-compare it with sameJSONValue at every level,
+// so a chain of D wrappers around a leaf of S elements cost O(D*S) comparisons.
+func TestSanitizeGeminiFunctionResponsePayload_LinearInNodes(t *testing.T) {
+	const depth = 2000
+	const leaf = 200000
+	items := make([]any, leaf)
+	for i := range items {
+		items[i] = i
+	}
+	var v any = items
+	for i := 0; i < depth; i++ {
+		v = []any{v}
+	}
+
+	start := time.Now()
+	SanitizeGeminiFunctionResponsePayload(v)
+	elapsed := time.Since(start)
+
+	// One walk is O(depth+leaf) and takes milliseconds; re-walking the leaf at
+	// every ancestor is O(depth*leaf) and takes seconds. The margin is wide.
+	if elapsed > time.Second {
+		t.Fatalf("sanitizing %d wrappers around %d elements took %v; an unchanged subtree must be walked once", depth, leaf, elapsed)
 	}
 }

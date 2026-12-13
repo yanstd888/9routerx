@@ -3,6 +3,8 @@ package translator
 
 import (
 	json "encoding/json/v2"
+	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -372,6 +374,122 @@ func TestTranslateOpenAIToClaudeStream_CompletionTokensDetails(t *testing.T) {
 		}
 		if u.ReasoningTokens() != 40 {
 			t.Errorf("expected reasoning_tokens 40, got %d", u.ReasoningTokens())
+		}
+	})
+}
+
+// toolArgChunk builds one streamed tool-call chunk carrying an argument delta.
+func toolArgChunk(t *testing.T, id string, index int, args string) []byte {
+	t.Helper()
+	chunk, err := json.Marshal(map[string]any{
+		"id": "chatcmpl-toolargs",
+		"choices": []any{map[string]any{
+			"index": 0,
+			"delta": map[string]any{
+				"tool_calls": []any{map[string]any{
+					"index":    index,
+					"id":       id,
+					"function": map[string]any{"name": "write_file", "arguments": args},
+				}},
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("marshal chunk: %v", err)
+	}
+	return chunk
+}
+
+// TestTranslateOpenAIToClaudeStream_ToolArgsAccumulateLinearly pins that one
+// argument delta costs one amortized append, not a copy of the whole buffer.
+// Concatenating strings reallocated and copied the buffer per delta: 4096
+// deltas of 64 bytes allocated ~512 MB for a 256 KB result.
+func TestTranslateOpenAIToClaudeStream_ToolArgsAccumulateLinearly(t *testing.T) {
+	const sessionKey = "linear-tool-args"
+	ClearStreamState(sessionKey)
+	defer ClearStreamState(sessionKey)
+
+	const deltas = 4096
+	const delta = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	chunk := toolArgChunk(t, "call_1", 0, delta)
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	for i := 0; i < deltas; i++ {
+		if _, err := TranslateOpenAIToClaudeStreamSession(sessionKey, chunk); err != nil {
+			t.Fatalf("delta %d: %v", i, err)
+		}
+	}
+	runtime.ReadMemStats(&after)
+
+	// Amortized growth allocates a small multiple of the final buffer; the
+	// quadratic append allocated ~deltas^2/2*len(delta) bytes.
+	if allocated, budget := after.TotalAlloc-before.TotalAlloc, uint64(64<<20); allocated > budget {
+		t.Fatalf("%d tool-argument deltas allocated %d bytes for %d bytes of arguments, over the %d-byte budget",
+			deltas, allocated, deltas*len(delta), budget)
+	}
+}
+
+// TestTranslateOpenAIToClaudeStream_CapsToolArguments pins that a hostile or
+// endless upstream cannot grow the argument buffers past the per-call and
+// per-stream caps; before this, ToolArgBuffers had no bound at all.
+func TestTranslateOpenAIToClaudeStream_CapsToolArguments(t *testing.T) {
+	const chunkSize = 512 << 10
+	args := strings.Repeat("a", chunkSize)
+
+	t.Run("per tool call", func(t *testing.T) {
+		const sessionKey = "cap-tool-args"
+		ClearStreamState(sessionKey)
+		defer ClearStreamState(sessionKey)
+
+		sawErr := false
+		for sent := 0; sent <= maxToolArgBuffer; sent += chunkSize {
+			if _, err := TranslateOpenAIToClaudeStreamSession(sessionKey, toolArgChunk(t, "call_1", 0, args)); err != nil {
+				sawErr = true
+			}
+		}
+
+		statesMu.Lock()
+		buffered := len(states[sessionKey].ToolArgBuffers[0])
+		statesMu.Unlock()
+		if buffered > maxToolArgBuffer {
+			t.Fatalf("buffered %d argument bytes for one tool, over the %d cap", buffered, maxToolArgBuffer)
+		}
+		if !sawErr {
+			t.Fatal("no error when the tool-argument buffer exceeded its cap")
+		}
+	})
+
+	t.Run("per stream", func(t *testing.T) {
+		const sessionKey = "cap-stream-args"
+		ClearStreamState(sessionKey)
+		defer ClearStreamState(sessionKey)
+
+		// Each tool stays under the per-call cap; together they must not.
+		const perTool = 7 << 20
+		sawErr := false
+		for idx := 0; idx < maxToolArgBytes/perTool+1; idx++ {
+			id := fmt.Sprintf("call_%d", idx)
+			for sent := 0; sent < perTool; sent += chunkSize {
+				if _, err := TranslateOpenAIToClaudeStreamSession(sessionKey, toolArgChunk(t, id, idx, args)); err != nil {
+					sawErr = true
+				}
+			}
+		}
+
+		statesMu.Lock()
+		state := states[sessionKey]
+		total := 0
+		for _, buf := range state.ToolArgBuffers {
+			total += len(buf)
+		}
+		statesMu.Unlock()
+		if total > maxToolArgBytes {
+			t.Fatalf("buffered %d argument bytes across the stream, over the %d cap", total, maxToolArgBytes)
+		}
+		if !sawErr {
+			t.Fatal("no error when the stream's tool arguments exceeded their cap")
 		}
 	})
 }

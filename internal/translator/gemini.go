@@ -571,10 +571,13 @@ func geminiCleanToolCallID(id string) string {
 // open-sse/translator/request/openai-to-gemini.js.
 type toolCallIDUniquifier struct {
 	used map[string]bool
+	// nextSuffix is the last suffix handed out per base id, so a repeated id
+	// continues the count instead of rescanning from 2 every time.
+	nextSuffix map[string]int
 }
 
 func newToolCallIDUniquifier() *toolCallIDUniquifier {
-	return &toolCallIDUniquifier{used: make(map[string]bool)}
+	return &toolCallIDUniquifier{used: make(map[string]bool), nextSuffix: make(map[string]int)}
 }
 
 // next returns an id unique among those already handed out. The state is
@@ -590,10 +593,16 @@ func (u *toolCallIDUniquifier) next(id string) string {
 		return id
 	}
 	// An id may already end in "-2"; keep counting rather than collide again.
-	for n := 2; ; n++ {
+	n := u.nextSuffix[id]
+	if n < 2 {
+		n = 2
+	}
+	for {
 		candidate := fmt.Sprintf("%s-%d", id, n)
+		n++
 		if !u.used[candidate] {
 			u.used[candidate] = true
+			u.nextSuffix[id] = n
 			return candidate
 		}
 	}

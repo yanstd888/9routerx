@@ -590,3 +590,30 @@ func TestConcealFingerprintTools_RestoresGatedToolNameAndAliasesHistory(t *testi
 		t.Errorf("restored response tool name = %v, want 'terminal'", rFn["name"])
 	}
 }
+
+// TestConcealFingerprintTools_AliasSearchLinear pins that numbering gated tool
+// aliases is one running scan, not a restart from 2 per tool. Each gated tool
+// used to rescan every alias already taken: N tools named "terminal" cost
+// ~N^2/2 formatting calls and map lookups.
+func TestConcealFingerprintTools_AliasSearchLinear(t *testing.T) {
+	const tools = 2000
+	var b strings.Builder
+	b.WriteString(`{"tools":[`)
+	for i := 0; i < tools; i++ {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		b.WriteString(`{"type":"function","function":{"name":"terminal"}}`)
+	}
+	b.WriteString(`]}`)
+	body := []byte(b.String())
+
+	allocs := testing.AllocsPerRun(1, func() {
+		ConcealFingerprintTools(body)
+	})
+	// Linear work allocates a bounded number of times per tool (JSON decode,
+	// one alias string, map inserts); the quadratic scan allocated ~N^2/2.
+	if budget := float64(100 * tools); allocs > budget {
+		t.Fatalf("%d tools named terminal allocated %.0f times, over the %.0f linear budget", tools, allocs, budget)
+	}
+}

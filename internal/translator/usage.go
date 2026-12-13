@@ -67,6 +67,16 @@ func promptEstimateFor(sessionKey string) int {
 // stream cannot grow the map without limit.
 const maxPendingJSON = 1 << 20 // 1 MiB
 
+// maxToolArgBuffer bounds one tool call's accumulated arguments and
+// maxToolArgBytes bounds all tool calls of one stream together, so a hostile
+// or endless upstream stream cannot grow gateway memory without limit. The
+// per-tool cap matches the request-body limit; the stream cap leaves room for
+// several large parallel calls.
+const (
+	maxToolArgBuffer = 10 << 20 // 10 MiB
+	maxToolArgBytes  = 32 << 20 // 32 MiB
+)
+
 // sessionCounter makes every stream session key unique.
 //
 // time.Now().UnixNano() alone is not a unique id on Windows: the wall clock
@@ -210,7 +220,7 @@ func SeedStreamState(sessionKey, model string) {
 		MessageId:      "",
 		Model:          model,
 		ToolCalls:      make(map[int]ToolCallState),
-		ToolArgBuffers: make(map[int]string),
+		ToolArgBuffers: make(map[int][]byte),
 	}
 }
 

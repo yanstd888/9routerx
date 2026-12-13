@@ -5,6 +5,8 @@ import (
 	"9routerx/proxy/internal/thinking"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -188,6 +190,36 @@ func TestFixMissingToolResponsesOpenAI(t *testing.T) {
 			t.Errorf("expected inserted tool response, got %#v", got[2])
 		}
 	})
+}
+
+// TestFixMissingToolResponsesOpenAI_RebuildsInOnePass pins that inserting the
+// missing responses costs one output slice, not a copy of the whole message
+// list per assistant turn. The old loop rebuilt result once per turn, which is
+// O(N^2) bytes: 10k unanswered turns copied ~13 GB.
+func TestFixMissingToolResponsesOpenAI_RebuildsInOnePass(t *testing.T) {
+	const turns = 10000
+	msgs := make([]OpenAIMessage, turns)
+	for i := range msgs {
+		msgs[i] = OpenAIMessage{
+			Role:      "assistant",
+			ToolCalls: []OpenAIToolCall{{ID: fmt.Sprintf("call_%d", i), Type: "function"}},
+		}
+	}
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	got := fixMissingToolResponsesOpenAI(msgs)
+	runtime.ReadMemStats(&after)
+
+	if len(got) != 2*turns {
+		t.Fatalf("got %d messages, want %d", len(got), 2*turns)
+	}
+	// One output slice is ~turns*sizeof(OpenAIMessage); the quadratic rebuild
+	// allocated roughly 1.5*N^2*sizeof.
+	if allocated, budget := after.TotalAlloc-before.TotalAlloc, uint64(64<<20); allocated > budget {
+		t.Fatalf("fixing %d turns allocated %d bytes, over the %d-byte one-pass budget", turns, allocated, budget)
+	}
 }
 
 func TestEnsureToolCallIDs_MissingIDRepaired(t *testing.T) {

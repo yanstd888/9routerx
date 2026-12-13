@@ -325,27 +325,39 @@ func (s *thoughtSignatureStore) drainSignatureWrites() {
 }
 
 func (s *thoughtSignatureStore) pruneExpiredLocked(now time.Time) {
+	pruned := false
 	for k, v := range s.entries {
 		if now.After(v.expiresAt) {
 			delete(s.entries, k)
+			pruned = true
 		}
 	}
 
-	// Bound max capacity
-	if len(s.entries) > maxMemorySignatures {
-		newOrder := make([]string, 0, len(s.entries))
-		for _, k := range s.order {
-			if _, ok := s.entries[k]; ok {
-				newOrder = append(newOrder, k)
-			}
-		}
-		for len(newOrder) > maxMemorySignatures {
-			oldest := newOrder[0]
-			newOrder = newOrder[1:]
-			delete(s.entries, oldest)
-		}
-		s.order = newOrder
+	// Rebuild the FIFO slice whenever the map changed, not only when it is over
+	// the cap: a key deleted from entries but left in order is retained for the
+	// process lifetime, so order grew without bound while entries stayed small.
+	// Rebuilding also enforces the cap by evicting the oldest live keys.
+	if !pruned && len(s.entries) <= maxMemorySignatures {
+		return
 	}
+	newOrder := make([]string, 0, len(s.entries))
+	seen := make(map[string]struct{}, len(s.entries))
+	for _, k := range s.order {
+		if _, ok := s.entries[k]; !ok {
+			continue
+		}
+		if _, dup := seen[k]; dup {
+			continue
+		}
+		seen[k] = struct{}{}
+		newOrder = append(newOrder, k)
+	}
+	for len(newOrder) > maxMemorySignatures {
+		oldest := newOrder[0]
+		newOrder = newOrder[1:]
+		delete(s.entries, oldest)
+	}
+	s.order = newOrder
 }
 
 // StoreGeminiThoughtSignature stores a thought signature for a tool_call_id with optional session namespace and model family.

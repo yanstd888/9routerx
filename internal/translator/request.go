@@ -286,49 +286,35 @@ func EnsureToolCallIDs(messages []OpenAIMessage) []OpenAIMessage {
 
 func fixMissingToolResponsesOpenAI(messages []OpenAIMessage) []OpenAIMessage {
 	messages = EnsureToolCallIDs(messages)
-	result := make([]OpenAIMessage, len(messages))
-	copy(result, messages)
-	for i := 0; i < len(result); i++ {
-		msg := result[i]
-		if msg.Role == "assistant" && len(msg.ToolCalls) > 0 {
-			var toolCallIds []string
-			for _, tc := range msg.ToolCalls {
-				toolCallIds = append(toolCallIds, tc.ID)
+	// One pass over the input, appending to a single output slice: rebuilding
+	// the whole slice per assistant turn made a 10 MB body cost O(N^2) copies.
+	result := make([]OpenAIMessage, 0, len(messages))
+	for i := 0; i < len(messages); i++ {
+		msg := messages[i]
+		result = append(result, msg)
+		if msg.Role != "assistant" || len(msg.ToolCalls) == 0 {
+			continue
+		}
+		respondedIds := make(map[string]bool)
+		j := i + 1
+		for ; j < len(messages); j++ {
+			nextMsg := messages[j]
+			if nextMsg.Role != "tool" || nextMsg.ToolCallID == "" {
+				break
 			}
-			respondedIds := make(map[string]bool)
-			insertPosition := i + 1
-			for j := i + 1; j < len(result); j++ {
-				nextMsg := result[j]
-				if nextMsg.Role == "tool" && nextMsg.ToolCallID != "" {
-					respondedIds[nextMsg.ToolCallID] = true
-					insertPosition = j + 1
-				} else {
-					break
-				}
-			}
-			var missingIds []string
-			for _, id := range toolCallIds {
-				if !respondedIds[id] {
-					missingIds = append(missingIds, id)
-				}
-			}
-			if len(missingIds) > 0 {
-				var missingResponses []OpenAIMessage
-				for _, id := range missingIds {
-					missingResponses = append(missingResponses, OpenAIMessage{
-						Role:       "tool",
-						ToolCallID: id,
-						Content:    "[No response received]",
-					})
-				}
-				temp := make([]OpenAIMessage, 0, len(result)+len(missingResponses))
-				temp = append(temp, result[:insertPosition]...)
-				temp = append(temp, missingResponses...)
-				temp = append(temp, result[insertPosition:]...)
-				result = temp
-				i = insertPosition + len(missingResponses) - 1
+			respondedIds[nextMsg.ToolCallID] = true
+			result = append(result, nextMsg)
+		}
+		for _, tc := range msg.ToolCalls {
+			if !respondedIds[tc.ID] {
+				result = append(result, OpenAIMessage{
+					Role:       "tool",
+					ToolCallID: tc.ID,
+					Content:    "[No response received]",
+				})
 			}
 		}
+		i = j - 1
 	}
 	return result
 }

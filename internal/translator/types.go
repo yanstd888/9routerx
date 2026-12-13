@@ -21,9 +21,12 @@ type StreamState struct {
 	ThinkingBlockStarted bool
 	ThinkingBlockIndex   int
 	ToolCalls            map[int]ToolCallState
-	ToolArgBuffers       map[int]string
-	FinishReason         string
-	Usage                *OpenAIUsage
+	ToolArgBuffers       map[int][]byte
+	// ToolArgBytes is the sum of len(ToolArgBuffers[i]) so the per-stream
+	// argument cap is checked in O(1) instead of re-summing the map.
+	ToolArgBytes int
+	FinishReason string
+	Usage        *OpenAIUsage
 	// TerminalSent records that the terminal message_delta + message_stop
 	// pair actually went out. FinishReason alone does not imply it: with
 	// stream_options.include_usage the usage chunk arrives AFTER the finish
@@ -268,8 +271,8 @@ type ClaudeToolChoice struct {
 	// emit at most one tool call per turn. It is the counterpart of OpenAI's
 	// parallel_tool_calls:false (parity with decolua/9router#4581). Plain bool
 	// with omitempty: only an explicit true is worth putting on the wire.
-	DisableParallelToolUse bool `json:"disable_parallel_tool_use,omitempty"`
-	Name string `json:"name,omitempty"`
+	DisableParallelToolUse bool   `json:"disable_parallel_tool_use,omitempty"`
+	Name                   string `json:"name,omitempty"`
 }
 
 // ClaudeThinking represents the thinking configuration in a Claude request.

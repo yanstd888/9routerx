@@ -26,33 +26,42 @@ var GeminiReservedResponseKeys = map[string]string{"$ref": "_ref"}
 // input is never mutated: the sanitized copy only replaces a result whose
 // subtree actually contained a reserved key.
 func SanitizeGeminiFunctionResponsePayload(value any) any {
+	out, _ := sanitizeGeminiPayload(value)
+	return out
+}
+
+// sanitizeGeminiPayload returns the sanitized value together with whether
+// anything changed, so an ancestor never has to walk the subtree again to find
+// out. Re-comparing every child with sameJSONValue made a chain of D wrappers
+// around N elements cost O(N*D).
+func sanitizeGeminiPayload(value any) (any, bool) {
 	switch typed := value.(type) {
 	case jsontext.Value:
-		return sanitizeGeminiRawJSON(typed)
+		out := sanitizeGeminiRawJSON(typed)
+		return out, !sameJSONValue(out, typed)
 	case map[string]any:
 		return sanitizeGeminiResponseObject(typed)
 	case []any:
 		out := make([]any, len(typed))
 		changed := false
 		for i, item := range typed {
-			out[i] = SanitizeGeminiFunctionResponsePayload(item)
-			if !sameJSONValue(out[i], item) {
-				changed = true
-			}
+			sanitized, itemChanged := sanitizeGeminiPayload(item)
+			out[i] = sanitized
+			changed = changed || itemChanged
 		}
 		if !changed {
-			return typed
+			return typed, false
 		}
-		return out
+		return out, true
 	default:
-		return value
+		return value, false
 	}
 }
 
 // sanitizeGeminiResponseObject builds the renamed copy of one object and
 // reports whether anything actually moved, so an untouched payload keeps its
 // original reference.
-func sanitizeGeminiResponseObject(in map[string]any) any {
+func sanitizeGeminiResponseObject(in map[string]any) (any, bool) {
 	out := make(map[string]any, len(in))
 	changed := false
 	for key, val := range in {
@@ -60,16 +69,16 @@ func sanitizeGeminiResponseObject(in map[string]any) any {
 		if replacement, reserved := GeminiReservedResponseKeys[key]; reserved {
 			newKey = replacement
 		}
-		sanitized := SanitizeGeminiFunctionResponsePayload(val)
-		if newKey != key || !sameJSONValue(sanitized, val) {
+		sanitized, valChanged := sanitizeGeminiPayload(val)
+		if newKey != key || valChanged {
 			changed = true
 		}
 		out[newKey] = sanitized
 	}
 	if !changed {
-		return in
+		return in, false
 	}
-	return out
+	return out, true
 }
 
 // sameJSONValue compares two decoded tool-result values structurally. A result

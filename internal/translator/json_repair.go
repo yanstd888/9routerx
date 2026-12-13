@@ -7,6 +7,11 @@ import (
 	"strings"
 )
 
+// maxJSONRepairDepth bounds the nesting the repair will try to close. It is the
+// nesting limit the JSON decoder itself enforces, so deeper input could not be
+// decoded even if it were repaired.
+const maxJSONRepairDepth = 10000
+
 // RepairTruncatedJSON attempts to close open string literals and open brackets/braces
 // in JSON that was cut off mid-stream or truncated by upstream max_tokens limits.
 // If the input is already valid JSON, it is returned unchanged.
@@ -51,6 +56,9 @@ func RepairTruncatedJSON(s string) string {
 					stack = stack[:len(stack)-1]
 				}
 			}
+			if len(stack) > maxJSONRepairDepth {
+				return s
+			}
 		}
 	}
 
@@ -69,9 +77,13 @@ func RepairTruncatedJSON(s string) string {
 		res = strings.TrimRight(trimmed, ",")
 	}
 
+	var tail strings.Builder
+	tail.Grow(len(res) + len(stack))
+	tail.WriteString(res)
 	for i := len(stack) - 1; i >= 0; i-- {
-		res += string(stack[i])
+		tail.WriteByte(stack[i])
 	}
+	res = tail.String()
 
 	if jsontext.Value(res).IsValid() {
 		return res

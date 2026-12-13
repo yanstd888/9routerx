@@ -123,6 +123,31 @@ func TestThoughtSignatureStore_L1BoundedOnReadThrough(t *testing.T) {
 	}
 }
 
+// TestThoughtSignatureStore_PruneCompactsOrder pins that dropping an expired
+// entry also drops its key from the FIFO order slice. pruned the map only, so
+// every key ever written stayed in order for the process lifetime whenever the
+// live map stayed under the cap.
+func TestThoughtSignatureStore_PruneCompactsOrder(t *testing.T) {
+	s := &thoughtSignatureStore{
+		entries: make(map[string]signatureEntry),
+		order:   make([]string, 0, maxMemorySignatures),
+	}
+	now := time.Now()
+	s.entries["expired"] = signatureEntry{signature: "SIG_EXPIRED", expiresAt: now.Add(-time.Minute)}
+	s.order = append(s.order, "expired")
+	s.entries["live"] = signatureEntry{signature: "SIG_LIVE", expiresAt: now.Add(time.Hour)}
+	s.order = append(s.order, "live")
+
+	s.pruneExpiredLocked(now)
+
+	if _, ok := s.entries["expired"]; ok {
+		t.Fatal("expired entry survived the prune")
+	}
+	if len(s.order) != 1 || s.order[0] != "live" {
+		t.Fatalf("order = %v after pruning one expired key, want [live]: expired keys are never removed from the FIFO slice", s.order)
+	}
+}
+
 // TestThoughtSignatureStore_L1UsesMemoryTTL pins the two clocks in the
 // direction the disk tier does not need: an entry brought into memory keeps the
 // one-hour memory TTL, whatever the row on disk expires at. Copying the
