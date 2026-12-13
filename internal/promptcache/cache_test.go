@@ -68,6 +68,37 @@ func TestHashRequestDistinguishesRelevantFields(t *testing.T) {
 	}
 }
 
+// Every field that changes the model's answer must change the key. The cache
+// replays a stored body verbatim, so a request differing only in one of these
+// would receive an answer produced under different constraints: tool_choice
+// none could get tool calls, a schema-constrained request could get free text,
+// and a stop-truncated answer could reach a request that never asked for it.
+func TestHashRequestDistinguishesAllShapingFields(t *testing.T) {
+	base := `{"messages":[{"role":"user","content":"hi"}]}`
+	variants := map[string]string{
+		"stop":              `{"messages":[{"role":"user","content":"hi"}],"stop":["END"]}`,
+		"tool_choice":       `{"messages":[{"role":"user","content":"hi"}],"tool_choice":"none"}`,
+		"n":                 `{"messages":[{"role":"user","content":"hi"}],"n":2}`,
+		"seed":              `{"messages":[{"role":"user","content":"hi"}],"seed":42}`,
+		"response_format":   `{"messages":[{"role":"user","content":"hi"}],"response_format":{"type":"json_object"}}`,
+		"frequency_penalty": `{"messages":[{"role":"user","content":"hi"}],"frequency_penalty":0.5}`,
+		"presence_penalty":  `{"messages":[{"role":"user","content":"hi"}],"presence_penalty":0.5}`,
+		"logprobs":          `{"messages":[{"role":"user","content":"hi"}],"logprobs":true}`,
+		"reasoning_effort":  `{"messages":[{"role":"user","content":"hi"}],"reasoning_effort":"high"}`,
+	}
+	baseKey, _ := HashRequest("m", []byte(base))
+	for name, body := range variants {
+		key, ok := HashRequest("m", []byte(body))
+		if !ok {
+			t.Errorf("%s variant was not hashable", name)
+			continue
+		}
+		if key == baseKey {
+			t.Errorf("%s does not affect the key", name)
+		}
+	}
+}
+
 func TestHashRequestRejectsUncacheable(t *testing.T) {
 	cases := map[string][]byte{
 		"invalid json":   []byte(`{not json`),

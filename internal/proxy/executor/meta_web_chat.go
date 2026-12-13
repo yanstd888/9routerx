@@ -122,12 +122,12 @@ func ForwardMetaWeb(w http.ResponseWriter, req *Request) error {
 
 	// Normalize OpenAI messages into a folded prompt (new conversation) or a
 	// latest-user-content (continuation).
-	foldedPrompt, latestUser, lastAssistantIndex := renderMetaAiMessages(parsed.Messages)
+	foldedPrompt, latestUser, lastAssistantIndex, historyPrefix := renderMetaAiMessages(parsed.Messages)
 
 	// Conversation continuation cache lookup.
 	var conversationID, branchPath string
 	var isNewConversation bool
-	cacheKey := metaAIContinuationCacheKey(req, model, lastAssistantIndex)
+	cacheKey := metaAIContinuationCacheKey(req, model, historyPrefix, lastAssistantIndex)
 	if cacheKey != "" && latestUser != "" {
 		if cached := metaAILookupConversation(cacheKey); cached != nil {
 			conversationID = cached.conversationID
@@ -222,9 +222,12 @@ func resolveMetaAiWSAuthorization(req *Request, cookieHeader string) string {
 }
 
 // renderMetaAiMessages flattens an OpenAI message array into (folded prompt,
-// latest user content, last assistant index). The folded prompt joins every
-// message as "role: content"; the latest user content is used for continuations.
-func renderMetaAiMessages(messages []translator.OpenAIMessage) (foldedPrompt, latestUser string, lastAssistantIndex int) {
+// latest user content, last assistant index, normalized history prefix). The
+// folded prompt joins every message as "role: content"; the latest user content
+// is used for continuations; the history prefix is the normalized messages up
+// to and including the last assistant turn, which is what a continuation is
+// keyed on.
+func renderMetaAiMessages(messages []translator.OpenAIMessage) (foldedPrompt, latestUser string, lastAssistantIndex int, historyPrefix string) {
 	type normalized struct {
 		role    string
 		content string
@@ -251,7 +254,7 @@ func renderMetaAiMessages(messages []translator.OpenAIMessage) (foldedPrompt, la
 	}
 
 	if len(extracted) == 0 {
-		return "", "", -1
+		return "", "", -1, ""
 	}
 
 	var parts []string
@@ -266,7 +269,14 @@ func renderMetaAiMessages(messages []translator.OpenAIMessage) (foldedPrompt, la
 	if lastUserIndex >= 0 {
 		latestUser = extracted[lastUserIndex].content
 	}
-	return foldedPrompt, latestUser, lastAssistantIndex
+	var prefix strings.Builder
+	for i := 0; i <= lastAssistantIndex; i++ {
+		prefix.WriteString(extracted[i].role)
+		prefix.WriteString(": ")
+		prefix.WriteString(extracted[i].content)
+		prefix.WriteString("\n")
+	}
+	return foldedPrompt, latestUser, lastAssistantIndex, prefix.String()
 }
 
 // extractMetaAiMessageText flattens OpenAI content (string or typed blocks) to
@@ -292,14 +302,32 @@ func extractMetaAiMessageText(content any) string {
 }
 
 // metaAIContinuationCacheKey derives the SHA-256 cache key for a conversation
-// continuation. Returns "" when the request cannot be a continuation (no
-// prior assistant turn or no connection id).
-func metaAIContinuationCacheKey(req *Request, model string, lastAssistantIndex int) string {
+// continuation. Returns "" when the request cannot be a continuation (no prior
+// assistant turn or no connection id).
+//
+// The entry names one meta.ai conversation, so its key has to bind to the
+// conversation it names: the normalized history prefix (through the last
+// assistant turn) and the dispatching API key, not just the connection and the
+// assistant-turn count. Without them any client on the same connection with the
+// same model and turn count continues another client's conversation.
+func metaAIContinuationCacheKey(req *Request, model, historyPrefix string, lastAssistantIndex int) string {
 	if lastAssistantIndex < 0 || req.ConnectionID == "" {
 		return ""
 	}
-	sum := sha256.Sum256([]byte(req.ConnectionID + "\x1f" + model + "\x1f" + fmt.Sprint(lastAssistantIndex)))
-	return hex.EncodeToString(sum[:])
+	h := sha256.New()
+	writeMetaAIKeyField(h, "conn", req.ConnectionID)
+	writeMetaAIKeyField(h, "key", authenticatedKeyID(req.Ctx))
+	writeMetaAIKeyField(h, "model", model)
+	writeMetaAIKeyField(h, "history", historyPrefix)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// writeMetaAIKeyField writes one length-delimited field so a separator inside a
+// value cannot imitate the boundary between fields.
+func writeMetaAIKeyField(h io.Writer, label, value string) {
+	fmt.Fprintf(h, "%s:%d:", label, len(value))
+	io.WriteString(h, value)
+	h.Write([]byte{'\n'})
 }
 
 func metaAILookupConversation(key string) *metaAIConversation {

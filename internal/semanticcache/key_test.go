@@ -138,6 +138,77 @@ func TestBuildCacheKey_SeparatesResponseShapingParameters(t *testing.T) {
 	}
 }
 
+// A cache key must be unambiguous: fields are concatenated, so without a
+// length (or other) prefix a separator inside a value imitates the separator
+// between values. One message whose content contains a role boundary must not
+// hash like two messages.
+func TestBuildCacheKey_FramesMessages(t *testing.T) {
+	one := &translator.OpenAIRequest{
+		Model:    "gpt-4o",
+		Messages: []translator.OpenAIMessage{{Role: "user", Content: "x\nassistant:y"}},
+	}
+	two := &translator.OpenAIRequest{
+		Model: "gpt-4o",
+		Messages: []translator.OpenAIMessage{
+			{Role: "user", Content: "x"},
+			{Role: "assistant", Content: "y"},
+		},
+	}
+	if BuildCacheKey("", one) == BuildCacheKey("", two) {
+		t.Fatal("a content newline imitating a role boundary collided with two messages")
+	}
+}
+
+// Every message field and request parameter that shapes the answer must reach
+// the key; an omitted one serves a cached answer produced under different
+// instructions.
+func TestBuildCacheKey_SeparatesMessageAndRequestFields(t *testing.T) {
+	base := func() *translator.OpenAIRequest {
+		return &translator.OpenAIRequest{
+			Model:    "gpt-4o",
+			Messages: []translator.OpenAIMessage{{Role: "user", Content: "hello"}},
+		}
+	}
+	tests := []struct {
+		name string
+		a, b *translator.OpenAIRequest
+	}{
+		{"tool_calls", base(), func() *translator.OpenAIRequest {
+			r := base()
+			r.Messages[0].ToolCalls = []translator.OpenAIToolCall{{ID: "call-1"}}
+			return r
+		}()},
+		{"tool_call_id", base(), func() *translator.OpenAIRequest {
+			r := base()
+			r.Messages[0].ToolCallID = "call-1"
+			return r
+		}()},
+		{"reasoning_content", base(), func() *translator.OpenAIRequest {
+			r := base()
+			r.Messages[0].ReasoningContent = "thinking"
+			return r
+		}()},
+		{"top_p", base(), func() *translator.OpenAIRequest {
+			r := base()
+			v := 0.5
+			r.TopP = &v
+			return r
+		}()},
+		{"stop", base(), func() *translator.OpenAIRequest {
+			r := base()
+			r.Stop = []string{"END"}
+			return r
+		}()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if BuildCacheKey("", tt.a) == BuildCacheKey("", tt.b) {
+				t.Fatalf("%s does not reach the cache key", tt.name)
+			}
+		})
+	}
+}
+
 // TTL expiry is evaluated in SQL as a string comparison on storedAt. Plain
 // RFC3339 truncates to whole seconds, so a row written in the same second as the
 // cutoff compares equal, never sorts before it, and is never deleted — the

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"9routerx/proxy/internal/db"
+	"9routerx/proxy/internal/middleware"
 	"9routerx/proxy/internal/providers"
 )
 
@@ -82,6 +83,18 @@ func Get(provider string) Executor {
 
 // Default returns the default OpenAI-compat executor.
 func Default() Executor { return ForwardOpenAI }
+
+// authenticatedKeyID names the gateway API key that dispatched this request, or
+// "" when the caller is unauthenticated. State an executor keeps across turns
+// (web sessions, conversation continuations) is scoped to it: one upstream
+// account can serve several clients, and a turn must never resume another
+// client's upstream conversation.
+func authenticatedKeyID(ctx context.Context) string {
+	if key := middleware.AuthenticatedApiKeyFromContext(ctx); key != nil {
+		return key.ID
+	}
+	return ""
+}
 
 // Release clears internal byte buffers and maps so memory can be collected
 // immediately following upstream dispatch.

@@ -9,8 +9,39 @@ import (
 	"time"
 
 	"9routerx/proxy/internal/handlerutil"
+	"9routerx/proxy/internal/middleware"
+	"9routerx/proxy/internal/models"
 	"9routerx/proxy/internal/translator"
 )
+
+func keyedContext(keyID string) context.Context {
+	return context.WithValue(context.Background(), middleware.ApiKeyContextKey, &models.APIKey{ID: keyID})
+}
+
+// The semantic cache is process-wide and the optional session header is
+// client-chosen, so without the authenticated key in the cache key one API
+// client is served another client's response for an identical request.
+func TestSemanticCache_DoesNotServeAnotherAPIKeysEntry(t *testing.T) {
+	cache := New(Config{Enabled: true, TTL: time.Hour, MaxEntries: 10}, nil)
+	req := &translator.OpenAIRequest{
+		Model:    "gpt-4o",
+		Messages: []translator.OpenAIMessage{{Role: "user", Content: "Hello world"}},
+	}
+	respBody := []byte(`{"id":"chatcmpl-victim","choices":[{"message":{"role":"assistant","content":"secret"}}]}`)
+
+	victim := keyedContext("key-victim")
+	attacker := keyedContext("key-attacker")
+	if err := cache.Store(victim, req, respBody, "application/json"); err != nil {
+		t.Fatalf("Store failed: %v", err)
+	}
+
+	if entry, _, hit := cache.Lookup(attacker, req); hit {
+		t.Fatalf("another API key was served a cached entry: %q", entry.ResponseBody)
+	}
+	if _, _, hit := cache.Lookup(victim, req); !hit {
+		t.Fatal("the owning API key must still hit its own entry")
+	}
+}
 
 func TestSemanticCache_ExactMatch(t *testing.T) {
 	cache := New(Config{

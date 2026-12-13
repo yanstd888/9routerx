@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"9routerx/proxy/internal/handlerutil"
+	"9routerx/proxy/internal/middleware"
 	"9routerx/proxy/internal/translator"
 )
 
@@ -106,6 +107,17 @@ func laneKey(req *translator.OpenAIRequest, base string) string {
 	return base
 }
 
+// cacheKeyFor builds a request's key scoped to the authenticated API key on the
+// context. The store is process-wide, so the dispatching key is part of the
+// entry's identity.
+func cacheKeyFor(ctx context.Context, sessionID string, req *translator.OpenAIRequest) string {
+	ownerID := ""
+	if key := middleware.AuthenticatedApiKeyFromContext(ctx); key != nil {
+		ownerID = key.ID
+	}
+	return buildCacheKey(ownerID, sessionID, req)
+}
+
 // SetStreamingEnabled arms (or disarms) the streaming cache lane. It is opt-in:
 // the chat handler turns it on only when its own env knob is set, so the default
 // gateway keeps rejecting streams outright.
@@ -134,7 +146,7 @@ func (c *Cache) Lookup(ctx context.Context, req *translator.OpenAIRequest) (*Ent
 	}
 
 	sessionID := handlerutil.GetSessionID(ctx)
-	key := BuildCacheKey(sessionID, req)
+	key := cacheKeyFor(ctx, sessionID, req)
 	if key == "" {
 		c.misses.Add(1)
 		return nil, 0, false
@@ -174,7 +186,7 @@ func (c *Cache) Store(ctx context.Context, req *translator.OpenAIRequest, respon
 	}
 
 	sessionID := handlerutil.GetSessionID(ctx)
-	key := BuildCacheKey(sessionID, req)
+	key := cacheKeyFor(ctx, sessionID, req)
 	if key == "" {
 		return nil
 	}

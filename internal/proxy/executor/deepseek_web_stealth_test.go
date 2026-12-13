@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"9routerx/proxy/internal/middleware"
+	"9routerx/proxy/internal/models"
 	"9routerx/proxy/internal/proxy"
 )
 
@@ -226,7 +228,7 @@ func TestDeepSeekStealthAuthFailureIsNotHealed(t *testing.T) {
 func TestDeepSeekStealthConcurrentTurnDoesNotForkTheChain(t *testing.T) {
 	t.Cleanup(deepSeekSessions.reset)
 
-	key := deepSeekSessionKey("user-token-1", "conversation-3", "")
+	key := deepSeekSessionKey("user-token-1", "", "conversation-3", "")
 	deepSeekSessions.commit(deepSeekSessionClaim{pin: true}, key, "session-pinned", "turn one", new(int64(11)))
 
 	// The first turn takes the session, which marks it busy for as long as the
@@ -254,7 +256,7 @@ func TestDeepSeekStealthConcurrentTurnDoesNotForkTheChain(t *testing.T) {
 // the store must not promise otherwise.
 func TestDeepSeekStealthSessionWithoutMessageIDIsNotPinned(t *testing.T) {
 	t.Cleanup(deepSeekSessions.reset)
-	key := deepSeekSessionKey("user-token-1", "conversation-4", "")
+	key := deepSeekSessionKey("user-token-1", "", "conversation-4", "")
 
 	deepSeekSessions.commit(deepSeekSessionClaim{pin: true}, key, "session-1", "turn one", nil)
 
@@ -272,7 +274,7 @@ func TestDeepSeekStealthSessionWithoutMessageIDIsNotPinned(t *testing.T) {
 func TestDeepSeekStealthConcurrentTurnDoesNotOverwriteThePinnedEntry(t *testing.T) {
 	t.Cleanup(deepSeekSessions.reset)
 
-	key := deepSeekSessionKey("user-token-1", "conversation-11", "")
+	key := deepSeekSessionKey("user-token-1", "", "conversation-11", "")
 	deepSeekSessions.commit(deepSeekSessionClaim{pin: true}, key, "session-pinned", "turn one", new(int64(11)))
 
 	held := deepSeekSessions.claim(key, "turn one\n\nturn two")
@@ -306,22 +308,22 @@ func TestDeepSeekStealthConcurrentTurnDoesNotOverwriteThePinnedEntry(t *testing.
 // the client's, and a session created for one flag answered the other with
 // an empty body; with the flag constant there is nothing left to split on.
 func TestDeepSeekSessionKeyIgnoresTheTransportMode(t *testing.T) {
-	if deepSeekSessionKey("token", "conversation", "") == "" {
+	if deepSeekSessionKey("token", "", "conversation", "") == "" {
 		t.Error("a named conversation must have a session key")
 	}
-	if deepSeekSessionKey("token", "", "fingerprint-a") == "" {
+	if deepSeekSessionKey("token", "", "", "fingerprint-a") == "" {
 		t.Error("a conversation with no client id but a fingerprint must be pinnable")
 	}
-	if deepSeekSessionKey("", "conversation", "") != "" {
+	if deepSeekSessionKey("", "", "conversation", "") != "" {
 		t.Error("a turn with no credential must not be pinnable")
 	}
-	if deepSeekSessionKey("token", "", "") != "" {
+	if deepSeekSessionKey("token", "", "", "") != "" {
 		t.Error("a turn with neither client id nor fingerprint must not be pinnable")
 	}
-	if a, b := deepSeekSessionKey("token", "conversation", ""), deepSeekSessionKey("token", "other", ""); a == b {
+	if a, b := deepSeekSessionKey("token", "", "conversation", ""), deepSeekSessionKey("token", "", "other", ""); a == b {
 		t.Error("two named conversations must not share a session key")
 	}
-	if a, b := deepSeekSessionKey("token", "", "fp-a"), deepSeekSessionKey("token", "", "fp-b"); a == b {
+	if a, b := deepSeekSessionKey("token", "", "", "fp-a"), deepSeekSessionKey("token", "", "", "fp-b"); a == b {
 		t.Error("two conversations with different openings must not share a session key")
 	}
 }
@@ -333,7 +335,7 @@ func TestDeepSeekSessionKeyIgnoresTheTransportMode(t *testing.T) {
 func TestDeepSeekStealthAnonymousConversationPinsOnTheOpeningMessage(t *testing.T) {
 	t.Cleanup(deepSeekSessions.reset)
 
-	key := deepSeekSessionKey("user-token-1", "", "fp-1")
+	key := deepSeekSessionKey("user-token-1", "", "", "fp-1")
 	deepSeekSessions.commit(deepSeekSessionClaim{pin: true}, key, "session-anon", "turn one", new(int64(11)))
 
 	claim := deepSeekSessions.claim(key, "turn one\n\nturn two")
@@ -345,12 +347,47 @@ func TestDeepSeekStealthAnonymousConversationPinsOnTheOpeningMessage(t *testing.
 	}
 }
 
+// One deepseek-web connection can serve several API clients. An anonymous
+// conversation is keyed by the account plus its opening message, so without the
+// dispatching key in that identity a second client whose opening message
+// collides inherits the first client's pinned session: its turn is threaded on
+// the victim's parent message and receives an answer built from the victim's
+// earlier context.
+func TestDeepSeekAnonymousSessionIsNotSharedAcrossApiKeys(t *testing.T) {
+	t.Cleanup(deepSeekSessions.reset)
+	upstream := newDeepSeekFakeUpstream(t, deepSeekTurnFrames(4242, "the answer"))
+	server := httptest.NewServer(upstream)
+	defer server.Close()
+
+	const opening = "what is the capital of Indonesia?"
+	first := deepSeekTestBody(t, "deepseek-chat", map[string]any{"role": "user", "content": opening})
+	if err := forwardTurn(t, deepSeekTurnRequestForKey(server, "user-token-shared", "", "key-victim", first)); err != nil {
+		t.Fatalf("victim turn: %v", err)
+	}
+
+	second := deepSeekTestBody(t, "deepseek-chat",
+		map[string]any{"role": "user", "content": opening},
+		map[string]any{"role": "assistant", "content": "Jakarta"},
+		map[string]any{"role": "user", "content": "and its population?"})
+	if err := forwardTurn(t, deepSeekTurnRequestForKey(server, "user-token-shared", "", "key-attacker", second)); err != nil {
+		t.Fatalf("attacker turn: %v", err)
+	}
+
+	if got := upstream.createdSessions; got != 2 {
+		t.Errorf("sessions created = %d, want 2: another API key must not inherit the victim's session", got)
+	}
+	payload := upstream.body(t, deepSeekCompletionPath)
+	if payload["parent_message_id"] != nil {
+		t.Errorf("parent_message_id = %v, want null: the turn must not thread on the victim's chain", payload["parent_message_id"])
+	}
+}
+
 // A pinned conversation that goes quiet ages out, so a later conversation that
 // happens to share a fallback key does not inherit its thread.
 func TestDeepSeekStealthIdleSessionExpires(t *testing.T) {
 	t.Cleanup(deepSeekSessions.reset)
 
-	key := deepSeekSessionKey("user-token-1", "", "fp-1")
+	key := deepSeekSessionKey("user-token-1", "", "", "fp-1")
 	deepSeekSessions.commit(deepSeekSessionClaim{pin: true}, key, "session-old", "turn one", new(int64(11)))
 
 	deepSeekSessions.mu.Lock()
@@ -373,7 +410,7 @@ func TestDeepSeekStealthIdleSessionExpires(t *testing.T) {
 func TestDeepSeekStealthBusySessionSurvivesTheIdleTTL(t *testing.T) {
 	t.Cleanup(deepSeekSessions.reset)
 
-	key := deepSeekSessionKey("user-token-1", "conversation-ttl", "")
+	key := deepSeekSessionKey("user-token-1", "", "conversation-ttl", "")
 	deepSeekSessions.commit(deepSeekSessionClaim{pin: true}, key, "session-pinned", "turn one", new(int64(11)))
 
 	deepSeekSessions.mu.Lock()
@@ -1109,6 +1146,14 @@ func deepSeekTurnRequest(server *httptest.Server, token, conversation string, bo
 		Body:      body,
 		SessionID: conversation,
 	}
+}
+
+// deepSeekTurnRequestForKey is deepSeekTurnRequest with the authenticated
+// gateway key on the context, as the auth middleware sets it in production.
+func deepSeekTurnRequestForKey(server *httptest.Server, token, conversation, keyID string, body []byte) *Request {
+	req := deepSeekTurnRequest(server, token, conversation, body)
+	req.Ctx = context.WithValue(req.Ctx, middleware.ApiKeyContextKey, &models.APIKey{ID: keyID})
+	return req
 }
 
 func forwardTurn(t *testing.T, turn *Request) error {

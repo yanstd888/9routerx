@@ -12,6 +12,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+
+	"9routerx/proxy/internal/middleware"
+	"9routerx/proxy/internal/models"
+	"9routerx/proxy/internal/translator"
 )
 
 // normalizeMetaAiCookieHeader must prefix a bare ecto_1_sess value with the
@@ -131,6 +135,46 @@ func TestFetchMetaAiFreshCookie_Caches(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Errorf("upstream saw %d calls, want 1 (cache hit on second)", calls)
+	}
+}
+
+// The continuation cache maps a key to one meta.ai conversation. The key must
+// therefore name that conversation: the normalized history prefix and the
+// dispatching API key, not just the connection, model and assistant count.
+// Otherwise a second client on the same connection continues (and injects its
+// turn into) the first client's conversation.
+func TestMetaAIContinuationCacheKeyBindsConversationAndClient(t *testing.T) {
+	keyed := func(keyID string) *Request {
+		return &Request{
+			ConnectionID: "conn-1",
+			Ctx:          context.WithValue(context.Background(), middleware.ApiKeyContextKey, &models.APIKey{ID: keyID}),
+		}
+	}
+	conversationKey := func(req *Request, messages []translator.OpenAIMessage) string {
+		_, _, lastAssistant, prefix := renderMetaAiMessages(messages)
+		return metaAIContinuationCacheKey(req, "meta-web/llama", prefix, lastAssistant)
+	}
+
+	history := []translator.OpenAIMessage{
+		{Role: "user", Content: "hello"},
+		{Role: "assistant", Content: "hi"},
+		{Role: "user", Content: "next"},
+	}
+	otherHistory := []translator.OpenAIMessage{
+		{Role: "user", Content: "hello"},
+		{Role: "assistant", Content: "a different answer"},
+		{Role: "user", Content: "next"},
+	}
+
+	victim, attacker := keyed("key-victim"), keyed("key-attacker")
+	if conversationKey(victim, history) == conversationKey(attacker, history) {
+		t.Error("two API keys share a continuation key")
+	}
+	if conversationKey(victim, history) == conversationKey(victim, otherHistory) {
+		t.Error("two different histories share a continuation key")
+	}
+	if conversationKey(victim, history) != conversationKey(victim, history) {
+		t.Error("the continuation key is not stable for one conversation")
 	}
 }
 

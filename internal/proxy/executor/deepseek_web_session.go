@@ -89,15 +89,21 @@ var deepSeekSessions = &deepSeekSessionStore{items: make(map[string]*deepSeekSes
 // A client that names its conversation uses its id; one that does not falls
 // back to the fingerprint of the conversation's opening message, so the
 // anti-mute pinning holds for clients that never send a session header.
-func deepSeekSessionKey(userToken, clientSessionID, firstMessageFingerprint string) string {
+//
+// ownerID is the authenticated gateway key that dispatched the turn. One
+// upstream account can serve several clients, so the account alone is not a
+// conversation identity: two clients that open with the same message (or name
+// the same session id) must not land on one pinned session, or one of them
+// continues the other's upstream thread.
+func deepSeekSessionKey(userToken, ownerID, clientSessionID, firstMessageFingerprint string) string {
 	if userToken == "" {
 		return ""
 	}
 	if clientSessionID != "" {
-		return userToken + "|" + clientSessionID
+		return userToken + "|" + ownerID + "|" + clientSessionID
 	}
 	if firstMessageFingerprint != "" {
-		return userToken + "|anon|" + firstMessageFingerprint
+		return userToken + "|anon|" + ownerID + "|" + firstMessageFingerprint
 	}
 	return ""
 }

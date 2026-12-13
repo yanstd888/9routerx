@@ -16,6 +16,7 @@ import (
 	"encoding/hex"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"sort"
 	"sync"
 	"time"
 )
@@ -143,8 +144,10 @@ func (c *Cache) maxEntryBytesLocked() int64 {
 // HashRequest calculates a deterministic SHA-256 hash for the given request
 // payload.
 //
-// Only the fields that change the model's answer take part, so two requests
-// that differ in an ignored field still share a cache entry.
+// Every field of the request takes part except the ones proven not to change
+// the answer (the transport's stream flag and the caller's user tag), so a
+// request that differs in stop, tool_choice, seed, a response schema or any
+// other shaping parameter cannot be served another request's body.
 //
 // Each field is hashed from its RAW JSON bytes rather than being decoded into a
 // map and re-encoded. Re-encoding was the obvious approach and was wrong: Go
@@ -154,15 +157,8 @@ func (c *Cache) maxEntryBytesLocked() int64 {
 // missed on requests that should have hit, silently defeating the feature. Raw
 // bytes preserve the client's key order, which is stable for a given client.
 func HashRequest(model string, body []byte) (string, bool) {
-	var raw struct {
-		Messages    jsontext.Value `json:"messages"`
-		System      jsontext.Value `json:"system"`
-		Tools       jsontext.Value `json:"tools"`
-		Temperature jsontext.Value `json:"temperature"`
-		TopP        jsontext.Value `json:"top_p"`
-		MaxTokens   jsontext.Value `json:"max_tokens"`
-	}
-	if err := json.Unmarshal(body, &raw); err != nil {
+	var fields map[string]jsontext.Value
+	if err := json.Unmarshal(body, &fields); err != nil {
 		return "", false
 	}
 	// A request with no messages cannot be meaningfully cached, and hashing an
@@ -171,28 +167,30 @@ func HashRequest(model string, body []byte) (string, bool) {
 	// An absent field and an explicitly empty array are both rejected: jsontext
 	// preserves the raw bytes, so `[]` decodes to a two-byte value that a plain
 	// length check would accept.
-	if len(raw.Messages) == 0 || string(raw.Messages) == "[]" || string(raw.Messages) == "null" {
+	messages, ok := fields["messages"]
+	if !ok || len(messages) == 0 || string(messages) == "[]" || string(messages) == "null" {
 		return "", false
 	}
-	h := sha256.New()
-	writeField := func(name string, v jsontext.Value) {
-		if len(v) == 0 {
-			return
-		}
-		h.Write([]byte(name))
-		h.Write([]byte{0})
-		h.Write(v)
-		h.Write([]byte{0})
+	// Transport and caller-identity fields do not change the answer.
+	delete(fields, "stream")
+	delete(fields, "user")
+
+	// A fixed field order keeps the digest independent of map iteration.
+	names := make([]string, 0, len(fields))
+	for name := range fields {
+		names = append(names, name)
 	}
-	// A fixed field order keeps the digest independent of the map above.
+	sort.Strings(names)
+
+	h := sha256.New()
 	h.Write([]byte(model))
 	h.Write([]byte{0})
-	writeField("messages", raw.Messages)
-	writeField("system", raw.System)
-	writeField("tools", raw.Tools)
-	writeField("temperature", raw.Temperature)
-	writeField("top_p", raw.TopP)
-	writeField("max_tokens", raw.MaxTokens)
+	for _, name := range names {
+		h.Write([]byte(name))
+		h.Write([]byte{0})
+		h.Write(fields[name])
+		h.Write([]byte{0})
+	}
 	return hex.EncodeToString(h.Sum(nil)), true
 }
 

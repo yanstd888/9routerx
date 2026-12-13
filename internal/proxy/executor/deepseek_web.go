@@ -274,7 +274,7 @@ func deepSeekAcquireSession(
 	session := deepSeekSession{claim: deepSeekSessionClaim{tail: prompt}}
 
 	if stealth.persistSession {
-		session.key = deepSeekSessionKey(userToken, req.SessionID, firstMessageFingerprint)
+		session.key = deepSeekSessionKey(userToken, authenticatedKeyID(req.Ctx), req.SessionID, firstMessageFingerprint)
 		session.claim = deepSeekSessions.claim(session.key, prompt)
 	}
 
