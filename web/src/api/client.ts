@@ -2228,7 +2228,7 @@ export const api = {
       body: JSON.stringify(settings),
     }),
   patchSettings: (settings: Partial<Settings> | Record<string, unknown>) =>
-    request<Record<string, unknown>>('/api/settings', {
+    request<Settings>('/api/settings', {
       method: 'PATCH',
       body: JSON.stringify(settings),
     }),
