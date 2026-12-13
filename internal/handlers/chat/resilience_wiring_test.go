@@ -14,6 +14,7 @@ import (
 	"9routerx/proxy/internal/promptcache"
 	"9routerx/proxy/internal/providers"
 	"9routerx/proxy/internal/resilience"
+	"9routerx/proxy/internal/translator"
 )
 
 // resilienceTestConfig is the minimal provider config the admit path reads.
@@ -374,5 +375,38 @@ func TestProbeBypassesProviderBreaker(t *testing.T) {
 	// The probe must not have closed the breaker either.
 	if state := h.Resilience.BreakerStatus(provider); state.State != resilience.StateOpen {
 		t.Errorf("breaker state after probe = %s, want OPEN", state.State)
+	}
+}
+
+// TestModelNamedUpstreamErrorDoesNotChargeTheBreaker pins the blast radius of
+// one model's failure: a 5xx whose body names the requested model is charged
+// to the per-model layer (the fallback locks that model), not to the
+// provider-wide breaker, which would answer every other model with 503.
+func TestModelNamedUpstreamErrorDoesNotChargeTheBreaker(t *testing.T) {
+	h, provider := newResilienceTestHandler(t)
+	h.Resilience = resilience.NewController(resilience.BreakerOptions{
+		FailureThreshold: 2,
+		ResetTimeout:     time.Minute,
+	}, resilience.SemaphoreOptions{MaxConcurrency: 4, Timeout: 2 * time.Second})
+
+	body := `{"error":{"message":"internal error while serving model gpt-broken"}}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(server.Close)
+	cfg := &providers.ProviderConfig{BaseURL: server.URL + "/v1/chat/completions", AuthHeader: "Authorization", AuthScheme: "bearer"}
+	request := []byte(`{"model":"gpt-broken","messages":[{"role":"user","content":"hi"}]}`)
+	ctx := translator.WithRequestedModel(t.Context(), "gpt-broken")
+
+	for range 3 {
+		rec := httptest.NewRecorder()
+		err := h.forwardRequest(ctx, rec, cfg, "sk-test", request, false, false, nil, server.Client(), provider, false, false)
+		if err == nil {
+			t.Fatal("expected the upstream 500 to be returned")
+		}
+	}
+	if st := h.Resilience.BreakerStatus(provider); st.FailureCount != 0 {
+		t.Fatalf("breaker failure count = %d after model-scoped 5xx, want 0 (state %s)", st.FailureCount, st.State)
 	}
 }

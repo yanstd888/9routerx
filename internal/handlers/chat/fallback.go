@@ -2095,10 +2095,20 @@ func isModelScopedError(statusCode int, errorText string, model string, bodies .
 
 	// 2. Model-gate verdicts only ever arrive on 400/401/402/403.
 	// A 5xx that merely says "not supported" is a node fault, not a model gate.
+	cleanModel := strings.ToLower(model)
+	if idx := strings.LastIndex(cleanModel, "/"); idx != -1 {
+		cleanModel = cleanModel[idx+1:]
+	}
+	namesModel := strings.Contains(lower, cleanModel) || strings.Contains(lower, strings.ToLower(model))
 	switch statusCode {
 	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden:
 	default:
-		return false
+		// A 5xx whose body names the requested model is that model's
+		// failure (one model down or misbehaving upstream), not the
+		// provider's: it belongs to the per-model layer, and must not earn
+		// the account-wide cooldown or charge the provider breaker. A
+		// generic 5xx names no model and keeps the provider-wide handling.
+		return statusCode >= 500 && namesModel
 	}
 
 	// 402 Insufficient account funds on providers serving tiered models (e.g. Zen paid models)
@@ -2110,11 +2120,7 @@ func isModelScopedError(statusCode int, errorText string, model string, bodies .
 	}
 
 	// 401/400/403: Body must name the requested model AND mention that the model is unsupported/disabled
-	cleanModel := strings.ToLower(model)
-	if idx := strings.LastIndex(cleanModel, "/"); idx != -1 {
-		cleanModel = cleanModel[idx+1:]
-	}
-	if (strings.Contains(lower, cleanModel) || strings.Contains(lower, strings.ToLower(model))) && mentionsGate(lower) {
+	if namesModel && mentionsGate(lower) {
 		return true
 	}
 
