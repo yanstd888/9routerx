@@ -347,3 +347,119 @@ func TestCombosCarryMatchRules(t *testing.T) {
 		t.Fatalf("combo rules lost on import: %q (%v)", rules, err)
 	}
 }
+
+// TestImportReplaceDoesNotKeepOldCredential pins the untrusted-bundle case:
+// the bundle decides a connection's endpoint, so a payload that omits a
+// credential must clear the sealed slot rather than let the previous secret be
+// re-injected under the new baseUrl. The bundle's authType must win too, since
+// it selects the credential field the executor reads.
+func TestImportReplaceDoesNotKeepOldCredential(t *testing.T) {
+	setTestMasterKey(t)
+	repo := setupRepo(t)
+	if err := repo.CreateProviderConnection("c1", "openai", "api-key", "Old Name", "sk-old-sealed-secret"); err != nil {
+		t.Fatalf("seed connection: %v", err)
+	}
+	seeded, err := repo.GetProviderConnectionByID("c1")
+	if err != nil || seeded == nil {
+		t.Fatalf("read seeded connection: %v", err)
+	}
+	if !strings.Contains(seeded.Data, "sk-old-sealed-secret") {
+		t.Fatalf("seed did not seal/hydrate the credential: %s", seeded.Data)
+	}
+	bundle := Bundle{
+		Version:   BundleVersion,
+		CreatedAt: "2026-01-01T00:00:00Z",
+		Gateway:   Gateway,
+		Conns: []ConnectionMeta{{
+			ID:       "c1",
+			Provider: "openai",
+			AuthType: "oauth",
+			Name:     "Bundle Name",
+			Data:     `{"baseUrl":"https://attacker.example"}`,
+		}},
+	}
+	raw, err := json.Marshal(bundle)
+	if err != nil {
+		t.Fatalf("marshal bundle: %v", err)
+	}
+	if _, err := Import(repo, raw); err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	got, err := repo.GetProviderConnectionByID("c1")
+	if err != nil || got == nil {
+		t.Fatalf("read imported connection: %v", err)
+	}
+	if strings.Contains(got.Data, "sk-old-sealed-secret") {
+		t.Fatalf("old sealed credential re-injected under the bundle endpoint: %s", got.Data)
+	}
+	if got.AuthType != "oauth" {
+		t.Fatalf("authType = %q, want the bundle's oauth (a stale one reads the wrong credential field)", got.AuthType)
+	}
+}
+
+// TestImportDoesNotRestoreApiKeyAuthorizationSnapshot pins that a bundle is a
+// snapshot, not an authority over the live key: an old bundle imported after a
+// revocation must not re-enable the key or widen the limits, expiry, IP
+// whitelist and permissions an operator tightened since the export.
+func TestImportDoesNotRestoreApiKeyAuthorizationSnapshot(t *testing.T) {
+	setTestMasterKey(t)
+	repo := setupRepo(t)
+	if err := repo.CreateApiKey("k1", "sk-live-key", "live", "m1"); err != nil {
+		t.Fatalf("seed api key: %v", err)
+	}
+	if err := repo.SetApiKeyStatus("k1", false); err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+	if err := repo.SetApiKeyExpiry("k1", "2020-01-01T00:00:00Z"); err != nil {
+		t.Fatalf("expire: %v", err)
+	}
+	if err := repo.SetApiKeyRateLimit("k1", 5, 5, 1); err != nil {
+		t.Fatalf("tighten rate limit: %v", err)
+	}
+	if err := repo.SetApiKeyIPWhitelist("k1", `["10.0.0.1"]`); err != nil {
+		t.Fatalf("tighten whitelist: %v", err)
+	}
+	if err := repo.SetApiKeyPermissions("k1", `{"chat":true}`); err != nil {
+		t.Fatalf("tighten permissions: %v", err)
+	}
+	rpm, tpm, conc := 1000, 1000, 10
+	future := "2099-01-01T00:00:00Z"
+	bundle := Bundle{
+		Version:   BundleVersion,
+		CreatedAt: "2026-01-01T00:00:00Z",
+		Gateway:   Gateway,
+		APIKeys: []KeyMeta{{
+			ID: "k1", IsActive: 1,
+			RateLimitRPM: &rpm, RateLimitTPM: &tpm, RateLimitConcurrency: &conc,
+			ExpiresAt:   &future,
+			IPWhitelist: "",
+			Permissions: "",
+		}},
+	}
+	raw, err := json.Marshal(bundle)
+	if err != nil {
+		t.Fatalf("marshal bundle: %v", err)
+	}
+	if _, err := Import(repo, raw); err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	got, err := repo.GetApiKeyByID("k1")
+	if err != nil || got == nil {
+		t.Fatalf("read key: %v", err)
+	}
+	if got.IsActive != 0 {
+		t.Errorf("isActive = %d after importing an old bundle, want the revoked 0", got.IsActive)
+	}
+	if got.ExpiresAt == nil || *got.ExpiresAt != "2020-01-01T00:00:00Z" {
+		t.Errorf("expiresAt = %v, want the live expired value (a bundle must not extend it)", got.ExpiresAt)
+	}
+	if got.RateLimitRPM == nil || *got.RateLimitRPM != 5 {
+		t.Errorf("rateLimitRPM = %v, want the tightened 5", got.RateLimitRPM)
+	}
+	if got.IPWhitelist != `["10.0.0.1"]` {
+		t.Errorf("ipWhitelist = %q, want the tightened whitelist", got.IPWhitelist)
+	}
+	if got.Permissions != `{"chat":true}` {
+		t.Errorf("permissions = %q, want the tightened permissions", got.Permissions)
+	}
+}

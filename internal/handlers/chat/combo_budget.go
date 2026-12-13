@@ -3,15 +3,18 @@ package chat
 
 import (
 	"context"
+	json "encoding/json/v2"
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"9routerx/proxy/internal/budget"
 	"9routerx/proxy/internal/db"
 	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/log"
+	"9routerx/proxy/internal/middleware"
 	"9routerx/proxy/internal/pricing"
 )
 
@@ -44,19 +47,32 @@ func (r comboBudgetReader) SpendForKeySince(ctx context.Context, comboName, sinc
 
 // comboBudgetGate scores the combo's ceiling before dispatch. A refusal
 // returns blocked=true and the response is already written; a downgrade
-// returns the restricted member list.
-func (h *ChatHandler) comboBudgetGate(ctx context.Context, w http.ResponseWriter, comboName string, comboModels []string) ([]string, bool) {
+// returns the restricted member list. The returned release, when non-nil, must
+// run once the request finishes: it gives back the in-flight reservation.
+func (h *ChatHandler) comboBudgetGate(ctx context.Context, w http.ResponseWriter, comboName string, comboModels []string, body []byte) ([]string, bool, func()) {
 	if h.Repo == nil || comboName == "" {
-		return comboModels, false
+		return comboModels, false, nil
 	}
 	combo, err := h.Repo.GetComboByName(comboName)
 	if err != nil || combo == nil || combo.BudgetLimitMicros <= 0 {
-		return comboModels, false
+		return comboModels, false, nil
 	}
 	limits := budget.Limits{LimitMicros: combo.BudgetLimitMicros, Period: combo.BudgetPeriod, HardCutoff: true}
 	d := budget.Check(ctx, comboBudgetReader{h.Repo}, comboName, limits, time.Now())
+	var release func()
 	if !d.Refuse {
-		return comboModels, false
+		// The ledger only holds completed requests, so concurrent dispatches
+		// all read the same spend and pass together. Reserving each admitted
+		// request's estimated cost atomically closes that window; the estimate
+		// is not a bill and is released when the request finishes.
+		var ok bool
+		release, ok = reserveComboSpend(comboName, limits.LimitMicros, d.Spend.Micros, estimateComboRequestCost(body, comboModels))
+		if !ok {
+			d.Refuse = true
+		}
+	}
+	if !d.Refuse {
+		return comboModels, false, release
 	}
 	if budget.BreachMode() == budget.BreachModeDowngrade {
 		if restricted, ok := cheapestComboMembers(comboModels); ok {
@@ -65,11 +81,97 @@ func (h *ChatHandler) comboBudgetGate(ctx context.Context, w http.ResponseWriter
 				"spent", budget.FormatMicros(d.Spend.Micros),
 				"limit", budget.FormatMicros(d.Limits.LimitMicros))
 			w.Header().Set("X-Budget-Downgraded", "combo:"+comboName)
-			return restricted, false
+			return restricted, false, release
 		}
 	}
 	rejectComboBudget(w, d, comboName)
-	return comboModels, true
+	return comboModels, true, release
+}
+
+// comboReservations tracks combo spend admitted but not yet finished, per
+// combo name. It mirrors the per-key daily-cost reservation
+// (middleware.costReservations): process-local, and reconciled implicitly
+// because each request releases its estimate when it finishes and by then the
+// realized cost is in the ledger the next admission reads.
+type comboReservations struct {
+	mu      sync.Mutex
+	byCombo map[string]int64 // combo name -> reserved micros
+}
+
+var activeComboReservations = &comboReservations{byCombo: map[string]int64{}}
+
+// reserveComboSpend atomically claims estimate against the combo's ceiling.
+// It returns whether the request may proceed and, when it reserved something,
+// the release to run once the request finishes.
+func reserveComboSpend(comboName string, limit, spent, estimate int64) (release func(), ok bool) {
+	if estimate <= 0 {
+		// Nothing to reserve (no body or no priced member): the plain check
+		// stands.
+		return nil, spent < limit
+	}
+	activeComboReservations.mu.Lock()
+	defer activeComboReservations.mu.Unlock()
+	reserved := activeComboReservations.byCombo[comboName]
+	if spent+reserved+estimate >= limit {
+		return nil, false
+	}
+	activeComboReservations.byCombo[comboName] = reserved + estimate
+	return func() {
+		activeComboReservations.mu.Lock()
+		defer activeComboReservations.mu.Unlock()
+		left := activeComboReservations.byCombo[comboName] - estimate
+		if left <= 0 {
+			delete(activeComboReservations.byCombo, comboName)
+			return
+		}
+		activeComboReservations.byCombo[comboName] = left
+	}, true
+}
+
+// comboReserveDefaultCompletionTokens is the completion allowance for a
+// request that names none, matching the per-key reservation's default.
+const comboReserveDefaultCompletionTokens = 4096
+
+// estimateComboRequestCost sizes one request for the combo reservation: the
+// prompt tokens the TPM limiter estimates plus the completion allowance the
+// body asks for, priced against the most expensive priced member of the
+// ladder (the strategy has not chosen one yet, and the ceiling should not be
+// overshot by whichever member ends up serving). No priced member means 0,
+// which leaves the plain ledger check in charge.
+func estimateComboRequestCost(body []byte, comboModels []string) int64 {
+	if len(body) == 0 || len(comboModels) == 0 {
+		return 0
+	}
+	var payload struct {
+		MaxTokens           int `json:"max_tokens"`
+		MaxCompletionTokens int `json:"max_completion_tokens"`
+	}
+	_ = json.Unmarshal(body, &payload)
+	completion := payload.MaxTokens
+	if payload.MaxCompletionTokens > completion {
+		completion = payload.MaxCompletionTokens
+	}
+	if completion <= 0 {
+		completion = comboReserveDefaultCompletionTokens
+	}
+	counts := pricing.TokenCounts{
+		PromptTokens:     middleware.EstimatePromptTokens(body),
+		CompletionTokens: completion,
+	}
+	var worst int64
+	for _, entry := range comboModels {
+		parts := strings.SplitN(entry, "/", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		if _, known := pricing.GetPricingForModel(parts[0], parts[1]); !known {
+			continue
+		}
+		if micros := int64(pricing.EstimateCost(parts[0], parts[1], counts) * 1_000_000); micros > worst {
+			worst = micros
+		}
+	}
+	return worst
 }
 
 // cheapestComboMembers narrows the ladder to the single cheapest member the

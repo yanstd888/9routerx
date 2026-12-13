@@ -194,6 +194,46 @@ func (r *Repo) ReplaceProviderConnectionPayload(id, name, dataJSON string) error
 	return nil
 }
 
+// ReplaceProviderConnectionPayloadFromBundle is the bundle-import variant of
+// ReplaceProviderConnectionPayload. The bundle decides the endpoint and may
+// deliberately omit credentials, so a sealed slot the payload does not name is
+// cleared instead of being re-injected into the bundle's baseUrl on the next
+// read. It also applies the bundle's provider and authType: authType selects
+// the credential field the executor reads, so keeping the old one would pair
+// the new payload with the wrong secret.
+func (r *Repo) ReplaceProviderConnectionPayloadFromBundle(id, provider, authType, name, dataJSON string) error {
+	sealed, err := r.sealOnWrite(id, dataJSON)
+	if err != nil {
+		return err
+	}
+	if r.sealingEnabled() {
+		fields, ok := decodeObject(dataJSON)
+		if !ok {
+			fields = map[string]any{}
+		}
+		for _, slot := range SealedSlots {
+			if payloadNamesSlot(fields, slot) {
+				continue
+			}
+			if err := r.SetConnectionSealed(id, slot, "", ""); err != nil {
+				return err
+			}
+		}
+	}
+	now := nowUTC()
+	res, err := r.db.ExecContext(context.Background(),
+		`UPDATE providerConnections SET provider = ?, authType = ?, name = ?, data = ?, updatedAt = ? WHERE id = ?`,
+		provider, authType, name, sealed, now, id,
+	)
+	if err != nil {
+		return fmt.Errorf("replace provider connection %s: %w", id, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("replace provider connection %s: no such connection", id)
+	}
+	return nil
+}
+
 // GetConnectedProviders returns the set of provider ids that have at least one
 // connection row. Used to seed the auto free-tier combo with models that are
 // actually reachable from the user's configured providers.

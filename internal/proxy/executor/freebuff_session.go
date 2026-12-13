@@ -412,8 +412,13 @@ func requestFreebuffSessionWithStore(ctx context.Context, store LeaseStore, clie
 		held, aerr := store.AcquireLease(freebuffLeaseScope, freebuffLeaseKey(token, model), sess.InstanceID, leaseTTLFor(sess.ExpiresAt))
 		if aerr == nil && !held {
 			// Lost the race: a sibling admitted concurrently and the
-			// server honors the latest admission. Follow the winner.
-			if winner, ok := getFreebuffSessionWithStore(store, token, model); ok {
+			// server honors the latest admission. Read the lease directly
+			// rather than through L1: the entry written above is our own
+			// admission, and a cache-first read would return it instead of
+			// the winner's row.
+			if lease, lerr := store.ReadLease(freebuffLeaseScope, freebuffLeaseKey(token, model)); lerr == nil && lease != nil {
+				winner := &freebuffSession{InstanceID: lease.Value, ExpiresAt: lease.ExpiresAt}
+				setFreebuffSession(token, model, winner)
 				return winner, nil
 			}
 		}

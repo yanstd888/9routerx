@@ -196,6 +196,56 @@ func TestFreebuffLease_NilStoreUnchanged(t *testing.T) {
 	}
 }
 
+// lostRaceStore makes the first L2 read miss (so admission proceeds), then
+// reports a sibling's winning lease once this caller has lost AcquireLease.
+type lostRaceStore struct {
+	mu       sync.Mutex
+	acquired bool
+}
+
+func (s *lostRaceStore) ReadLease(scope, key string) (*db.Lease, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.acquired {
+		return nil, nil
+	}
+	return &db.Lease{Scope: scope, Key: key, Value: "inst-winner", ExpiresAt: time.Now().Add(time.Hour)}, nil
+}
+
+func (s *lostRaceStore) AcquireLease(scope, key, value string, ttl time.Duration) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.acquired = true
+	return false, nil
+}
+
+func (s *lostRaceStore) ReleaseLease(scope, key, value string) error { return nil }
+
+// The loser of the lease race must follow the winner's lease, not its own
+// admission cached in L1: a cache-first re-read returns the entry the loser
+// just wrote, so the two processes keep different instance ids and upstream
+// treats one as a session supersession.
+func TestFreebuffLease_LoserFollowsLeaseNotOwnL1(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"active","instanceId":"inst-mine","expiresAt":"2099-01-01T00:00:00Z"}`))
+	}))
+	defer srv.Close()
+
+	const token, model = "tok-loser", "m-loser"
+	clearFreebuffSession(token, model)
+	got, err := requestFreebuffSessionWithStore(context.Background(), &lostRaceStore{}, srv.Client(), srv.URL, token, model, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.InstanceID != "inst-winner" {
+		t.Fatalf("loser used its own admission %q instead of the lease winner", got.InstanceID)
+	}
+	if cached, ok := getFreebuffSession(token, model); !ok || cached.InstanceID != "inst-winner" {
+		t.Errorf("L1 not reconciled to the winner: %+v %v", cached, ok)
+	}
+}
+
 // Real SQLite backend (not the fake): two Repo handles on one file converge.
 func TestFreebuffLease_SQLiteConverge(t *testing.T) {
 	sqldb, err := db.OpenDatabase(t.TempDir() + "/leases.sqlite")

@@ -415,6 +415,29 @@ func takeSlotFields(fields map[string]any, slot string) (payload map[string]any,
 	return payload, payload != nil
 }
 
+// payloadNamesSlot reports whether a data payload carries a credential for one
+// sealed slot, top-level or (for the secret slot) nested in
+// providerSpecificData. It mirrors what sealConnectionData would take, so a
+// slot it says is unnamed is exactly one the seal leaves untouched.
+func payloadNamesSlot(fields map[string]any, slot string) bool {
+	if _, taken := takeSlotFields(fields, slot); taken {
+		return true
+	}
+	if slot != SlotSecret {
+		return false
+	}
+	psd, ok := fields["providerSpecificData"].(map[string]any)
+	if !ok {
+		return false
+	}
+	for _, name := range providerSpecificSecretFields {
+		if s, ok := psd[name].(string); ok && s != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // decodeObject parses a JSON object payload. Anything else (empty, a scalar, a
 // list, malformed) returns ok=false so the caller leaves the row alone rather
 // than mangling a shape it does not understand.

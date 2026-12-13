@@ -614,6 +614,7 @@ func TranslateOpenAIToClaudeStreamSession(sessionKey string, openaiChunk []byte)
 		}
 		state = &StreamState{
 			CreatedAt:      time.Now(),
+			LastUsedAt:     time.Now(),
 			MessageId:      cleanID,
 			Model:          modelName,
 			ToolCalls:      make(map[int]ToolCallState),
@@ -621,6 +622,9 @@ func TranslateOpenAIToClaudeStreamSession(sessionKey string, openaiChunk []byte)
 		}
 		states[stateKey] = state
 	}
+	// A chunk just arrived: the pruner measures this stream's age from here,
+	// so a stream that runs past the prune window keeps its state.
+	state.LastUsedAt = time.Now()
 	statesMu.Unlock()
 
 	var results []map[string]any

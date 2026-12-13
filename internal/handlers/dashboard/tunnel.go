@@ -753,13 +753,24 @@ func (h *DashboardHandler) HandleTunnelRepairOrigin(w http.ResponseWriter, r *ht
 // Mirrors upstream disableTailscale: resets background funnel and clears settings.
 func (h *DashboardHandler) HandleTailscaleDisable(w http.ResponseWriter, r *http.Request) {
 	bin := tailscaleBinFn()
+	var resetErr error
 	if bin != "" {
-		_, _ = tailscaleExec(context.Background(), bin, "funnel", "--bg", "reset")
+		_, resetErr = tailscaleExec(context.Background(), bin, "funnel", "--bg", "reset")
 	}
-	_ = h.Repo.UpdateSettingsRaw(map[string]any{
+	revoked := map[string]any{
 		"tailscaleEnabled": false,
-		"tailscaleUrl":     "",
-	})
+		// The auth key is what `tailscale up` would consume to re-join the
+		// tailnet; a disable that left it stored could be undone by the next
+		// enable (or a watchdog restart) without the operator's key.
+		"tailscaleAuthKey": "",
+	}
+	// Keep the recorded hostname while the funnel could not be reset: the
+	// login gate blocks a tunnel host by comparing against this URL, so
+	// clearing it would make the still-served funnel unrecognisable.
+	if resetErr == nil {
+		revoked["tailscaleUrl"] = ""
+	}
+	_ = h.Repo.UpdateSettingsRaw(revoked)
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"success": true,
 	})

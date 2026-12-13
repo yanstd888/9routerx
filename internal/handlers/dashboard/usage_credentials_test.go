@@ -403,3 +403,45 @@ func TestRunUsageRefresh_FallsBackToSnapshotWhenRowIsUnreadable(t *testing.T) {
 		t.Errorf("refresh spent %q, want the snapshot token when the row is unreadable", spent)
 	}
 }
+
+// TestRunUsageRefresh_HoldsTheRefreshSlot pins that the usage-panel exchange
+// runs under the same per-connection slot as every chat-path refresh. Without
+// it the panel can spend a refresh token the chat path has already rotated,
+// and providers that treat reuse as replay revoke the whole token family.
+func TestRunUsageRefresh_HoldsTheRefreshSlot(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	t.Cleanup(cleanup)
+	const connID = "conn-refresh-slot"
+	held := false
+	registerStubRefresher(t, "ollama", func(_ context.Context, p *oauth.Params) (*oauth.TokenResult, error) {
+		// WithRefreshLock holds the slot for the whole exchange, so a
+		// non-reentrant TryLock from inside it must fail. Success means the
+		// exchange ran outside the slot.
+		slot := oauth.SlotFor(connID)
+		held = !slot.Mu.TryLock()
+		if !held {
+			slot.Mu.Unlock()
+		}
+		return &oauth.TokenResult{AccessToken: "at", ExpiresIn: 3600}, nil
+	})
+	expired := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
+	stored := `{"accessToken":"at-old","refreshToken":"rt-old","expiresAt":"` + expired + `"}`
+	if err := repo.CreateProviderConnectionFull(connID, "ollama", "oauth", "Slot", nil, stored); err != nil {
+		t.Fatalf("create connection: %v", err)
+	}
+	conn, err := repo.GetProviderConnectionByID(connID)
+	if err != nil || conn == nil {
+		t.Fatalf("read connection: %v", err)
+	}
+	h := &DashboardHandler{Repo: repo}
+	outcome := h.runUsageRefresh(t.Context(), conn, usageCredentials{
+		raw:      map[string]any{"accessToken": "at-old", "refreshToken": "rt-old", "expiresAt": expired},
+		provider: "ollama",
+	})
+	if outcome.err != nil {
+		t.Fatalf("runUsageRefresh: %v", outcome.err)
+	}
+	if !held {
+		t.Fatal("usage refresh exchanged outside the per-connection refresh slot")
+	}
+}

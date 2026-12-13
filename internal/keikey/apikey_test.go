@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"9routerx/proxy/internal/models"
 )
 
 func TestLookupHash(t *testing.T) {
@@ -202,6 +204,34 @@ func TestCacheConcurrentAccess(t *testing.T) {
 	wg.Wait()
 	if c.Len() > 64 {
 		t.Fatalf("cache exceeded capacity under concurrency: %d", c.Len())
+	}
+}
+
+func TestCacheInvalidationWinsOverInFlightSet(t *testing.T) {
+	c := NewCache(time.Minute, 8)
+	row := &models.APIKey{ID: "k1", Key: "sk-secret"}
+
+	// A request snapshots the generation, then resolves the row.
+	gen := c.Generation()
+	c.SetIfGeneration("lookup", row, gen)
+	if _, ok := c.Get("lookup"); !ok {
+		t.Fatal("primed entry missing")
+	}
+
+	// The operator revokes the key while that request is still in flight.
+	c.InvalidateByID("k1")
+
+	// The in-flight request reaches the write-back after the invalidation.
+	c.SetIfGeneration("lookup", row, gen)
+	if _, ok := c.Get("lookup"); ok {
+		t.Fatal("a row invalidated mid-request was re-inserted by the in-flight write-back")
+	}
+
+	// A request that reads after the invalidation may cache the fresh row.
+	gen = c.Generation()
+	c.SetIfGeneration("lookup", row, gen)
+	if _, ok := c.Get("lookup"); !ok {
+		t.Fatal("a post-invalidation read was not cacheable")
 	}
 }
 

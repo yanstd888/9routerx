@@ -8,7 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"9routerx/proxy/internal/auth"
 	"9routerx/proxy/internal/db"
+	"9routerx/proxy/internal/keikey"
+	"9routerx/proxy/internal/models"
 )
 
 func setupBackupTestRepo(t *testing.T) *db.Repo {
@@ -195,5 +198,62 @@ func TestBackupManagerPeriodicTick(t *testing.T) {
 	items3, _ := bm.ListBackups(backupDir)
 	if len(items3) != 2 {
 		t.Fatalf("items count = %d, want 2 after 25h", len(items3))
+	}
+}
+
+// makeBackup takes one SQLite snapshot of repo, the file both restore tests
+// below feed back to RestoreDatabase.
+func makeBackup(t *testing.T, repo *db.Repo) string {
+	t.Helper()
+	bm := NewManager(repo)
+	res, err := bm.CreateBackup(context.Background(), func(context.Context) ([]byte, error) {
+		return []byte(`{}`), nil
+	})
+	if err != nil {
+		t.Fatalf("CreateBackup: %v", err)
+	}
+	return res.SQLitePath
+}
+
+// A SQLite restore replaces apiKeys wholesale, so a cached verification row
+// may belong to a key the restored snapshot does not have. The middleware
+// re-arms the entry on every request, so without a clear the removed key keeps
+// authenticating while it is used.
+func TestRestoreDatabaseSQLiteClearsAuthCache(t *testing.T) {
+	repo := setupBackupTestRepo(t)
+	snapshot := makeBackup(t, repo)
+
+	const lookup = "backup-restore-test-lookup"
+	keikey.DefaultAuthCache().Set(lookup, &models.APIKey{ID: "k-removed"})
+	t.Cleanup(func() { keikey.DefaultAuthCache().InvalidateByID("k-removed") })
+
+	if err := RestoreDatabase(context.Background(), repo, snapshot, nil); err != nil {
+		t.Fatalf("RestoreDatabase: %v", err)
+	}
+	if _, ok := keikey.DefaultAuthCache().Get(lookup); ok {
+		t.Fatal("cached key row survived the database restore, so a key the snapshot removed stays authenticated")
+	}
+}
+
+// The restored settings carry the revocation floor the backup was taken with.
+// Boot trusts that value, so a pre-logout backup would revive a session an
+// operator already killed unless the restore stamps a fresh floor.
+func TestRestoreDatabaseSQLiteRestampsSessionFloor(t *testing.T) {
+	repo := setupBackupTestRepo(t)
+	auth.SeedRevokedBefore(0)
+	t.Cleanup(func() { auth.SeedRevokedBefore(0) })
+	snapshot := makeBackup(t, repo)
+	floor := auth.RevokeSessionsAt(time.Now())
+
+	if err := RestoreDatabase(context.Background(), repo, snapshot, nil); err != nil {
+		t.Fatalf("RestoreDatabase: %v", err)
+	}
+	raw, err := repo.GetSettingsRaw()
+	if err != nil {
+		t.Fatalf("settings: %v", err)
+	}
+	persisted, _ := raw["sessionRevokedBefore"].(float64)
+	if int64(persisted) < floor {
+		t.Fatalf("persisted floor = %v, want at least the live %d (a restored old one re-arms dead tokens at boot)", persisted, floor)
 	}
 }

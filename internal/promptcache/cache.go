@@ -213,7 +213,12 @@ func (c *Cache) Get(key string) (*Entry, bool) {
 	}
 	c.evict.MoveToFront(elem)
 	c.hits++
-	return entry, true
+	// Hand out a snapshot: Set rewrites the stored Entry's fields in place under
+	// the lock, and callers read the result after the lock is released. The Body
+	// slice is shared safely because Set replaces the field, it never writes
+	// into the bytes.
+	snapshot := *entry
+	return &snapshot, true
 }
 
 // Set adds or updates an entry in the cache.

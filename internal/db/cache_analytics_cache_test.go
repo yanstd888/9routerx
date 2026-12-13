@@ -155,6 +155,47 @@ func TestPromptCacheMetricsCachedAdvancesByDelta(t *testing.T) {
 	}
 }
 
+// TestPromptCacheGetReturnsSnapshot pins that a caller assembling a response
+// never reads the live cached entry: a later request advances the cached state
+// in place under the cache lock, so handing out the entry itself would race the
+// two (a Go map read/write is a fatal error, not a panic).
+func TestPromptCacheGetReturnsSnapshot(t *testing.T) {
+	repo, cleanup := setupAnalyticsTestDB(t)
+	defer cleanup()
+	resetPromptCacheWindows()
+	t.Cleanup(resetPromptCacheWindows)
+
+	now := time.Now().UTC()
+	seedCacheAnalyticsRow(t, repo, now.Add(-2*time.Hour), "anthropic", "claude-3-5-sonnet", 1000, 800, 100)
+	cutoff := analyticsrange.Resolve("30d", now).Cutoff().Format(time.RFC3339)
+
+	first, err := promptCacheWindows.get(repo, cutoff)
+	if err != nil {
+		t.Fatalf("first get: %v", err)
+	}
+	if first.totals.requests != 1 {
+		t.Fatalf("first get requests = %d, want 1", first.totals.requests)
+	}
+
+	// The next request folds a new row into the cached state.
+	seedCacheAnalyticsRow(t, repo, now.Add(-time.Minute), "openai", "gpt-5.5", 400, 150, 0)
+	second, err := promptCacheWindows.get(repo, cutoff)
+	if err != nil {
+		t.Fatalf("second get: %v", err)
+	}
+	if second.totals.requests != 2 {
+		t.Fatalf("second get requests = %d, want 2 (the delta must fold in)", second.totals.requests)
+	}
+
+	if first == second {
+		t.Fatal("get handed out the live cached entry")
+	}
+	if first.totals.requests != 1 || len(first.byProvider) != 1 || len(first.trend) != 1 {
+		t.Fatalf("the entry handed to the first caller was mutated in place: %+v providers=%d trend=%d",
+			first.totals, len(first.byProvider), len(first.trend))
+	}
+}
+
 // TestCompressionAnalyticsSummaryCachedParityAndAdvance pins the compression
 // side: the cached summary equals the fresh one, and a row written after the
 // cached build reaches the next read through the watermark signature.

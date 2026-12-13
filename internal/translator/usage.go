@@ -116,7 +116,16 @@ func pruneStaleStatesLocked() {
 	}
 	now := time.Now()
 	for k, v := range states {
-		if v == nil || v.CreatedAt.IsZero() || now.Sub(v.CreatedAt) > 10*time.Minute {
+		if v == nil {
+			delete(states, k)
+			delete(pendingJSON, k)
+			continue
+		}
+		lastUsed := v.LastUsedAt
+		if lastUsed.IsZero() {
+			lastUsed = v.CreatedAt
+		}
+		if lastUsed.IsZero() || now.Sub(lastUsed) > 10*time.Minute {
 			delete(states, k)
 			delete(pendingJSON, k)
 		}
@@ -217,6 +226,7 @@ func SeedStreamState(sessionKey, model string) {
 	}
 	states[sessionKey] = &StreamState{
 		CreatedAt:      time.Now(),
+		LastUsedAt:     time.Now(),
 		MessageId:      "",
 		Model:          model,
 		ToolCalls:      make(map[int]ToolCallState),

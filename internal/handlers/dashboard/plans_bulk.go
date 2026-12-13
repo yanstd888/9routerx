@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"9routerx/proxy/internal/handlerutil"
+	"9routerx/proxy/internal/keikey"
 )
 
 // HandleApplyPlanToKeys applies one plan to many API keys in a single
@@ -29,6 +30,13 @@ func (h *DashboardHandler) HandleApplyPlanToKeys(w http.ResponseWriter, r *http.
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	// A reassignment is an authorization change, not a latency trade-off: the
+	// cached row still carries the old planId, and RequireApiKey re-arms the
+	// TTL on every request, so it would never age out under traffic. Drop each
+	// applied key now, as the single-key policy update does.
+	for _, keyID := range body.KeyIDs {
+		keikey.DefaultAuthCache().InvalidateByID(keyID)
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"applied": applied,

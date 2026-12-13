@@ -108,6 +108,26 @@ func TestGetSetRoundTrip(t *testing.T) {
 	}
 }
 
+// TestGetReturnsSnapshotNotLiveEntry pins that a caller reading a hit never
+// shares the Entry Set rewrites in place: the handler reads the fields after
+// the lock is released, so a live pointer would be a data race.
+func TestGetReturnsSnapshotNotLiveEntry(t *testing.T) {
+	c := New(4, time.Minute)
+	c.Set("k", "m", "application/json", 200, []byte("old"), false)
+
+	entry, hit := c.Get("k")
+	if !hit {
+		t.Fatal("Get() missed a stored entry")
+	}
+
+	// Another request stores a new response under the same key.
+	c.Set("k", "m", "application/json", 201, []byte("new"), false)
+
+	if string(entry.Body) != "old" || entry.StatusCode != 200 {
+		t.Fatalf("entry handed out by Get was mutated in place: body=%q status=%d", entry.Body, entry.StatusCode)
+	}
+}
+
 func TestSetRejectsEmptyAndOversized(t *testing.T) {
 	c := NewWithConfig(Config{Capacity: 10, TTL: time.Minute, MaxBytes: 1024, MaxEntryBytes: 100})
 	c.Set("k-empty", "m", "application/json", 200, nil, false)

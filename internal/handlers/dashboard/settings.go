@@ -24,6 +24,8 @@ import (
 	"9routerx/proxy/internal/db"
 	"9routerx/proxy/internal/handlers/chat"
 	"9routerx/proxy/internal/handlerutil"
+	"9routerx/proxy/internal/keikey"
+	"9routerx/proxy/internal/log"
 	"9routerx/proxy/internal/middleware"
 	"9routerx/proxy/internal/piivault"
 	"9routerx/proxy/internal/proxy"
@@ -264,6 +266,9 @@ func (h *DashboardHandler) HandleExportDatabase(w http.ResponseWriter, r *http.R
 
 	nowStr := time.Now().Format("2006-01-02")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="9routerx-backup-%s.json"`, nowStr))
+	// The body is the whole credential store, so no cache may keep it: without
+	// an explicit directive a shared proxy could replay it to another caller.
+	noStore(w)
 	handlerutil.WriteJSONIndented(w, http.StatusOK, payload)
 }
 
@@ -1073,6 +1078,19 @@ func (h *DashboardHandler) importDatabase(ctx context.Context, payload map[strin
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
+	}
+	// The restore replaced apiKeys wholesale, so cached verifications may
+	// belong to keys it deleted, disabled or rewrote. Drop them now: the
+	// middleware re-arms an entry's TTL on every request, so a stale row would
+	// never age out while the key stays in use.
+	keikey.DefaultAuthCache().Clear()
+	// A backup can predate a logout, and boot seeds the revocation floor from
+	// settings. Stamp a fresh one so a session an operator already killed
+	// cannot verify again after a restart. A persistence failure leaves the
+	// in-memory floor active for this run, like logout's.
+	floor := auth.RevokeSessionsAt(time.Now())
+	if err := h.Repo.UpdateSettingsRaw(map[string]any{"sessionRevokedBefore": floor}); err != nil {
+		log.Warn("auth", "restore could not persist the session revocation floor", "error", err)
 	}
 	return report, nil
 }

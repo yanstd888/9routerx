@@ -267,6 +267,56 @@ func TestDailyCostLimitGate(t *testing.T) {
 	})
 }
 
+// TestDailyCostLimitReservesInFlight pins that the daily cost cap accounts for
+// requests already admitted but not yet finished. Two concurrent requests read
+// the same accumulator value, so without a reservation both pass the same
+// `spent < limit` check and the burst spends past the ceiling.
+func TestDailyCostLimitReservesInFlight(t *testing.T) {
+	day := time.Date(2026, 11, 5, 13, 0, 0, 0, time.UTC)
+	p := NewKeyPolicy(&fakeCostReader{spend: map[string]float64{"k-reserve|2026-11-05": 9.0}})
+	p.now = fixedClock(day)
+	key := &models.APIKey{ID: "k-reserve", DailyCostLimit: 10.0}
+
+	// gpt-4o output is $10/1M, so 60000 max_tokens reserves $0.60: two of them
+	// cannot fit in the remaining dollar.
+	const body = `{"model":"gpt-4o","max_tokens":60000,"messages":[{"role":"user","content":"hi"}]}`
+
+	entered := make(chan struct{})
+	unblock := make(chan struct{})
+	handler := p.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		<-unblock
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	firstRec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+		handler.ServeHTTP(firstRec, req.WithContext(withAPIKey(req, key)))
+	}()
+	<-entered
+
+	second := runKeyPolicyReq(t, p, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body)), key)
+	if second.Code != http.StatusTooManyRequests {
+		t.Errorf("second concurrent request status = %d, want 429 (the first request's cost is already reserved)", second.Code)
+	}
+
+	close(unblock)
+	<-done
+	if firstRec.Code != http.StatusOK {
+		t.Fatalf("first request status = %d, want 200", firstRec.Code)
+	}
+
+	// The finished request released its reservation: the next request is
+	// judged against the accumulator again, not against a stale hold.
+	third := runKeyPolicyReq(t, p, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body)), key)
+	if third.Code != http.StatusOK {
+		t.Errorf("post-completion request status = %d, want 200 (the reservation must be released)", third.Code)
+	}
+}
+
 // TestDailyCostLimitEndToEnd drives the gate against a real SQLite repo: cost
 // is charged to the key row the way the usage writer does, the next request is
 // refused, and advancing the injected clock past the UTC boundary re-arms the

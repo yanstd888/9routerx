@@ -51,7 +51,7 @@ func TestComboBudgetGateUnboundedPasses(t *testing.T) {
 	h := &ChatHandler{Repo: repo}
 	rec := httptest.NewRecorder()
 	members := []string{"openai/gpt-4o-mini", "openai/gpt-4.1"}
-	got, blocked := h.comboBudgetGate(context.Background(), rec, "n3-open", members)
+	got, blocked, _ := h.comboBudgetGate(context.Background(), rec, "n3-open", members, nil)
 	if blocked {
 		t.Fatal("unbounded combo was blocked")
 	}
@@ -65,7 +65,7 @@ func TestComboBudgetGateRejectMode(t *testing.T) {
 	stampComboSpend(t, repo, "n3-budgeted", 2.0) // past the $1 ceiling
 	h := &ChatHandler{Repo: repo}
 	rec := httptest.NewRecorder()
-	_, blocked := h.comboBudgetGate(context.Background(), rec, "n3-budgeted", []string{"openai/gpt-4o-mini"})
+	_, blocked, _ := h.comboBudgetGate(context.Background(), rec, "n3-budgeted", []string{"openai/gpt-4o-mini"}, nil)
 	if !blocked {
 		t.Fatal("breached combo was not blocked")
 	}
@@ -84,7 +84,7 @@ func TestComboBudgetGateDowngradeMode(t *testing.T) {
 	h := &ChatHandler{Repo: repo}
 	rec := httptest.NewRecorder()
 	members := []string{"openai/gpt-4o-mini", "openai/gpt-4.1"}
-	got, blocked := h.comboBudgetGate(context.Background(), rec, "n3-budgeted", members)
+	got, blocked, _ := h.comboBudgetGate(context.Background(), rec, "n3-budgeted", members, nil)
 	if blocked {
 		t.Fatal("downgrade mode blocked instead of restricting")
 	}
@@ -113,7 +113,7 @@ func TestComboBudgetGateBelowCeilingPasses(t *testing.T) {
 	stampComboSpend(t, repo, "n3-budgeted", 0.5) // under the ceiling
 	h := &ChatHandler{Repo: repo}
 	rec := httptest.NewRecorder()
-	_, blocked := h.comboBudgetGate(context.Background(), rec, "n3-budgeted", []string{"openai/gpt-4o-mini"})
+	_, blocked, _ := h.comboBudgetGate(context.Background(), rec, "n3-budgeted", []string{"openai/gpt-4o-mini"}, nil)
 	if blocked {
 		t.Fatal("combo under its ceiling was blocked")
 	}
@@ -131,9 +131,44 @@ func TestComboBudgetGateNilRepo(t *testing.T) {
 	h := &ChatHandler{}
 	rec := httptest.NewRecorder()
 	members := []string{"openai/gpt-4o-mini"}
-	got, blocked := h.comboBudgetGate(context.Background(), rec, "anything", members)
+	got, blocked, _ := h.comboBudgetGate(context.Background(), rec, "anything", members, nil)
 	if blocked || len(got) != len(members) {
 		t.Errorf("nil repo intervened: blocked=%v got=%v", blocked, got)
+	}
+}
+
+// A second dispatch must see the first one's in-flight cost, not just the
+// completed ledger rows: the check and the spend write are not atomic, so
+// without a reservation both requests read the same spend and pass together.
+func TestComboBudgetGateReservesInFlightSpend(t *testing.T) {
+	repo := comboBudgetTestSetup(t, 1_000_000, budget.PeriodTotal) // $1
+	h := &ChatHandler{Repo: repo}
+	members := []string{"openai/gpt-4o-mini"}
+	// One request reserves ~$0.60 of the $1 ceiling, so two cannot both fit.
+	body := []byte(`{"model":"n3-budgeted","max_tokens":1000000,"messages":[{"role":"user","content":"hi"}]}`)
+
+	_, blocked, release := h.comboBudgetGate(context.Background(), httptest.NewRecorder(), "n3-budgeted", members, body)
+	if blocked {
+		t.Fatal("first request blocked")
+	}
+	if release == nil {
+		t.Fatal("first request did not reserve the in-flight cost")
+	}
+	_, blocked, release2 := h.comboBudgetGate(context.Background(), httptest.NewRecorder(), "n3-budgeted", members, body)
+	if !blocked {
+		t.Fatal("second concurrent request passed although the first reserved the budget")
+	}
+	if release2 != nil {
+		release2()
+	}
+
+	release()
+	_, blocked, release3 := h.comboBudgetGate(context.Background(), httptest.NewRecorder(), "n3-budgeted", members, body)
+	if blocked {
+		t.Fatal("request blocked after the reservation was released")
+	}
+	if release3 != nil {
+		release3()
 	}
 }
 

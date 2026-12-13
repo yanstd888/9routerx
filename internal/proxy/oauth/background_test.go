@@ -3,10 +3,12 @@ package oauth
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"9routerx/proxy/internal/db"
 	"9routerx/proxy/internal/models"
 )
 
@@ -71,6 +73,75 @@ func TestSelectConnectionsNeedingRefresh(t *testing.T) {
 			}
 		})
 	}
+}
+
+// backgroundTestRepo opens a real SQLite database with the connection table
+// the background refresh reads and writes.
+func backgroundTestRepo(t *testing.T) *db.Repo {
+	t.Helper()
+	sqlDB, err := db.OpenDatabase(filepath.Join(t.TempDir(), "background.sqlite"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { sqlDB.Close() })
+	if _, err := sqlDB.Exec(`CREATE TABLE providerConnections (
+		id TEXT PRIMARY KEY, provider TEXT NOT NULL, authType TEXT NOT NULL,
+		name TEXT, email TEXT, priority INTEGER, isActive INTEGER DEFAULT 1,
+		data TEXT NOT NULL, lastUsedAt TEXT, consecutiveUseCount INTEGER DEFAULT 0,
+		createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL,
+		disabledReason TEXT, disabledAt TEXT)`); err != nil {
+		t.Fatalf("create table: %v", err)
+	}
+	return db.NewRepo(sqlDB)
+}
+
+// The background refresh shares the request path's per-connection lock: the
+// refresh token is single-use, so two exchanges of the same connection would
+// brick the grant and the background snapshot could overwrite the request
+// path's persisted rotation.
+func TestBackgroundRefreshTakesConnectionLock(t *testing.T) {
+	ResetRefreshSlots()
+	t.Cleanup(ResetRefreshSlots)
+
+	repo := backgroundTestRepo(t)
+	const connID = "conn-bg-lock"
+	expires := time.Now().Add(time.Minute).UTC().Format(time.RFC3339)
+	if _, err := repo.RawDB().Exec(
+		`INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt, disabledReason, disabledAt)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		connID, "bg-lock-test", "oauth", "n", 1,
+		`{"refreshToken":"rt-old","accessToken":"old","expiresAt":"`+expires+`"}`,
+		"2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z", "", "",
+	); err != nil {
+		t.Fatalf("insert connection: %v", err)
+	}
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	Register("bg-lock-test", func(_ context.Context, _ *Params) (*TokenResult, error) {
+		close(entered)
+		<-release
+		return &TokenResult{AccessToken: "new", RefreshToken: "rt-new", ExpiresIn: 3600}, nil
+	})
+	t.Cleanup(func() { Unregister("bg-lock-test") })
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		refreshBackgroundConnection(context.Background(), repo, ConnectionNeedingRefresh{
+			ID: connID, Provider: "bg-lock-test", RefreshToken: "rt-old", AccessToken: "old",
+		})
+	}()
+	<-entered
+
+	if SlotFor(connID).Mu.TryLock() {
+		SlotFor(connID).Mu.Unlock()
+		close(release)
+		<-done
+		t.Fatal("background refresh exchanged the token without holding the per-connection refresh lock")
+	}
+	close(release)
+	<-done
 }
 
 func TestRefreshKiroRegistered(t *testing.T) {

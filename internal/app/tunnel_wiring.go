@@ -111,7 +111,14 @@ func (g *TunnelGates) TunnelEnabled() bool {
 // TailscaleEnabled reports the Tailscale gate independently of the Cloudflare
 // one — the point of watchdog.WithTailscale is that one lane can be supervised
 // while the other is left to the OS service manager.
-func (g *TunnelGates) TailscaleEnabled() bool { return g.flag("tailscaleWatchdogEnabled") }
+//
+// The watchdog switch alone is not enough: disabling Tailscale leaves that
+// switch on (it is a separate, default-on setting), so a gate that ignored
+// tailscaleEnabled would re-establish the funnel the operator just revoked on
+// the next tick.
+func (g *TunnelGates) TailscaleEnabled() bool {
+	return g.flag("tailscaleEnabled") && g.flag("tailscaleWatchdogEnabled")
+}
 
 func (g *TunnelGates) flag(key string) bool {
 	if g.repo == nil {

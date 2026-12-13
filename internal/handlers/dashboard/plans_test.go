@@ -7,6 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"9routerx/proxy/internal/keikey"
+	"9routerx/proxy/internal/models"
 )
 
 // planRequest is this file's own write shape: it must not depend on the
@@ -216,5 +219,35 @@ func TestPlanValidationRejectsBadInput(t *testing.T) {
 				t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
 			}
 		})
+	}
+}
+
+// TestApplyPlanToKeysInvalidatesAuthCache pins the authorization side of the
+// bulk apply: RequireApiKey serves the cached key row and re-arms its TTL on
+// every request, so a row cached under the old plan would never age out while
+// the key stays busy. The bulk write must drop it, exactly as the single-key
+// policy update does.
+func TestApplyPlanToKeysInvalidatesAuthCache(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	if err := repo.UpdateSettingsRaw(map[string]any{"requireLogin": false}); err != nil {
+		t.Fatalf("disable requireLogin: %v", err)
+	}
+	router := setupTestRouter(repo)
+	id, _ := createTestKey(t, router, "Bulk Planned Key")
+
+	const lookup = "bulk-plan-test-lookup"
+	oldPlan := "plan-before"
+	keikey.DefaultAuthCache().Set(lookup, &models.APIKey{ID: id, PlanID: &oldPlan})
+	t.Cleanup(func() { keikey.DefaultAuthCache().InvalidateByID(id) })
+
+	rec := doJSON(t, router, http.MethodPost, "/api/plans/plan-after/apply-keys", planBody(map[string]any{
+		"keyIds": []string{id},
+	}))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("apply plan expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if _, ok := keikey.DefaultAuthCache().Get(lookup); ok {
+		t.Fatal("cached key row survived the bulk plan assignment, so the old plan's limits and allowlist stay in force")
 	}
 }

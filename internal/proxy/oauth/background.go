@@ -161,68 +161,81 @@ func runBackgroundRefreshTick(ctx context.Context, repo *db.Repo) {
 // refreshBackgroundConnection refreshes one due connection and persists the
 // result back to the row (fail-open: errors only logged).
 func refreshBackgroundConnection(ctx context.Context, repo *db.Repo, c ConnectionNeedingRefresh) {
-	result, err := Refresh(ctx, &Params{
-		Client:               &http.Client{Timeout: 15 * time.Second},
-		Provider:             c.Provider,
-		RefreshToken:         c.RefreshToken,
-		AccessToken:          c.AccessToken,
-		ProviderSpecificData: c.ProviderSpecificData,
-	})
-	if err != nil || result == nil || result.AccessToken == "" {
-		log.Printf("[BG_TOKEN_REFRESH] refresh failed conn=%s provider=%s: %v", c.ID, c.Provider, err)
-		// Record the rejection so the tick, and the request path, stop
-		// hammering the token endpoint for a grant only a re-login fixes.
-		if providers.IsRefreshUnauthorized(err) {
-			if until, failures, lockErr := repo.RecordConnectionOAuthFailure(c.ID, http.StatusUnauthorized, err.Error()); lockErr != nil {
-				log.Printf("[BG_TOKEN_REFRESH] park failed conn=%s: %v", c.ID, lockErr)
-			} else {
-				log.Printf("[BG_TOKEN_REFRESH] parked conn=%s until=%s failures=%d", c.ID, until.Format(time.RFC3339), failures)
+	// The refresh token is single-use, so this shares the request path's
+	// per-connection lock. The row is re-read and re-checked inside the lock:
+	// a caller that waited may find the refresh already done, and exchanging
+	// its stale token would be rejected as reuse and park a healthy account.
+	_ = WithRefreshLock(c.ID, func() error {
+		conn, err := repo.GetProviderConnectionByID(c.ID)
+		if err != nil || conn == nil {
+			log.Printf("[BG_TOKEN_REFRESH] read row failed conn=%s: %v", c.ID, err)
+			return err
+		}
+		due := SelectConnectionsNeedingRefresh([]*models.ProviderConnection{conn}, time.Now())
+		if len(due) == 0 {
+			return nil
+		}
+		c = due[0]
+
+		result, err := Refresh(ctx, &Params{
+			Client:               &http.Client{Timeout: 15 * time.Second},
+			Provider:             c.Provider,
+			RefreshToken:         c.RefreshToken,
+			AccessToken:          c.AccessToken,
+			ProviderSpecificData: c.ProviderSpecificData,
+		})
+		if err != nil || result == nil || result.AccessToken == "" {
+			log.Printf("[BG_TOKEN_REFRESH] refresh failed conn=%s provider=%s: %v", c.ID, c.Provider, err)
+			// Record the rejection so the tick, and the request path, stop
+			// hammering the token endpoint for a grant only a re-login fixes.
+			if providers.IsRefreshUnauthorized(err) {
+				if until, failures, lockErr := repo.RecordConnectionOAuthFailure(c.ID, http.StatusUnauthorized, err.Error()); lockErr != nil {
+					log.Printf("[BG_TOKEN_REFRESH] park failed conn=%s: %v", c.ID, lockErr)
+				} else {
+					log.Printf("[BG_TOKEN_REFRESH] parked conn=%s until=%s failures=%d", c.ID, until.Format(time.RFC3339), failures)
+				}
+			}
+			return nil
+		}
+
+		var existing map[string]any
+		if conn.Data != "" {
+			_ = json.Unmarshal([]byte(conn.Data), &existing)
+		}
+		if existing == nil {
+			existing = make(map[string]any)
+		}
+		// A provider that omits expiresIn yields ExpiresIn=0; feeding that to
+		// BuildConnectionUpdate stamps expiresAt=now, so the next tick re-selects
+		// this connection forever. Fall back to a conservative window.
+		refreshed := result
+		if refreshed.ExpiresIn <= 0 {
+			refreshed = &TokenResult{
+				AccessToken:  result.AccessToken,
+				RefreshToken: result.RefreshToken,
+				ExpiresIn:    defaultBackgroundExpiresIn,
+				Scope:        result.Scope,
+				ProjectID:    result.ProjectID,
 			}
 		}
-		return
-	}
-
-	conn, err := repo.GetProviderConnectionByID(c.ID)
-	if err != nil || conn == nil {
-		log.Printf("[BG_TOKEN_REFRESH] read row failed conn=%s: %v", c.ID, err)
-		return
-	}
-	var existing map[string]any
-	if conn.Data != "" {
-		_ = json.Unmarshal([]byte(conn.Data), &existing)
-	}
-	if existing == nil {
-		existing = make(map[string]any)
-	}
-	// A provider that omits expiresIn yields ExpiresIn=0; feeding that to
-	// BuildConnectionUpdate stamps expiresAt=now, so the next tick re-selects
-	// this connection forever. Fall back to a conservative window.
-	refreshed := result
-	if refreshed.ExpiresIn <= 0 {
-		refreshed = &TokenResult{
-			AccessToken:  result.AccessToken,
-			RefreshToken: result.RefreshToken,
-			ExpiresIn:    defaultBackgroundExpiresIn,
-			Scope:        result.Scope,
-			ProjectID:    result.ProjectID,
+		prevAccess, _ := existing["accessToken"].(string)
+		SyncMirroredAPIKey(existing, c.Provider, prevAccess, refreshed.AccessToken)
+		for k, v := range BuildConnectionUpdate(refreshed) {
+			existing[k] = v
 		}
-	}
-	prevAccess, _ := existing["accessToken"].(string)
-	SyncMirroredAPIKey(existing, c.Provider, prevAccess, refreshed.AccessToken)
-	for k, v := range BuildConnectionUpdate(refreshed) {
-		existing[k] = v
-	}
-	if result.ProjectID != "" {
-		existing["projectId"] = result.ProjectID
-	}
-	merged, err := json.Marshal(existing)
-	if err != nil {
-		log.Printf("[BG_TOKEN_REFRESH] marshal failed conn=%s: %v", c.ID, err)
-		return
-	}
-	if err := repo.UpdateConnectionData(c.ID, string(merged)); err != nil {
-		log.Printf("[BG_TOKEN_REFRESH] persist failed conn=%s: %v", c.ID, err)
-		return
-	}
-	log.Printf("[BG_TOKEN_REFRESH] refreshed conn=%s provider=%s", c.ID, c.Provider)
+		if result.ProjectID != "" {
+			existing["projectId"] = result.ProjectID
+		}
+		merged, err := json.Marshal(existing)
+		if err != nil {
+			log.Printf("[BG_TOKEN_REFRESH] marshal failed conn=%s: %v", c.ID, err)
+			return nil
+		}
+		if err := repo.UpdateConnectionData(c.ID, string(merged)); err != nil {
+			log.Printf("[BG_TOKEN_REFRESH] persist failed conn=%s: %v", c.ID, err)
+			return nil
+		}
+		log.Printf("[BG_TOKEN_REFRESH] refreshed conn=%s provider=%s", c.ID, c.Provider)
+		return nil
+	})
 }

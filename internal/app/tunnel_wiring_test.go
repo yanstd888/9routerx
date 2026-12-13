@@ -112,6 +112,7 @@ func TestTunnelGates_ReadTheLiveSettingsRow(t *testing.T) {
 	// The dashboard toggle flips without a restart.
 	if err := repo.UpdateSettingsRaw(map[string]any{
 		"tunnelWatchdogEnabled":    false,
+		"tailscaleEnabled":         true,
 		"tailscaleWatchdogEnabled": true,
 	}); err != nil {
 		t.Fatalf("toggle settings: %v", err)
@@ -121,6 +122,23 @@ func TestTunnelGates_ReadTheLiveSettingsRow(t *testing.T) {
 	}
 	if !gates.TailscaleEnabled() {
 		t.Error("Tailscale gate still closed after its switch was turned on")
+	}
+}
+
+// TestTunnelGates_TailscaleGateRequiresEnabled pins that the Tailscale
+// watchdog switch is not sufficient on its own: disabling Tailscale leaves the
+// (default-on) watchdog setting untouched, and a gate that only read the switch
+// would restart the funnel the operator revoked.
+func TestTunnelGates_TailscaleGateRequiresEnabled(t *testing.T) {
+	repo := openWiringRepo(t)
+	if err := repo.UpdateSettingsRaw(map[string]any{
+		"tailscaleEnabled":         false,
+		"tailscaleWatchdogEnabled": true,
+	}); err != nil {
+		t.Fatalf("seed settings: %v", err)
+	}
+	if app.NewTunnelGates(repo).TailscaleEnabled() {
+		t.Fatal("Tailscale gate opened while tailscaleEnabled is false")
 	}
 }
 

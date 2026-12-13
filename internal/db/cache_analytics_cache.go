@@ -195,6 +195,32 @@ func (e *promptCacheEntry) trendAssemble() []CacheTrendPoint {
 	return points
 }
 
+// clone returns a deep copy of the entry. get hands out copies: the cached
+// entry keeps being advanced in place under the cache lock, so a caller that
+// assembled its response from the live entry would read maps another request
+// is writing (a fatal concurrent map read/write, not a recoverable panic).
+func (e *promptCacheEntry) clone() *promptCacheEntry {
+	dup := *e
+	dup.byProvider = cloneBuckets(e.byProvider)
+	dup.byModel = cloneBuckets(e.byModel)
+	dup.byPair = cloneBuckets(e.byPair)
+	dup.trend = make(map[string]*promptCacheTrendBucket, len(e.trend))
+	for k, b := range e.trend {
+		bucket := *b
+		dup.trend[k] = &bucket
+	}
+	return &dup
+}
+
+func cloneBuckets[K comparable](buckets map[K]*cacheBucket) map[K]*cacheBucket {
+	out := make(map[K]*cacheBucket, len(buckets))
+	for k, b := range buckets {
+		bucket := *b
+		out[k] = &bucket
+	}
+	return out
+}
+
 // rebuildPromptCacheEntry folds the whole window from scratch. The watermark
 // is read before the rows so a row written during the fold is re-read by the
 // next delta rather than skipped.
@@ -296,7 +322,7 @@ func (c *promptCacheWindowCache) get(r *Repo, cutoff string) (*promptCacheEntry,
 			return nil, err
 		}
 		c.entries[cutoff] = built
-		return built, nil
+		return built.clone(), nil
 	}
 
 	watermark, err := r.GetUsageHistoryWatermark()
@@ -311,14 +337,14 @@ func (c *promptCacheWindowCache) get(r *Repo, cutoff string) (*promptCacheEntry,
 			return nil, err
 		}
 		c.entries[cutoff] = built
-		return built, nil
+		return built.clone(), nil
 	}
 
 	if err := entry.advance(r, cutoff); err != nil {
 		return nil, err
 	}
 	entry.fetchedAt = time.Now()
-	return entry, nil
+	return entry.clone(), nil
 }
 
 // GetPromptCacheMetricsCached serves the prompt cache metrics from the window

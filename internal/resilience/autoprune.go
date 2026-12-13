@@ -53,9 +53,8 @@ const autopruneWindow = time.Hour
 
 // autopruneState tracks consecutive permanent failures for one connection.
 type autopruneState struct {
-	count     int
-	firstAt   time.Time // when the current streak started
-	lastAt    time.Time
+	count   int
+	firstAt time.Time // when the current streak started
 }
 
 // AutoPruneTracker tracks permanent credential failures per connection and
@@ -116,11 +115,13 @@ func (t *AutoPruneTracker) Record(connID string, statusCode int, body []byte) bo
 	}
 
 	st, ok := t.conns[connID]
-	if !ok || now.Sub(st.lastAt) > autopruneWindow {
+	// The window bounds the whole streak, not the gap between failures: a
+	// connection failing intermittently for days would otherwise be evicted
+	// although no 1-hour window holds the threshold.
+	if !ok || now.Sub(st.firstAt) > autopruneWindow {
 		st = &autopruneState{firstAt: now}
 	}
 	st.count++
-	st.lastAt = now
 	t.conns[connID] = st
 
 	if st.count < t.cfg.Threshold {

@@ -11,8 +11,10 @@ import (
 	"sync"
 	"time"
 
+	"9routerx/proxy/internal/auth"
 	"9routerx/proxy/internal/config"
 	"9routerx/proxy/internal/db"
+	"9routerx/proxy/internal/keikey"
 	"9routerx/proxy/internal/log"
 )
 
@@ -312,7 +314,22 @@ func RestoreDatabase(ctx context.Context, repo *db.Repo, filePath string, jsonIm
 	ext := strings.ToLower(filepath.Ext(filePath))
 	switch ext {
 	case ".sqlite":
-		return repo.RestoreFromSQLiteBackup(ctx, filePath)
+		if err := repo.RestoreFromSQLiteBackup(ctx, filePath); err != nil {
+			return err
+		}
+		// The restore replaced apiKeys wholesale, so every cached verification
+		// may belong to a key the snapshot removed or disabled. The middleware
+		// re-arms an entry on every request, so a stale row would never age out
+		// while the key stays in use.
+		keikey.DefaultAuthCache().Clear()
+		// The snapshot's settings carry the revocation floor they were taken
+		// with, and boot trusts that value. Stamp a fresh one so a session an
+		// operator already killed before the backup cannot verify again.
+		floor := auth.RevokeSessionsAt(time.Now())
+		if err := repo.UpdateSettingsRaw(map[string]any{"sessionRevokedBefore": floor}); err != nil {
+			log.Warn("auth", "restore could not persist the session revocation floor", "error", err)
+		}
+		return nil
 	case ".json":
 		data, err := os.ReadFile(filePath)
 		if err != nil {

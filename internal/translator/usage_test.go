@@ -230,6 +230,64 @@ func TestTranslateGeminiChunkToOpenAI_cachedTokens(t *testing.T) {
 	})
 }
 
+// TestLongStreamStateSurvivesPrune pins that the stale-state pruner measures
+// a stream's age from its last chunk, not its first: a stream that has been
+// running for more than ten minutes must keep its tool buffers and usage.
+func TestLongStreamStateSurvivesPrune(t *testing.T) {
+	key := NewSessionKey("long-stream")
+	chunk := func(content string) []byte {
+		return []byte(`{"id":"chatcmpl-long","model":"m","choices":[{"index":0,"delta":{"content":"` + content + `"},"finish_reason":null}]}`)
+	}
+	if _, err := TranslateOpenAIToClaudeStreamSession(key, chunk("a")); err != nil {
+		t.Fatalf("first chunk: %v", err)
+	}
+
+	fillers := make([]string, 0, 55)
+	t.Cleanup(func() {
+		statesMu.Lock()
+		delete(states, key)
+		for _, k := range fillers {
+			delete(states, k)
+		}
+		statesMu.Unlock()
+	})
+
+	statesMu.Lock()
+	state := states[key]
+	if state == nil {
+		statesMu.Unlock()
+		t.Fatal("stream state missing after the first chunk")
+	}
+	// The stream has been alive for longer than the prune window; a chunk just
+	// arrived, so it is still in use.
+	state.CreatedAt = time.Now().Add(-15 * time.Minute)
+	state.Usage = &OpenAIUsage{PromptTokens: 42}
+	state.ToolCalls[0] = ToolCallState{ID: "call-1", Name: "lookup"}
+	for i := range 55 {
+		k := fmt.Sprintf("filler-long-%d", i)
+		fillers = append(fillers, k)
+		states[k] = &StreamState{CreatedAt: time.Now()}
+	}
+	statesMu.Unlock()
+
+	if _, err := TranslateOpenAIToClaudeStreamSession(key, chunk("b")); err != nil {
+		t.Fatalf("second chunk: %v", err)
+	}
+
+	statesMu.Lock()
+	got := states[key]
+	_, toolKept := got.ToolCalls[0]
+	usageKept := got.Usage != nil && got.Usage.PromptTokens == 42
+	statesMu.Unlock()
+
+	if got != state {
+		t.Fatal("the live stream's state was pruned and recreated mid-stream")
+	}
+	if !toolKept || !usageKept {
+		t.Fatalf("pruned state lost tool buffer (%v) or usage (%v)", toolKept, usageKept)
+	}
+}
+
 func TestPruneStaleStates_PrunesPendingJSON(t *testing.T) {
 	statesMu.Lock()
 	// Seed stale state and orphan pendingJSON

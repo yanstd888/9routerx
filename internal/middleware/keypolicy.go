@@ -2,10 +2,14 @@
 package middleware
 
 import (
+	"bytes"
+	json "encoding/json/v2"
 	"fmt"
+	"io"
 	"net/http"
 	"net/netip"
 	"strconv"
+	"sync"
 	"time"
 
 	"9routerx/proxy/internal/auth"
@@ -13,6 +17,7 @@ import (
 	"9routerx/proxy/internal/log"
 	"9routerx/proxy/internal/models"
 	"9routerx/proxy/internal/observ"
+	"9routerx/proxy/internal/pricing"
 	"9routerx/proxy/internal/securitylog"
 )
 
@@ -89,8 +94,12 @@ func (p *KeyPolicy) Middleware(next http.Handler) http.Handler {
 		if refuseDisallowedEndpoint(w, r, apiKey) {
 			return
 		}
-		if p.refuseDailyCost(w, r, apiKey) {
+		release, refused := p.refuseDailyCost(w, r, apiKey)
+		if refused {
 			return
+		}
+		if release != nil {
+			defer release()
 		}
 		if p.refuseRequestLimit(w, r, apiKey) {
 			return
@@ -219,23 +228,28 @@ func clientIPDeny(w http.ResponseWriter, r *http.Request, apiKey *models.APIKey,
 // would let a burst of concurrent requests overshoot the ceiling by
 // everything that lands inside the auth cache TTL.
 //
+// The read alone still cannot see requests that are in flight: they have not
+// been charged yet, so they all read the same accumulator value. Each admitted
+// request therefore reserves its estimated cost atomically until it finishes
+// (reserveDailyCost), which is what stops the burst.
+//
 // A read failure degrades to allowing, the same contract budgetCheck keeps
 // for its spend reader: upstream reads the row inside the transaction that
 // validates the key, where a failure fails the request, but a data-plane-wide
 // refusal because one accounting query hiccuped would take the whole gateway
 // down with the database. The cap re-arms on the very next successful read.
-func (p *KeyPolicy) refuseDailyCost(w http.ResponseWriter, r *http.Request, apiKey *models.APIKey) bool {
+func (p *KeyPolicy) refuseDailyCost(w http.ResponseWriter, r *http.Request, apiKey *models.APIKey) (release func(), refused bool) {
 	if apiKey.DailyCostLimit <= 0 || p.costs == nil {
-		return false
+		return nil, false
 	}
 	now := p.now()
 	spent, err := p.costs.ApiKeyCostToday(apiKey.ID, utcDayKey(now))
 	if err != nil {
 		log.Warn("rate limit", "daily cost read failed; allowing", "key", apiKey.ID, "error", err)
-		return false
+		return nil, false
 	}
-	if spent < apiKey.DailyCostLimit {
-		return false
+	if release, ok := reserveDailyCost(apiKey.ID, utcDayKey(now), apiKey.DailyCostLimit, spent, estimateRequestCost(r)); ok {
+		return release, false
 	}
 
 	resetAt := nextUTCMidnight(now)
@@ -264,5 +278,117 @@ func (p *KeyPolicy) refuseDailyCost(w http.ResponseWriter, r *http.Request, apiK
 		UserAgent: r.UserAgent(),
 	})
 	handlerutil.WriteJSONError(w, http.StatusTooManyRequests, "API key daily cost limit exceeded")
-	return true
+	return nil, true
+}
+
+// costReservations tracks the cost admitted but not yet finished, per API key.
+// It mirrors the token quota reservation (quota_reserve.go): process-local,
+// keyed by API key id, and reconciled implicitly because each request releases
+// its estimate when it finishes and by then the realized cost is in the
+// accumulator the next admission reads.
+type costReservations struct {
+	mu    sync.Mutex
+	byKey map[string]costReservation
+}
+
+type costReservation struct {
+	day      string
+	reserved float64
+}
+
+var activeCostReservations = &costReservations{byKey: map[string]costReservation{}}
+
+// reserveDailyCost atomically claims estimate against keyID's daily ceiling.
+// spent is the accumulator value the caller just read; the reservation covers
+// the requests between that read and this request's own realized cost. It
+// returns whether the request may proceed and, when it reserved something, the
+// release to run once the request finishes.
+func reserveDailyCost(keyID, day string, limit, spent, estimate float64) (release func(), ok bool) {
+	if estimate <= 0 {
+		// Nothing to reserve (unpriced model, no body): the plain check stands.
+		return nil, spent < limit
+	}
+	activeCostReservations.mu.Lock()
+	defer activeCostReservations.mu.Unlock()
+	res := activeCostReservations.byKey[keyID]
+	if res.day != day {
+		// Yesterday's holds belong to a closed accumulator.
+		res = costReservation{day: day}
+	}
+	if spent+res.reserved+estimate >= limit {
+		activeCostReservations.byKey[keyID] = res
+		return nil, false
+	}
+	res.reserved += estimate
+	activeCostReservations.byKey[keyID] = res
+	return func() {
+		activeCostReservations.mu.Lock()
+		defer activeCostReservations.mu.Unlock()
+		cur := activeCostReservations.byKey[keyID]
+		if cur.day != day {
+			return
+		}
+		cur.reserved -= estimate
+		if cur.reserved <= 1e-9 {
+			delete(activeCostReservations.byKey, keyID)
+		} else {
+			activeCostReservations.byKey[keyID] = cur
+		}
+	}, true
+}
+
+// costReserveDefaultCompletionTokens is the completion allowance for a request
+// that names none. The reservation is an estimate, not a bill: it only has to
+// be in the right range to stop a burst, and both directions are a trade-off
+// (over-estimating refuses a request that would have fit, under-estimating
+// lets the overshoot back in).
+const costReserveDefaultCompletionTokens = 4096
+
+// estimateRequestCost sizes one request for the daily-cost reservation: the
+// prompt tokens the TPM limiter already estimates plus the completion
+// allowance the body asks for, priced with the model table. An unpriced model
+// estimates 0, which leaves the plain spend check in charge.
+func estimateRequestCost(r *http.Request) float64 {
+	if r == nil {
+		return 0
+	}
+	body := readBodyForCost(r)
+	if len(body) == 0 {
+		return 0
+	}
+	var payload struct {
+		Model               string `json:"model"`
+		MaxTokens           int    `json:"max_tokens"`
+		MaxCompletionTokens int    `json:"max_completion_tokens"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return 0
+	}
+	completion := payload.MaxTokens
+	if payload.MaxCompletionTokens > completion {
+		completion = payload.MaxCompletionTokens
+	}
+	if completion <= 0 {
+		completion = costReserveDefaultCompletionTokens
+	}
+	return pricing.EstimateCost("", payload.Model, pricing.TokenCounts{
+		PromptTokens:     estimatePromptTokens(body),
+		CompletionTokens: completion,
+	})
+}
+
+// readBodyForCost reads up to maxTokenScanBody of the request body and puts it
+// back, so the reservation can size the request without consuming it for the
+// handler. The same bound and restore the TPM estimate uses.
+func readBodyForCost(r *http.Request) []byte {
+	if r.Body == nil || r.Body == http.NoBody || r.ContentLength > maxTokenScanBody {
+		return nil
+	}
+	original := r.Body
+	body, err := io.ReadAll(io.LimitReader(original, maxTokenScanBody))
+	r.Body = &combinedReadCloser{Reader: io.MultiReader(bytes.NewReader(body), original), Closer: original}
+	if err != nil {
+		return nil
+	}
+	return body
 }

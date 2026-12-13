@@ -32,6 +32,10 @@ type Cache struct {
 	max     int
 	// order preserves insertion order so eviction drops the oldest entry.
 	order []string
+	// gen counts invalidations. A caller snapshots it before resolving a key
+	// and hands it back to SetIfGeneration, so a write-back that started
+	// before InvalidateByID cannot resurrect the row it read.
+	gen uint64
 }
 
 // NewCache returns a cache with the given TTL and capacity. Non-positive
@@ -77,6 +81,38 @@ func (c *Cache) Set(lookupHash string, key any) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.setLocked(lookupHash, key)
+}
+
+// SetIfGeneration is Set for a caller that snapshotted Generation before it
+// resolved the key: the write is dropped when an invalidation happened in
+// between, so a row read before a revocation cannot re-enter the cache after
+// it. Every later request then reads the revoked row from the database.
+func (c *Cache) SetIfGeneration(lookupHash string, key any, gen uint64) {
+	if c == nil || lookupHash == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.gen != gen {
+		return
+	}
+	c.setLocked(lookupHash, key)
+}
+
+// Generation returns the current invalidation generation. It is opaque: pass
+// it back to SetIfGeneration.
+func (c *Cache) Generation() uint64 {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.gen
+}
+
+// setLocked stores one entry; the caller holds c.mu.
+func (c *Cache) setLocked(lookupHash string, key any) {
 	if _, exists := c.entries[lookupHash]; !exists {
 		c.order = append(c.order, lookupHash)
 	}
@@ -150,10 +186,30 @@ func (c *Cache) InvalidateByID(apiKeyID string) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// Bumped even when no entry matches: the row may be resolved by an
+	// in-flight request that has not written it back yet.
+	c.gen++
 	for lookup, e := range c.entries {
 		row, ok := e.key.(*models.APIKey)
 		if ok && row.ID == apiKeyID {
 			c.removeLocked(lookup)
 		}
 	}
+}
+
+// Clear drops every cached verification.
+//
+// A database restore rewrites apiKeys wholesale, so there is no id list to
+// invalidate against: any entry may belong to a key the restore deleted,
+// disabled or replaced. The generation is bumped too, so a request already
+// holding a pre-restore row cannot write it back.
+func (c *Cache) Clear() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.gen++
+	c.entries = make(map[string]entry, c.max)
+	c.order = c.order[:0]
 }

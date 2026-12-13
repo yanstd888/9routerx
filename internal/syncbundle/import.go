@@ -176,47 +176,18 @@ func importAPIKeys(repo *db.Repo, keys []KeyMeta, count *SectionCount) error {
 		}
 		count.Updated++
 
-		// The setters are unconditional: zero values mean "unset" in every
-		// one of them, which is exactly what an absent bundle field means.
-		if err := repo.SetApiKeyStatus(k.ID, k.IsActive != 0); err != nil {
-			return fmt.Errorf("syncbundle.Import: api key %s: status: %w", k.ID, err)
-		}
+		// A bundle is a snapshot, not an authority over the live key. Restoring
+		// its policy verbatim would re-enable a key revoked since the export,
+		// extend an expiry, and widen a tightened IP whitelist, permission set
+		// or limit. Those columns stay as the live row has them; only the
+		// descriptive metadata below is applied.
 		if k.Name != nil {
 			if err := repo.SetApiKeyName(k.ID, *k.Name); err != nil {
 				return fmt.Errorf("syncbundle.Import: api key %s: name: %w", k.ID, err)
 			}
 		}
-		if err := repo.SetApiKeyRateLimit(k.ID,
-			derefInt(k.RateLimitRPM, 0), derefInt(k.RateLimitTPM, 0), derefInt(k.RateLimitConcurrency, 0)); err != nil {
-			return fmt.Errorf("syncbundle.Import: api key %s: rate limit: %w", k.ID, err)
-		}
-		if err := repo.SetApiKeyBudget(k.ID,
-			derefInt(k.TokenQuota, 0), derefInt(k.QueueTimeoutMs, 0)); err != nil {
-			return fmt.Errorf("syncbundle.Import: api key %s: budget: %w", k.ID, err)
-		}
-		if err := repo.SetApiKeyPeriodBudget(k.ID, k.LimitMicros, k.LimitTokens, k.BudgetPeriod, k.AlertPct, k.HardCutoff); err != nil {
-			return fmt.Errorf("syncbundle.Import: api key %s: period budget: %w", k.ID, err)
-		}
-		if err := repo.SetApiKeyExpiry(k.ID, derefString(k.ExpiresAt)); err != nil {
-			return fmt.Errorf("syncbundle.Import: api key %s: expiry: %w", k.ID, err)
-		}
-		if err := repo.SetApiKeyPlan(k.ID, derefString(k.PlanID)); err != nil {
-			return fmt.Errorf("syncbundle.Import: api key %s: plan: %w", k.ID, err)
-		}
-		if err := repo.SetApiKeyDailyCostLimit(k.ID, k.DailyCostLimit); err != nil {
-			return fmt.Errorf("syncbundle.Import: api key %s: daily cost limit: %w", k.ID, err)
-		}
-		if err := repo.SetApiKeyIPWhitelist(k.ID, k.IPWhitelist); err != nil {
-			return fmt.Errorf("syncbundle.Import: api key %s: ip whitelist: %w", k.ID, err)
-		}
 		if err := repo.SetApiKeySystemPrompt(k.ID, k.SystemPrompt); err != nil {
 			return fmt.Errorf("syncbundle.Import: api key %s: system prompt: %w", k.ID, err)
-		}
-		if err := repo.SetApiKeyPermissions(k.ID, k.Permissions); err != nil {
-			return fmt.Errorf("syncbundle.Import: api key %s: permissions: %w", k.ID, err)
-		}
-		if err := repo.SetApiKeyRequestLimit(k.ID, k.RequestLimit, k.RequestResetInterval); err != nil {
-			return fmt.Errorf("syncbundle.Import: api key %s: request limit: %w", k.ID, err)
 		}
 		if err := repo.SetApiKeyBillingTeam(k.ID, k.BillingTeamID); err != nil {
 			return fmt.Errorf("syncbundle.Import: api key %s: billing team: %w", k.ID, err)
@@ -245,7 +216,7 @@ func importConnections(repo *db.Repo, conns []ConnectionMeta, count *SectionCoun
 			}
 			count.Created++
 		} else {
-			if err := repo.ReplaceProviderConnectionPayload(c.ID, c.Name, c.Data); err != nil {
+			if err := repo.ReplaceProviderConnectionPayloadFromBundle(c.ID, c.Provider, c.AuthType, c.Name, c.Data); err != nil {
 				return fmt.Errorf("syncbundle.Import: connection %s: update: %w", c.ID, err)
 			}
 			count.Updated++

@@ -46,6 +46,10 @@ func RequireApiKey(repo *db.Repo) func(http.Handler) http.Handler {
 
 			// Validate via SQLite repository and retrieve details
 			lookup := keikey.LookupHash(apiKeyString)
+			cache := keikey.DefaultAuthCache()
+			// Snapshot before resolving: a revocation that lands while this
+			// request runs must win over the row it is holding.
+			cacheGen := cache.Generation()
 			apiKeyObj, err := resolveApiKey(repo, lookup, apiKeyString)
 			if err != nil {
 				log.Error("auth", "DB lookup error", "error", err)
@@ -118,8 +122,11 @@ func RequireApiKey(repo *db.Repo) func(http.Handler) http.Handler {
 			// and a flood against a dead key cannot evict live entries with
 			// rows that would be rejected anyway. The active/expiry checks re-
 			// run on every request, so a cached row is never trusted blindly.
+			// SetIfGeneration drops the write if the key was revoked while this
+			// request held the row, so an in-flight request cannot renew a
+			// revoked key's TTL.
 			if lookup != "" {
-				keikey.DefaultAuthCache().Set(lookup, apiKeyObj)
+				cache.SetIfGeneration(lookup, apiKeyObj, cacheGen)
 			}
 
 			// Inject API Key info into the request context for downstream handlers/logging

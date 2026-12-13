@@ -64,3 +64,25 @@ func TestHandleExportDatabase_PasswordHeaderReachesTheRealRoute(t *testing.T) {
 		}
 	})
 }
+
+// TestHandleExportDatabase_NoStore pins that the credential-bearing backup is
+// never cacheable: without an explicit directive a shared cache may store the
+// 200 response and replay the whole database to a different caller.
+func TestHandleExportDatabase_NoStore(t *testing.T) {
+	authTestEnv(t)
+	auth.ResetLoginLimiter()
+	repo, cleanup := setupSettingsTestDB(t)
+	defer cleanup()
+	router := setupTestRouter(repo)
+	storePassword(t, repo, "correct-horse")
+	req := httptest.NewRequest(http.MethodGet, "/api/settings/database", nil)
+	req.Header.Set(passwordHeader, "correct-horse")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("export expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if cc := rec.Header().Get("Cache-Control"); !strings.Contains(cc, "no-store") {
+		t.Fatalf("Cache-Control = %q, want no-store on a credential-bearing export", cc)
+	}
+}

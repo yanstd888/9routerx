@@ -10,7 +10,11 @@ import (
 
 // StreamState holds translation state for a single SSE stream.
 type StreamState struct {
-	CreatedAt            time.Time
+	CreatedAt time.Time
+	// LastUsedAt is refreshed on every chunk. The stale-state pruner measures
+	// age from it (falling back to CreatedAt) so a long-lived stream is never
+	// pruned mid-stream.
+	LastUsedAt           time.Time
 	MessageStartSent     bool
 	MessageId            string
 	Model                string

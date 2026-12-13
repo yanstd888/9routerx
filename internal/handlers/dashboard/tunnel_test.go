@@ -276,6 +276,59 @@ func TestHandleTunnelEndpoints(t *testing.T) {
 	})
 }
 
+// TestTailscaleDisableRevokesAccess pins that disabling Tailscale actually
+// revokes what would let it come back: the stored auth key is dropped, and the
+// recorded hostname is cleared only once the funnel reset succeeded (the login
+// gate blocks that host by matching it).
+func TestTailscaleDisableRevokesAccess(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		resetErr    error
+		wantURLGone bool
+	}{
+		{name: "reset succeeded clears the hostname", wantURLGone: true},
+		{name: "reset failed keeps the hostname blockable", resetErr: errors.New("tailscale unavailable")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, cleanup := setupTestDB(t)
+			defer cleanup()
+			h := NewDashboardHandler(repo)
+			stubTailscaleHost(t, "/usr/bin/tailscale", func(_ context.Context, _ string, _ ...string) ([]byte, error) {
+				return nil, tc.resetErr
+			})
+			if err := repo.UpdateSettingsRaw(map[string]any{
+				"tailscaleEnabled": true,
+				"tailscaleAuthKey": "tskey-secret",
+				"tailscaleUrl":     "https://node.tailnet.ts.net",
+			}); err != nil {
+				t.Fatalf("seed settings: %v", err)
+			}
+			rec := httptest.NewRecorder()
+			h.HandleTailscaleDisable(rec, httptest.NewRequest(http.MethodPost, "/api/tunnel/tailscale-disable", nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rec.Code)
+			}
+			raw, err := repo.GetSettingsRaw()
+			if err != nil {
+				t.Fatalf("read settings: %v", err)
+			}
+			if key, _ := raw["tailscaleAuthKey"].(string); key != "" {
+				t.Errorf("tailscaleAuthKey = %q after disable, want it revoked", key)
+			}
+			if enabled, _ := raw["tailscaleEnabled"].(bool); enabled {
+				t.Error("tailscaleEnabled still true after disable")
+			}
+			gotURL, _ := raw["tailscaleUrl"].(string)
+			if tc.wantURLGone && gotURL != "" {
+				t.Errorf("tailscaleUrl = %q after a successful reset, want cleared", gotURL)
+			}
+			if !tc.wantURLGone && gotURL == "" {
+				t.Error("tailscaleUrl cleared although the funnel reset failed; the still-served host becomes unrecognisable")
+			}
+		})
+	}
+}
+
 // TestTunnelMutationsRequireSafetyGate pins T-7: tunnel mutations are
 // local-only upstream, and the port enforced that only on cloudflare enable.
 // A tailscale enable or an origin repair published the gateway too, so the

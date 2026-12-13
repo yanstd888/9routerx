@@ -8,8 +8,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"9routerx/proxy/internal/auth"
+	"9routerx/proxy/internal/keikey"
+	"9routerx/proxy/internal/models"
 )
 
 // A Node backup carries a key's restriction as access{restricted,allow}. The
@@ -296,5 +299,84 @@ func TestG05ImportWarnsOnIncompatibleHeaderLimit(t *testing.T) {
 	}
 	if w["length"] != float64(len(longValue)) {
 		t.Errorf("warning length = %v, want %d", w["length"], len(longValue))
+	}
+}
+
+// A database import deletes and rewrites the whole apiKeys table, so a cached
+// verification row can belong to a key the restore removed or disabled. The
+// middleware re-arms the entry's TTL on every request, so without a clear the
+// restored-away key would keep authenticating indefinitely while it is used.
+func TestImportDatabaseClearsAuthCache(t *testing.T) {
+	authTestEnv(t)
+	repo, cleanup := setupSettingsTestDB(t)
+	defer cleanup()
+	router := setupTestRouter(repo)
+	if _, err := repo.RawDB().Exec(`INSERT INTO apiKeys (id, key, name, machineId, isActive, createdAt)
+		VALUES ('live-1','sk-live','live','m1',1,'2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	const lookup = "import-restore-test-lookup"
+	keikey.DefaultAuthCache().Set(lookup, &models.APIKey{ID: "live-1"})
+	t.Cleanup(func() { keikey.DefaultAuthCache().InvalidateByID("live-1") })
+	payload := map[string]any{
+		"apiKeys": []any{map[string]any{
+			"id": "restored-1", "key": "sk-restored", "name": "restored", "isActive": true,
+		}},
+	}
+	body, _ := json.Marshal(payload)
+	req := httptest.NewRequest(http.MethodPost, "/api/settings/database", bytes.NewReader(body))
+	req.Header.Set(cliTokenHeader, auth.CLIToken())
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("import failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if _, ok := keikey.DefaultAuthCache().Get(lookup); ok {
+		t.Fatal("cached key row survived the database import, so a key the restore removed stays authenticated")
+	}
+}
+
+// A backup can predate a logout. Restoring its settings verbatim would put the
+// old revocation floor back, and the boot seed trusts it, so a token an
+// operator already killed would verify again after a restart.
+func TestImportDatabaseRestampsSessionRevocationFloor(t *testing.T) {
+	authTestEnv(t)
+	repo, cleanup := setupSettingsTestDB(t)
+	defer cleanup()
+	router := setupTestRouter(repo)
+	auth.SeedRevokedBefore(0)
+	t.Cleanup(func() { auth.SeedRevokedBefore(0) })
+
+	oldToken, err := auth.Sign(auth.Secret(), time.Now().Add(-time.Hour))
+	if err != nil {
+		t.Fatalf("sign old token: %v", err)
+	}
+	floor := auth.RevokeSessionsAt(time.Now())
+	if auth.Verify(oldToken, auth.Secret()) {
+		t.Fatal("old token should be revoked by the floor")
+	}
+	payload := map[string]any{
+		"settings": map[string]any{"sessionRevokedBefore": float64(0)},
+	}
+	body, _ := json.Marshal(payload)
+	req := httptest.NewRequest(http.MethodPost, "/api/settings/database", bytes.NewReader(body))
+	req.Header.Set(cliTokenHeader, auth.CLIToken())
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("import failed: %d %s", rec.Code, rec.Body.String())
+	}
+	raw, err := repo.GetSettingsRaw()
+	if err != nil {
+		t.Fatalf("settings: %v", err)
+	}
+	persisted, _ := raw["sessionRevokedBefore"].(float64)
+	if int64(persisted) < floor {
+		t.Fatalf("persisted floor = %v, want at least the live %d (the restored old one re-arms dead tokens)", persisted, floor)
+	}
+	// Next boot seeds from the persisted value.
+	auth.SeedRevokedBefore(int64(persisted))
+	if auth.Verify(oldToken, auth.Secret()) {
+		t.Fatal("restore revived a logged-out session after the boot seed")
 	}
 }

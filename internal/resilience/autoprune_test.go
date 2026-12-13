@@ -145,6 +145,25 @@ func TestClassifyPermanent(t *testing.T) {
 	}
 }
 
+// TestAutoPruneWindowMeasuredFromStreakStart pins that the 1-hour window is
+// measured from the first failure of the streak, not the last: failures that
+// are less than an hour apart but spread over days must not evict a connection,
+// because no 1-hour window holds the threshold.
+func TestAutoPruneWindowMeasuredFromStreakStart(t *testing.T) {
+	tr := prFixture(true, 3, false)
+	body := []byte(`{"error":"invalid api key"}`)
+	tr.Record("c1", 401, body)
+	tr.mu.Lock()
+	tr.conns["c1"].firstAt = tr.conns["c1"].firstAt.Add(-3 * time.Hour)
+	tr.mu.Unlock()
+	if tr.Record("c1", 401, body) {
+		t.Fatal("evicted although the streak began outside the 1-hour window")
+	}
+	if tr.Record("c1", 401, body) {
+		t.Fatal("evicted on a fresh streak's second failure")
+	}
+}
+
 // TestAutoPruneWindowExpiry proves the 1-hour window resets the streak.
 func TestAutoPruneWindowExpiry(t *testing.T) {
 	tr := prFixture(true, 3, false)
@@ -152,7 +171,7 @@ func TestAutoPruneWindowExpiry(t *testing.T) {
 	tr.Record("c1", 401, body)
 	tr.Record("c1", 401, body)
 	if st, ok := tr.conns["c1"]; ok {
-		st.lastAt = st.lastAt.Add(-2 * time.Hour)
+		st.firstAt = st.firstAt.Add(-2 * time.Hour)
 	}
 	if tr.Record("c1", 401, body) {
 		t.Error("should not evict after window expiry (streak restarted)")

@@ -773,9 +773,12 @@ func (h *ChatHandler) handleComboFallback(ctx context.Context, w http.ResponseWr
 	ctx = WithComboDispatch(ctx, comboName)
 	// N3: the combo's own ceiling is scored once per dispatch, before the
 	// ladder is walked — a refusal must not spend the members it refuses.
-	comboModels, blocked := h.comboBudgetGate(ctx, w, comboName, comboModels)
+	comboModels, blocked, releaseBudget := h.comboBudgetGate(ctx, w, comboName, comboModels, body)
 	if blocked {
 		return
+	}
+	if releaseBudget != nil {
+		defer releaseBudget()
 	}
 	cw := newCommittedResponseWriter(w)
 	cw.stream = isStream
@@ -1370,9 +1373,13 @@ func (h *ChatHandler) handleMessagesComboFallback(ctx context.Context, w http.Re
 	}
 	ctx = WithComboDispatch(ctx, comboName)
 	// N3: the same ceiling as the Chat Completions lane, before the ladder.
-	comboModels, blocked := h.comboBudgetGate(ctx, w, comboName, comboModels)
+	requestBody, _ := json.Marshal(translatedReq)
+	comboModels, blocked, releaseBudget := h.comboBudgetGate(ctx, w, comboName, comboModels, requestBody)
 	if blocked {
 		return
+	}
+	if releaseBudget != nil {
+		defer releaseBudget()
 	}
 	cw := newCommittedResponseWriter(w)
 	cw.stream = isStream
@@ -1941,9 +1948,12 @@ func (h *ChatHandler) handleFusion(ctx context.Context, w http.ResponseWriter, b
 	cw := newCommittedResponseWriter(w)
 	// N3: fusion spends the same members as the serial ladder, so the combo's
 	// ceiling is scored before the panel fans out.
-	comboModels, blocked := h.comboBudgetGate(ctx, cw, comboName, comboModels)
+	comboModels, blocked, releaseBudget := h.comboBudgetGate(ctx, cw, comboName, comboModels, body)
 	if blocked {
 		return
+	}
+	if releaseBudget != nil {
+		defer releaseBudget()
 	}
 	// The panel fans out to every member, so the key's model policy is
 	// applied to the panel before the strategy orders it.
