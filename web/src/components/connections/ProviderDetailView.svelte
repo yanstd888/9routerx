@@ -450,8 +450,6 @@
   // Compatible nodes (upstream CompatibleModelsSection): rows = custom models
   // + legacy aliases, both keyed by the node row id; display = node prefix.
   let modelAliases = $state<Record<string, string>>({})
-  let newCompatibleModel = $state('')
-  let isAddingCompatibleModel = $state(false)
   let isImportingCompatibleModels = $state(false)
   let isImportingLiveCatalogModels = $state(false)
   let compatibleTesting = $state<Record<string, boolean>>({})
@@ -2532,6 +2530,9 @@
       showAddCustomModelModal = false
       const modelsData = await fetchProviderModelsData(providerId, storageAlias)
       customModels = modelsData.customModels
+      if (isCompatibleNode) {
+        await refreshCompatibleModels()
+      }
       notifyCustomModelsChanged()
     } catch (err) {
       notifications.error(`Failed to add custom model: ${err instanceof Error ? err.message : String(err)}`)
@@ -2547,6 +2548,9 @@
     try {
       const modelsData = await fetchProviderModelsData(providerId, storageAlias)
       customModels = modelsData.customModels
+      if (isCompatibleNode) {
+        await refreshCompatibleModels()
+      }
       notifyCustomModelsChanged()
     } catch (err) {
       notifications.error(`Models were saved but the list could not be reloaded: ${err instanceof Error ? err.message : String(err)}`)
@@ -2646,70 +2650,6 @@
       modelAliases = aliasesData?.aliases || {}
     } catch (err) {
       console.error('Failed to refresh compatible models:', err)
-    }
-  }
-
-  // The Model ID field above is where an operator actually pastes a provider's model
-  // list, so it takes one id or a whole list. Splitting happens on the same separators
-  // the Add Model dialog uses (spaces, commas, semicolons, newlines), because "paste
-  // three ids and get one model whose id contains the spaces" is what this field did
-  // before — a row nothing can address without reproducing them exactly.
-  let newCompatibleModelsPlan = $derived(parseModelIds(newCompatibleModel, storageAlias))
-
-  async function handleAddCompatibleModel() {
-    const plan = parseModelIds(newCompatibleModel.trim(), storageAlias)
-    if (plan.ids.length === 0 || isAddingCompatibleModel) return
-    if (plan.ids.length === 1) {
-      await addOneCompatibleModel(plan.ids[0])
-      return
-    }
-    isAddingCompatibleModel = true
-    try {
-      // One request for the list, so a refused line cannot stop the ones after it, and
-      // the response says which lines landed instead of leaving it to the refresh.
-      const out = await api.saveCustomModelsBulk({
-        providerAlias: storageAlias,
-        models: plan.ids.map((id) => ({ id, type: 'llm' })),
-      })
-      newCompatibleModel = ''
-      await refreshCompatibleModels()
-      notifyCustomModelsChanged()
-      if (out.skipped.length > 0) {
-        notifications.info(
-          `Added ${out.added.length} of ${plan.ids.length}.\n\nNot added:\n` +
-            out.skipped.map((skip) => `${skip.id} — ${skip.reason}`).join('\n'),
-        )
-      }
-    } catch (err) {
-      notifications.error(err instanceof Error ? err.message : 'Failed to add models')
-      console.error('Error adding models:', err)
-    } finally {
-      isAddingCompatibleModel = false
-    }
-  }
-
-  async function addOneCompatibleModel(modelId: string) {
-    if (compatibleRows.some((r) => r.id === modelId)) {
-      notifications.success('Model already exists for this provider.')
-      return
-    }
-    isAddingCompatibleModel = true
-    try {
-      await api.saveCustomModel(`${storageAlias}|${modelId}|llm`, {
-        id: modelId,
-        providerAlias: storageAlias,
-        type: 'llm',
-      })
-      newCompatibleModel = ''
-      await refreshCompatibleModels()
-      notifyCustomModelsChanged()
-    } catch (err) {
-      // A refusal (the id cannot be an address, or it already means something else) has
-      // to reach the user, like the other import paths on this page.
-      notifications.error(err instanceof Error ? err.message : 'Failed to add model')
-      console.error('Error adding model:', err)
-    } finally {
-      isAddingCompatibleModel = false
     }
   }
 
@@ -4284,37 +4224,16 @@
            work, and hiding them behind a hover means an operator meets the
            consequence only after clicking. -->
       <div class="flex flex-col gap-2 rounded-lg border border-border-subtle bg-surface-2/40 p-2.5">
-        <div class="flex flex-wrap items-end gap-2">
-          <div class="min-w-[200px] flex-1">
-            <label for="new-compatible-model-input" class="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-text-muted/70">{t('Model ID')}</label>
-            <input
-              id="new-compatible-model-input"
-              type="text"
-              bind:value={newCompatibleModel}
-              onkeydown={(e) => { if (e.key === 'Enter') handleAddCompatibleModel() }}
-              placeholder={isAnthropicCompatibleNode ? 'claude-3-opus-20240229' : 'gpt-4o — paste a list for several'}
-              class="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-text-main placeholder:text-text-muted focus:outline-none focus:border-primary"
-            />
-            {#if newCompatibleModelsPlan.ids.length > 1 || newCompatibleModelsPlan.invalid.length > 0}
-              <p class="mt-1 text-xs text-text-muted">
-                {newCompatibleModelsPlan.ids.length} id{newCompatibleModelsPlan.ids.length === 1 ? '' : 's'} to add
-                {#if newCompatibleModelsPlan.duplicates.length > 0}
-                  · {newCompatibleModelsPlan.duplicates.length} repeated
-                {/if}
-                {#if newCompatibleModelsPlan.invalid.length > 0}
-                  · {newCompatibleModelsPlan.invalid.length} rejected (no slash, pipe or quotes in an id)
-                {/if}
-              </p>
-            {/if}
-          </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <!-- Same add surface as a registered provider: the shared modal
+               carries Capabilities, Thinking and Token limits, and its paste
+               path goes through the same bulk endpoint this section uses. -->
           <button
             type="button"
-            onclick={handleAddCompatibleModel}
-            disabled={!newCompatibleModel.trim() || isAddingCompatibleModel}
-            class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] bg-brand-500 px-3 text-xs font-semibold text-white shadow-sm transition-[color,background-color,border-color,transform] duration-150 ease-out hover:bg-brand-600 active:scale-[0.97] disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+            onclick={() => (showAddCustomModelModal = true)}
+            class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-dashed border-primary/40 px-3 text-xs font-medium text-primary transition-colors hover:border-primary hover:bg-primary/5 cursor-pointer"
           >
-            <span class="material-symbols-outlined text-[16px]">add</span>
-            {isAddingCompatibleModel ? 'Adding...' : 'Add'}
+            <span class="material-symbols-outlined text-[16px]">add</span>{t('Add Model')}
           </button>
         </div>
         <div class="flex flex-wrap items-center gap-2">
@@ -4344,7 +4263,7 @@
             class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-border bg-surface-2 px-3 text-xs font-medium text-text-main transition-colors hover:bg-surface-3 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
           >
             <span class="material-symbols-outlined text-[16px]">{compatibleTestAllRunning ? 'progress_activity' : 'science'}</span>
-            {compatibleTestAllRunning ? `Testing ${compatibleTestSummary.total}/${compatibleRows.length}...` : 'Test all models'}
+            {compatibleTestAllRunning ? `Checking ${compatibleTestSummary.total}/${compatibleRows.length}...` : `Check All Models (${compatibleRows.length})`}
           </button>
           <button
             type="button"
@@ -5419,8 +5338,8 @@
   />
 {/if}
 
-<!-- 5. Add Custom Model Modal -->
-{#if !isCompatibleNode}
+<!-- 5. Add Custom Model Modal (both registered providers and compatible nodes:
+     one add surface, with Capabilities, Thinking and Token limits) -->
 <AddCustomModelModal
   isOpen={showAddCustomModelModal}
   providerAlias={storageAlias}
@@ -5428,7 +5347,6 @@
   onSave={submitAddCustomModel}
   onBulkSaved={handleBulkModelsSaved}
 />
-{/if}
 
 <!-- 5a. Per-provider header overrides (upstream CustomConfigCard parity) -->
 <ProviderHeaderOverridesModal
