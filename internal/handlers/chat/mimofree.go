@@ -133,7 +133,7 @@ func (h *ChatHandler) MimoFreeChat(ctx context.Context, w http.ResponseWriter, b
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		errBody, _ := io.ReadAll(resp.Body)
+		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes))
 		return &upstreamError{StatusCode: resp.StatusCode, Body: errBody}
 	}
 
@@ -186,10 +186,17 @@ func getMimoJWT(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("bootstrap status: %d", resp.StatusCode)
 	}
 
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("bootstrap read: %w", err)
+	}
+	if int64(len(raw)) > constants.MaxUpstreamBodyBytes {
+		return "", fmt.Errorf("bootstrap body exceeds %d bytes", constants.MaxUpstreamBodyBytes)
+	}
 	var result struct {
 		JWT string `json:"jwt"`
 	}
-	if err := json.UnmarshalRead(resp.Body, &result); err != nil {
+	if err := json.Unmarshal(raw, &result); err != nil {
 		return "", fmt.Errorf("bootstrap decode: %w", err)
 	}
 	if result.JWT == "" {

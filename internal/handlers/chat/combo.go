@@ -780,7 +780,10 @@ func (h *ChatHandler) handleComboFallback(ctx context.Context, w http.ResponseWr
 	cw := newCommittedResponseWriter(w)
 	cw.stream = isStream
 	cw.responsesClient = translator.IsResponsesClient(ctx)
-	h.handleComboFallbackWithVisited(ctx, cw, body, comboModels, strategy, isStream, translateResponse, comboName, stickyLimit, nil, true, adapterModels...)
+	// One shared dispatch budget for the whole request: a fallback graph that
+	// branches (or shares descendants) must not re-run the ladder per path.
+	fallbackBudget := maxFallbackAttempts
+	h.handleComboFallbackWithVisited(ctx, cw, body, comboModels, strategy, isStream, translateResponse, comboName, stickyLimit, nil, &fallbackBudget, true, adapterModels...)
 }
 
 // routeComboModels is the single strategy dispatcher for both the chat and
@@ -821,7 +824,7 @@ func (h *ChatHandler) routeComboModels(ctx context.Context, body []byte, comboMo
 	return ctx, ordered
 }
 
-func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *committedResponseWriter, body []byte, comboModels []string, strategy string, isStream bool, translateResponse bool, comboName string, stickyLimit int, visited map[string]bool, isRoot bool, adapterModels ...string) {
+func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *committedResponseWriter, body []byte, comboModels []string, strategy string, isStream bool, translateResponse bool, comboName string, stickyLimit int, visited map[string]bool, fallbackBudget *int, isRoot bool, adapterModels ...string) {
 	var lastErr *upstreamError
 	var retry passRetry
 	responseTimeout, timeoutGrace := h.comboTimeoutPolicy(comboName)
@@ -1309,9 +1312,13 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 				if cw.IsCommitted() {
 					return
 				}
+				if *fallbackBudget <= 0 {
+					break
+				}
+				*fallbackBudget--
 				clearRouteHeaders(cw)
 
-				h.handleComboFallbackWithVisited(ctx, cw, body, flattened, strat, isStream, translateResponse, fbComboName, sticky, nextVisited, false, adapterModels...)
+				h.handleComboFallbackWithVisited(ctx, cw, body, flattened, strat, isStream, translateResponse, fbComboName, sticky, nextVisited, fallbackBudget, false, adapterModels...)
 				if cw.IsCommitted() {
 					return
 				}
@@ -1362,10 +1369,11 @@ func (h *ChatHandler) handleMessagesComboFallback(ctx context.Context, w http.Re
 	cw := newCommittedResponseWriter(w)
 	cw.stream = isStream
 	cw.responsesClient = translator.IsResponsesClient(ctx)
-	h.handleMessagesComboFallbackWithVisited(ctx, cw, translatedReq, comboModels, strategy, isStream, comboName, stickyLimit, nil, true, adapterModels...)
+	fallbackBudget := maxFallbackAttempts
+	h.handleMessagesComboFallbackWithVisited(ctx, cw, translatedReq, comboModels, strategy, isStream, comboName, stickyLimit, nil, &fallbackBudget, true, adapterModels...)
 }
 
-func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context, cw *committedResponseWriter, translatedReq map[string]any, comboModels []string, strategy string, isStream bool, comboName string, stickyLimit int, visited map[string]bool, isRoot bool, adapterModels ...string) {
+func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context, cw *committedResponseWriter, translatedReq map[string]any, comboModels []string, strategy string, isStream bool, comboName string, stickyLimit int, visited map[string]bool, fallbackBudget *int, isRoot bool, adapterModels ...string) {
 	var lastErr *upstreamError
 	var retry passRetry
 	responseTimeout, timeoutGrace := h.comboTimeoutPolicy(comboName)
@@ -1770,9 +1778,13 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 				if cw.IsCommitted() {
 					return
 				}
+				if *fallbackBudget <= 0 {
+					break
+				}
+				*fallbackBudget--
 				clearRouteHeaders(cw)
 
-				h.handleMessagesComboFallbackWithVisited(ctx, cw, translatedReq, flattened, strat, isStream, fbComboName, sticky, nextVisited, false, adapterModels...)
+				h.handleMessagesComboFallbackWithVisited(ctx, cw, translatedReq, flattened, strat, isStream, fbComboName, sticky, nextVisited, fallbackBudget, false, adapterModels...)
 				if cw.IsCommitted() {
 					return
 				}

@@ -13,7 +13,39 @@ func repairToolCallIDsInMap(body map[string]any) {
 	if !ok || len(msgs) == 0 {
 		return
 	}
-	var pendingToolCallIDs []string
+	// Pending ids are held in insertion order with O(1) removal: a slice of
+	// ids plus, per id, the FIFO positions of its still-pending occurrences.
+	// Scanning and splicing the slice for every tool message made a crafted
+	// 10 MB body quadratic.
+	var pending []string
+	pendingAt := make(map[string][]int)
+	removed := make([]bool, 0, len(msgs))
+	head := 0
+	addPending := func(id string) {
+		pendingAt[id] = append(pendingAt[id], len(pending))
+		pending = append(pending, id)
+		removed = append(removed, false)
+	}
+	takePending := func() (string, bool) {
+		for head < len(pending) && removed[head] {
+			head++
+		}
+		if head >= len(pending) {
+			return "", false
+		}
+		id := pending[head]
+		pendingAt[id] = pendingAt[id][1:]
+		head++
+		return id, true
+	}
+	dropPending := func(id string) {
+		q := pendingAt[id]
+		if len(q) == 0 {
+			return
+		}
+		removed[q[0]] = true
+		pendingAt[id] = q[1:]
+	}
 	toolSeq := 0
 	for i, m := range msgs {
 		msgMap, ok := m.(map[string]any)
@@ -30,7 +62,7 @@ func repairToolCallIDsInMap(body map[string]any) {
 							id = fmt.Sprintf("call_%d_%d", toolSeq, k)
 							tcMap["id"] = id
 						}
-						pendingToolCallIDs = append(pendingToolCallIDs, id)
+						addPending(id)
 					}
 				}
 				toolSeq++
@@ -38,16 +70,10 @@ func repairToolCallIDsInMap(body map[string]any) {
 		} else if role == "tool" {
 			id, _ := msgMap["tool_call_id"].(string)
 			if id != "" {
-				for idx, p := range pendingToolCallIDs {
-					if p == id {
-						pendingToolCallIDs = append(pendingToolCallIDs[:idx], pendingToolCallIDs[idx+1:]...)
-						break
-					}
-				}
+				dropPending(id)
 			} else {
-				if len(pendingToolCallIDs) > 0 {
-					msgMap["tool_call_id"] = pendingToolCallIDs[0]
-					pendingToolCallIDs = pendingToolCallIDs[1:]
+				if pendingID, ok := takePending(); ok {
+					msgMap["tool_call_id"] = pendingID
 				} else {
 					msgMap["tool_call_id"] = fmt.Sprintf("call_tool_%d", i)
 				}

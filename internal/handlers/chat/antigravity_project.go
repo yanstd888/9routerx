@@ -4,6 +4,7 @@ package chat
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -151,6 +152,24 @@ func cacheProjectMissing(connID string) {
 	log.Warn("antigravity", "no Antigravity project for this connection — onboard the account once via Antigravity IDE/CLI (antigravity.google), then re-login this connection", "conn", connID)
 }
 
+// antigravityRPCBodyLimit bounds an onboarding or quota RPC reply. These
+// replies are a few KB; the limit only stops a hostile peer from buffering an
+// unbounded body in the shared gateway process.
+const antigravityRPCBodyLimit = 1 << 20
+
+// readAntigravityBody reads r up to antigravityRPCBodyLimit and reports an
+// oversized reply as an error instead of truncating it silently.
+func readAntigravityBody(r io.Reader) ([]byte, error) {
+	body, err := io.ReadAll(io.LimitReader(r, antigravityRPCBodyLimit+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > antigravityRPCBodyLimit {
+		return nil, fmt.Errorf("antigravity RPC reply exceeds %d bytes", antigravityRPCBodyLimit)
+	}
+	return body, nil
+}
+
 // fetchAntigravityProjectID probes Google's onboarding RPCs for a projectID.
 //
 // Returns:
@@ -189,7 +208,7 @@ func fetchAntigravityProjectID(ctx context.Context, client *http.Client, accessT
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := readAntigravityBody(resp.Body)
 	if err != nil {
 		log.Error("antigravity", "loadCodeAssist read failed", "error", err)
 		return "", false, false
@@ -271,7 +290,7 @@ func onboardAntigravityUser(ctx context.Context, client *http.Client, accessToke
 			continue
 		}
 
-		body, err := io.ReadAll(resp.Body)
+		body, err := readAntigravityBody(resp.Body)
 		resp.Body.Close()
 		if err != nil {
 			log.Error("antigravity", "onboardUser read failed", "error", err)

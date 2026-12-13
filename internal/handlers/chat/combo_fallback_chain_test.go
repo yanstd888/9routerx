@@ -4,9 +4,11 @@ package chat
 import (
 	"9routerx/proxy/internal/resilience"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"9routerx/proxy/internal/db"
@@ -211,5 +213,65 @@ func TestComboFallbackChain_MultiFallback_A_to_B_to_C(t *testing.T) {
 	}
 	if comboHeader := rec.Header().Get("x-9router-combo"); comboHeader != "combo-c" {
 		t.Errorf("expected x-9router-combo header to be combo-c, got %q", comboHeader)
+	}
+}
+
+// A branching fallback graph must not re-run the whole ladder once per path:
+// the request carries one dispatch budget. Without it, a depth-3 binary tree
+// dispatches 15 combos (1+2+4+8) for a single client request.
+func TestComboFallbackDispatchBudget(t *testing.T) {
+	resilience.ResetModelLockouts()
+	var hits atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusTooManyRequests)
+		w.Write([]byte(`{"error":{"message":"mock rate limited","type":"rate_limit_error","code":429}}`))
+	}))
+	defer server.Close()
+
+	database, cleanup := setupChatTestDB(t)
+	t.Cleanup(cleanup)
+	database.Exec(`DELETE FROM providerConnections`)
+	database.Exec(`DELETE FROM combos`)
+	data, _ := json.Marshal(map[string]any{"apiKey": "sk-mock", "baseUrl": server.URL})
+	database.Exec(`INSERT INTO providerConnections (id, provider, authType, name, priority, isActive, data, createdAt, updatedAt) VALUES ('conn-cap', 'openai', 'apikey', 'cap', 0, 1, ?, '2026-07-18T00:00:00Z', '2026-07-18T00:00:00Z')`, string(data))
+	repo := db.NewRepo(database)
+
+	levels := [][]string{
+		{"cap-root"},
+		{"cap-a", "cap-b"},
+		{"cap-aa", "cap-ab", "cap-ba", "cap-bb"},
+		{"cap-aaa", "cap-aab", "cap-aba", "cap-abb", "cap-baa", "cap-bab", "cap-bba", "cap-bbb"},
+	}
+	childOf := func(level, pos int) []string {
+		if level+1 >= len(levels) {
+			return nil
+		}
+		next := levels[level+1]
+		return []string{next[2*pos], next[2*pos+1]}
+	}
+	id := 0
+	for level, names := range levels {
+		for pos, name := range names {
+			models, _ := json.Marshal([]string{"openai/mock-" + name})
+			if err := repo.CreateCombo(fmt.Sprintf("cb-cap-%d", id), name, "", string(models), "fallback"); err != nil {
+				t.Fatalf("create combo %s: %v", name, err)
+			}
+			id++
+			if children := childOf(level, pos); len(children) > 0 {
+				if err := repo.SetComboStrategy(name, db.ComboStrategy{Strategy: "fallback", FallbackCombos: children}); err != nil {
+					t.Fatalf("set fallback %s: %v", name, err)
+				}
+			}
+		}
+	}
+
+	h := NewChatHandler(repo)
+	req := httptest.NewRequest(http.MethodPost, "/chat/completions", strings.NewReader(`{"model":"cap-root","messages":[{"role":"user","content":"hi"}],"stream":false}`))
+	rec := httptest.NewRecorder()
+	h.HandleChatCompletions(rec, req)
+
+	if got := hits.Load(); got > int64(maxFallbackAttempts)+1 {
+		t.Fatalf("one request dispatched %d combo ladders, want at most %d", got, maxFallbackAttempts+1)
 	}
 }

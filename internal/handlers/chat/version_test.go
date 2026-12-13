@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"9routerx/proxy/internal/db"
@@ -184,5 +185,40 @@ func TestHandleChangelog(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "Changelog") {
 		t.Errorf("expected response to contain 'Changelog', got: %s", rec.Body.String())
+	}
+}
+
+// The public version endpoint must not dial the release channel per request:
+// it shares the updater's cached, single-flight answer. The second call must
+// not reach the server again, whichever answer the cache already held.
+func TestHandleCheckUpdate_SharesUpdaterCache(t *testing.T) {
+	var hits atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		json.MarshalWrite(w, map[string]any{
+			"latestVersion": "9.9.9",
+			"downloadUrl":   "https://example.com/download",
+			"sha256":        strings.Repeat("ab", 32),
+		})
+	}))
+	defer server.Close()
+	previousURL := updater.DefaultUpdateURL
+	updater.DefaultUpdateURL = server.URL
+	t.Cleanup(func() { updater.DefaultUpdateURL = previousURL })
+
+	handler := NewChatHandler(nil, nil)
+	call := func() {
+		rec := httptest.NewRecorder()
+		handler.HandleCheckUpdate(rec, httptest.NewRequest("GET", "/api/version/check", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d", rec.Code)
+		}
+	}
+	call()
+	first := hits.Load()
+	call()
+	if second := hits.Load(); second != first {
+		t.Fatalf("second request dialed the release channel again: %d -> %d hits", first, second)
 	}
 }

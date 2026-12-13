@@ -261,3 +261,29 @@ func TestWriteToolLoopBreak(t *testing.T) {
 func contains(s, sub string) bool {
 	return strings.Contains(s, sub)
 }
+
+// An upstream index that is sparse or negative must not spin Signature():
+// the loop walks the accumulated map's keys, not a counter from zero.
+func TestToolLoopStreamAccSparseNegativeIndex(t *testing.T) {
+	var acc toolLoopStreamAcc
+	acc.armed = true
+	acc.Feed([]byte(`{"choices":[{"delta":{"tool_calls":[{"index":2,"function":{"name":"b","arguments":"{}"}}]}}]}`))
+	acc.Feed([]byte(`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"a","arguments":"{}"}}]}}]}`))
+	acc.Feed([]byte(`{"choices":[{"delta":{"tool_calls":[{"index":-1,"function":{"name":"neg","arguments":"{}"}}]}}]}`))
+
+	done := make(chan string, 1)
+	go func() { done <- acc.Signature() }()
+	select {
+	case got := <-done:
+		want := toolLoopSignature([]map[string]any{
+			{"function": map[string]any{"name": "neg", "arguments": "{}"}},
+			{"function": map[string]any{"name": "a", "arguments": "{}"}},
+			{"function": map[string]any{"name": "b", "arguments": "{}"}},
+		})
+		if got != want {
+			t.Errorf("signature %q, want %q (index order)", got, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Signature did not return for a sparse/negative tool-call index")
+	}
+}

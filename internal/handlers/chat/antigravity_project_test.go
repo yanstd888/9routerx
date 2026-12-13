@@ -2,6 +2,7 @@
 package chat
 
 import (
+	"bytes"
 	"context"
 	json "encoding/json/v2"
 	"io"
@@ -326,4 +327,35 @@ func TestEvictProjectNoCache(t *testing.T) {
 		t.Error("unrelated connection's verdict was evicted")
 	}
 	projectNoCache.Delete("keep-conn")
+}
+
+type countingReadCloser struct {
+	r io.Reader
+	n *int64
+}
+
+func (c countingReadCloser) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	*c.n += int64(n)
+	return n, err
+}
+
+func (c countingReadCloser) Close() error { return nil }
+
+// An upstream reply is read through a bound, not buffered whole: even a peer
+// that sends far more than the RPC limit cannot make the gateway hold it.
+func TestFetchAntigravityProjectIDBoundsReplyRead(t *testing.T) {
+	var read int64
+	payload := bytes.Repeat([]byte("a"), 4<<20)
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       countingReadCloser{r: bytes.NewReader(payload), n: &read},
+		}, nil
+	})}
+	FetchAntigravityProjectID(context.Background(), client, "token", nil)
+	if read >= int64(len(payload)) {
+		t.Fatalf("read the whole %d-byte reply, want a bounded read", len(payload))
+	}
 }

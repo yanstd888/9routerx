@@ -388,7 +388,11 @@ func RefreshAntigravityQuota(ctx context.Context, client *http.Client, connectio
 		} `json:"models"`
 	}
 
-	if err := json.UnmarshalRead(resp.Body, &data); err != nil {
+	raw, err := readAntigravityBody(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("decode quota response: %w", err)
+	}
+	if err := json.Unmarshal(raw, &data); err != nil {
 		return nil, fmt.Errorf("decode quota response: %w", err)
 	}
 

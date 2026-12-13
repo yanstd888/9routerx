@@ -8,6 +8,7 @@ import (
 	json "encoding/json/v2"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -270,12 +271,17 @@ func (a *toolLoopStreamAcc) Signature() string {
 	if len(a.toolCallIdx) == 0 {
 		return ""
 	}
-	calls := make([]map[string]any, 0, len(a.toolCallIdx))
-	for idx := 0; len(calls) < len(a.toolCallIdx); idx++ {
-		entry, ok := a.toolCallIdx[idx]
-		if !ok {
-			continue
-		}
+	// Walk the map's own keys, sorted, instead of counting from zero: an
+	// upstream index may be sparse or negative, and a counter can never
+	// reach a negative key.
+	indexes := make([]int, 0, len(a.toolCallIdx))
+	for idx := range a.toolCallIdx {
+		indexes = append(indexes, idx)
+	}
+	sort.Ints(indexes)
+	calls := make([]map[string]any, 0, len(indexes))
+	for _, idx := range indexes {
+		entry := a.toolCallIdx[idx]
 		calls = append(calls, map[string]any{
 			"function": map[string]any{"name": entry.name, "arguments": entry.args.String()},
 		})

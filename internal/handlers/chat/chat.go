@@ -676,14 +676,13 @@ func (h *ChatHandler) HandleToggleAutoUpdate(w http.ResponseWriter, r *http.Requ
 	})
 }
 
-// HandleCheckUpdate fetches fresh update info from remote release server.
+// HandleCheckUpdate serves update info for the public version endpoint.
+// It goes through EnsureFreshCheck so a request never dials the release
+// channel on its own: the answer comes from the cache, concurrent requests
+// collapse into one fetch, and a fetch is bounded by FetchTimeout.
 func (h *ChatHandler) HandleCheckUpdate(w http.ResponseWriter, r *http.Request) {
-	info, err := updater.CheckUpdate(r.Context())
-	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadGateway, fmt.Sprintf("check update failed: %v", err))
-		return
-	}
-	handlerutil.WriteJSON(w, http.StatusOK, info)
+	outcome := updater.EnsureFreshCheck(r.Context(), "public")
+	handlerutil.WriteJSON(w, http.StatusOK, outcome.Info)
 }
 
 // HandleTriggerUpdate performs immediate self-updating if an update is available and restarts gracefully.
