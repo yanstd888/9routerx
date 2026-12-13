@@ -41,23 +41,25 @@ const (
 // column distinguishes the caller — the same shape the security log uses.
 const auditActor = "dashboard"
 
-// auditWriteTimeout bounds one audit insert. The write is detached from the
-// request on purpose: a slow or wedged SQLite write must never be visible to
-// the operator whose action it trails.
+// auditWriteTimeout bounds one audit insert.
 const auditWriteTimeout = 10 * time.Second
 
 // recordAudit trails one dashboard mutation into the compliance audit log
-// (FASE 10.6) and returns immediately.
+// (FASE 10.6).
 //
 // It is called write-ahead — before the mutation it describes — so a failed
-// action still has a trace. The insert runs in its own goroutine with its own
-// 10s timeout, NOT under r.Context(): the request context is cancelled the
-// moment the handler returns, and an audit entry that dies with the request is
-// an audit entry that mostly does not exist. A failed insert is therefore not
-// reportable either; it is dropped, because an audit gap must never fail the
-// operator action it trails. before/after are marshalled to the entry's
+// action still has a trace. The insert uses its own timeout, NOT r.Context():
+// the request context is cancelled the moment the handler returns, and an
+// audit entry that dies with the request is an audit entry that mostly does
+// not exist. A failed insert is dropped, because an audit gap must never fail
+// the operator action it trails. before/after are marshalled to the entry's
 // beforeJSON/afterJSON; nil marshals to "" (pass nil for before on creates and
 // for after on deletes).
+//
+// The write is synchronous: it used to run in its own goroutine, and that
+// goroutine raced the mutation's own SQLite write (the integration suite saw
+// SQLITE_BUSY on a quota reset). The insert is one local row write with a
+// bounded timeout, so the latency it adds is bounded too.
 //
 // Callers must only pass non-secret summaries: the log is read back through
 // the dashboard, so a key or a webhook URL in a payload does not belong here.
@@ -73,14 +75,12 @@ func (h *DashboardHandler) recordAudit(r *http.Request, action, target string, b
 		AfterJSON:  auditJSON(after),
 		IP:         auth.LoginClientIP(r),
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), auditWriteTimeout)
-		defer cancel()
-		// The chained insert reads the previous entry's hash, so every audit
-		// write is bound to its predecessor. The goroutine still drops errors:
-		// an audit gap must never fail the mutation it trails.
-		_ = h.Repo.RecordAuditChainEntry(ctx, entry)
-	}()
+	ctx, cancel := context.WithTimeout(context.Background(), auditWriteTimeout)
+	defer cancel()
+	// The chained insert reads the previous entry's hash, so every audit
+	// write is bound to its predecessor. Errors are dropped: an audit gap must
+	// never fail the mutation it trails.
+	_ = h.Repo.RecordAuditChainEntry(ctx, entry)
 }
 
 // auditJSON marshals an audit payload, mapping nil (and anything that will not

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 )
 
@@ -53,27 +54,46 @@ func EnsureAuditChainColumns(db *sql.DB) error {
 	return nil
 }
 
+// auditChainWriteMu serializes the read-previous-hash / insert pair inside the
+// process. Without it two concurrent audit writes can both read the same
+// predecessor and insert siblings, forking the chain that VerifyAuditChain
+// expects to be linear; the transaction alone would not order them because
+// SQLite's default transaction starts deferred.
+var auditChainWriteMu sync.Mutex
+
 // RecordAuditChainEntry writes one audit entry with its chain hash, reading
 // the previous entry's hash to maintain the chain.
 func (r *Repo) RecordAuditChainEntry(ctx context.Context, entry AuditLogEntry) error {
 	if entry.Timestamp == "" {
 		entry.Timestamp = auditClock().Format(time.RFC3339Nano)
 	}
+	auditChainWriteMu.Lock()
+	defer auditChainWriteMu.Unlock()
+	// One transaction for the read and the insert: a hash computed from a row
+	// another writer replaces in between would link to nothing.
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("audit chain: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
 	// Read the previous hash.
 	var prevHash string
-	row := r.db.QueryRowContext(ctx,
+	row := tx.QueryRowContext(ctx,
 		`SELECT entryHash FROM auditLog ORDER BY id DESC LIMIT 1`)
 	if err := row.Scan(&prevHash); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("audit chain: read prev: %w", err)
 	}
 	entryHash := auditChainHash(prevHash, entry.Timestamp, entry.Actor, entry.Action, entry.Target, entry.IP)
-	if _, err := r.db.ExecContext(ctx,
+	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO auditLog (timestamp, actor, action, target, beforeJSON, afterJSON, ip, prevHash, entryHash)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		entry.Timestamp, entry.Actor, entry.Action, entry.Target,
 		entry.BeforeJSON, entry.AfterJSON, entry.IP, prevHash, entryHash,
 	); err != nil {
 		return fmt.Errorf("audit chain: insert: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("audit chain: commit: %w", err)
 	}
 	return nil
 }

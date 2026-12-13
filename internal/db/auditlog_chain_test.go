@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
+	"sync"
 	"testing"
 )
 
@@ -72,6 +74,47 @@ func TestAuditChainTamperDetection(t *testing.T) {
 	}
 	if status.BrokenID == 0 {
 		t.Error("broken location not reported")
+	}
+}
+
+// TestAuditChainConcurrentWritesStayLinear pins the chain under concurrency:
+// each entry hashes its predecessor, so two writers that read the same
+// predecessor both link to it and fork the chain VerifyAuditChain expects to be
+// one line. The read and the insert are serialized, so every entry has exactly
+// one successor and every row is written.
+func TestAuditChainConcurrentWritesStayLinear(t *testing.T) {
+	repo := openEphemeralSchemaDB(t)
+	if err := EnsureAdditiveColumns(repo.RawDB()); err != nil {
+		t.Fatalf("ensure columns: %v", err)
+	}
+	ctx := context.Background()
+	if _, err := repo.RawDB().Exec(`DELETE FROM auditLog`); err != nil {
+		t.Fatal(err)
+	}
+	const writers, perWriter = 8, 5
+	var wg sync.WaitGroup
+	for w := 0; w < writers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for i := 0; i < perWriter; i++ {
+				entry := AuditLogEntry{Actor: "test", Action: "write", Target: fmt.Sprintf("w%d-%d", w, i)}
+				if err := repo.RecordAuditChainEntry(ctx, entry); err != nil {
+					t.Errorf("writer %d entry %d: %v", w, i, err)
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+	status, err := repo.VerifyAuditChain(ctx)
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if !status.Intact {
+		t.Fatalf("chain forked or broken at %s (id %d)", status.BrokenAt, status.BrokenID)
+	}
+	if status.Total != writers*perWriter {
+		t.Fatalf("total = %d, want %d", status.Total, writers*perWriter)
 	}
 }
 
