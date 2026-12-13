@@ -32,6 +32,7 @@
   } from '../../lib/oauth-handoff'
   import { getModelsByProviderId, PROVIDER_ID_TO_ALIAS } from '../../lib/models'
   import {
+    DEFAULT_STICKY_LIMIT,
     isConnectionRoundRobin,
     stickyLimitOf,
     withConnectionRotation,
@@ -462,10 +463,8 @@
 
   // Settings & Strategies
   let settings = $state<Settings | null>(null)
-  let isRoundRobin = $state(false)
-  // Upstream defaults the connection round-robin sticky limit to 3
-  // (auth.js:159); 1 would pin a single account per request.
-  let stickyLimit = $state('3')
+  let isRoundRobin = $state(true)
+  let stickyLimit = $state(String(DEFAULT_STICKY_LIMIT))
   let thinkingLevel = $state('auto')
 
   // Proxy Pools
@@ -913,7 +912,7 @@
     try {
       const [modelsData, settingsData, poolsData, aliasesData, capsData] = await Promise.all([
         fetchProviderModelsData(providerId, storageAlias),
-        api.getSettings().catch(() => ({})),
+        api.getSettings().catch((): Settings => ({})),
         api.getProxyPools().catch(() => []),
         api.getModelAliases().catch(() => ({ aliases: {} })),
         // The caps endpoint answers for compatible nodes too: a node with
@@ -962,11 +961,10 @@
         suggestedModels = []
       }
 
-      // Extract Round Robin strategy. The API returns the parsed shape
-      // (connRotateStrategy), not the raw fallbackStrategy key the toggle saves.
       const strategy = settingsData?.providerStrategies?.[providerId]
-      isRoundRobin = isConnectionRoundRobin(strategy)
-      stickyLimit = String(stickyLimitOf(strategy))
+      const legacy = isNoAuth ? undefined : strategy?.rotateStrategy
+      isRoundRobin = isConnectionRoundRobin(strategy, legacy || settingsData.fallbackStrategy)
+      stickyLimit = String(stickyLimitOf(strategy, settingsData.stickyRoundRobinLimit))
 
       // Extract Thinking Level
       const thinking = (settingsData as any)?.providerThinking?.[providerId]
@@ -1164,7 +1162,7 @@
   async function toggleRoundRobin() {
     isRoundRobin = !isRoundRobin
     if (isRoundRobin && !stickyLimit) {
-      stickyLimit = '5'
+      stickyLimit = String(DEFAULT_STICKY_LIMIT)
     }
     await saveProviderStrategy(isRoundRobin ? 'round-robin' : null, stickyLimit)
   }
@@ -3647,7 +3645,7 @@
                 min="1"
                 bind:value={stickyLimit}
                 onchange={handleStickyLimitChange}
-                placeholder="1"
+                placeholder={String(DEFAULT_STICKY_LIMIT)}
                 class="w-14 px-2 py-1 text-xs border border-border rounded-md bg-background focus:outline-none focus:border-primary"
               />
             </div>

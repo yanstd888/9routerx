@@ -159,7 +159,7 @@ func (h *MediaHandler) HandleAudioMusic(w http.ResponseWriter, r *http.Request) 
 	_, _ = w.Write(respBody)
 
 	if h.Repo != nil {
-		_ = h.Repo.UpdateConnectionLastUsed(conn.ID)
+		_ = h.Repo.RecordConnectionSuccess(conn)
 		h.ChatH.LogUsage(r.Context(), &shared.UsageLogInfo{
 			Provider:     "elevenlabs",
 			Model:        req.Model,

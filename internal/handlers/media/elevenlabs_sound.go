@@ -140,7 +140,7 @@ func (h *MediaHandler) HandleAudioSoundGeneration(w http.ResponseWriter, r *http
 		log.Warn("media", "copy sound-generation response failed", "error", err)
 	}
 
-	_ = h.Repo.UpdateConnectionLastUsed(conn.ID)
+	_ = h.Repo.RecordConnectionSuccess(conn)
 	latencyMs := time.Since(start).Milliseconds()
 	logInfo := &shared.UsageLogInfo{
 		Provider:     provider,

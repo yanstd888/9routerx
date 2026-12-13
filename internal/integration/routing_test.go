@@ -9,6 +9,51 @@ import (
 	"testing"
 )
 
+// A model access check, prefix lookup and successful response all belong to
+// one request. Only one of them should advance the five-request window.
+func TestDefaultAccountRotation(t *testing.T) {
+	for _, tt := range []struct {
+		name, provider, prefix, path string
+	}{
+		{"built-in chat", "deepseek", "ds", "/v1/chat/completions"},
+		{"custom chat", "openai-compatible-chat-test", "custom", "/v1/chat/completions"},
+		{"built-in embeddings", "openai", "openai", "/v1/embeddings"},
+		{"custom embeddings", "openai-compatible-chat-test", "custom", "/v1/embeddings"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			env := newEnv(t)
+			if tt.prefix == "custom" {
+				if _, err := env.Repo.CreateProviderNode(tt.provider, "openai-compatible", "Custom",
+					`{"prefix":"custom","apiType":"openai-compatible"}`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			model := tt.prefix + "/demo"
+			body := ChatBody(model, false)
+			respond := chatCompletionResponder()
+			if tt.path == "/v1/embeddings" {
+				body = map[string]any{"model": model, "input": "hello"}
+				respond = JSONResponder(http.StatusOK, `{"object":"list","data":[]}`)
+			}
+			up := env.NewUpstream(t, respond)
+			env.AddConnectionWithPriority(t, "first", tt.provider, "First", up, "sk-a", 1)
+			env.AddConnectionWithPriority(t, "second", tt.provider, "Second", up, "sk-b", 2)
+			const want = "aaaaabbbbba"
+			var got strings.Builder
+			for i := range len(want) {
+				res := env.Post(t, tt.path, body)
+				if res.Status != http.StatusOK || up.Count() != i+1 {
+					t.Fatalf("request %d returned %d, upstream calls %d, body %s", i+1, res.Status, up.Count(), truncate(res.Body))
+				}
+				got.WriteString(strings.TrimPrefix(up.Last(t).Header.Get("Authorization"), "Bearer sk-"))
+			}
+			if got.String() != want {
+				t.Errorf("accounts = %q, want %q", got.String(), want)
+			}
+		})
+	}
+}
+
 // TestRetryableUpstreamErrorRotatesAccount pins the account-rotation contract
 // on the single-model path: a 429 is a quota problem, not a request problem,
 // so the gateway must lock that connection and try the next one instead of

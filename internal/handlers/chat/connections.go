@@ -186,57 +186,39 @@ func providerStrategyKeys(provider string) []string {
 // to `rotateStrategy` and account rotation to `fallbackStrategy`, and both land
 // in the same stored entry. Reading RotateStrategy there would let the operator
 // rotate pools and silently start rotating connections too, so for those
-// providers only `fallbackStrategy` is trusted. Keyed providers keep the
-// original read, where `rotateStrategy` genuinely is the connection strategy.
+// providers only `fallbackStrategy` is trusted. Keyed providers can also use
+// the legacy `rotateStrategy` when the connection toggle has no saved value.
 func connRotationStrategy(settings *db.SettingsData, provider string) db.ProviderStrategy {
 	strat := db.ProviderStrategy{}
-	hasStrat := false
 	if settings != nil && settings.ProviderStrategies != nil {
 		// Same key resolution as the proxy-pool lookup: a strategy saved from
 		// an alias-spelled dashboard URL must be found here too.
 		for _, key := range providerStrategyKeys(provider) {
 			if s, ok := settings.ProviderStrategies[key]; ok {
-				strat, hasStrat = s, true
+				strat = s
 				break
 			}
 		}
 	}
-	if providers.IsNoAuthProvider(provider) {
+	if strat.ConnRotateStrategy != "" || providers.IsNoAuthProvider(provider) {
 		strat.RotateStrategy = strat.ConnRotateStrategy
 	}
-	if settings != nil && (!hasStrat || strat.RotateStrategy == "") {
-		// The /profile select offers `sticky-round-robin`, a value upstream
-		// never stores (it is a binary fill-first | round-robin toggle there).
-		// Passed through verbatim it reached applyConnectionStrategy's default
-		// arm and did nothing: the UI claimed the strategy was active while the
-		// gateway kept DB priority order. Map it onto the `sticky` arm, which
-		// is what the select describes, and leave `failover` as priority order
-		// — that is genuinely "try in order, move on error".
-		mapped := settings.FallbackStrategy
-		if mapped == "sticky-round-robin" {
-			mapped = "sticky"
-		}
-		if mapped != "" && mapped != "fill-first" {
-			strat.RotateStrategy = mapped
-			strat.StickyLimit = settings.StickyRoundRobinLimit
-			// Upstream defaults the sticky limit to 3 (auth.js:159); a limit of
-			// 1 pins a single account for every request, which is not what an
-			// operator who never typed a value asked for. A saved value wins.
-			if strat.StickyLimit <= 0 {
-				strat.StickyLimit = defaultStickyRoundRobinLimit
-			}
+	// Inherit each field independently. Only an empty strategy inherits,
+	// so a saved fill-first keeps priority order at either level.
+	if strat.RotateStrategy == "" && settings != nil {
+		strat.RotateStrategy = settings.FallbackStrategy
+		if strat.RotateStrategy == "sticky-round-robin" {
+			strat.RotateStrategy = "sticky"
 		}
 	}
-	// Round robin is the default for every provider, including custom ones: a
-	// multi-account provider that silently serves in priority order leaves the
-	// other accounts idle. An explicit strategy still wins, including
-	// "fill-first"/"none" (the dashboard writes "fill-first" when the toggle is
-	// turned off).
 	if strat.RotateStrategy == "" {
 		strat.RotateStrategy = "round-robin"
-		if strat.StickyLimit <= 0 {
-			strat.StickyLimit = defaultStickyRoundRobinLimit
-		}
+	}
+	if strat.StickyLimit <= 0 && settings != nil {
+		strat.StickyLimit = settings.StickyRoundRobinLimit
+	}
+	if strat.StickyLimit <= 0 {
+		strat.StickyLimit = defaultStickyRoundRobinLimit
 	}
 	return strat
 }
@@ -1475,6 +1457,7 @@ func (h *ChatHandler) selectByRecency(conns []*models.ProviderConnection, sticky
 			log.Warn("connections", "persist round-robin stamp failed", "conn", conns[winner].ID, "error", err)
 		} else {
 			stamp = persisted
+			conns[winner].RotationStamped = true
 		}
 	}
 	conns[winner].LastUsedAt = &stamp

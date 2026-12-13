@@ -8,6 +8,7 @@
   import { copyToClipboard } from '../../lib/clipboard'
   import { getModelKind, getModelsByProviderId, PROVIDER_ID_TO_ALIAS } from '../../lib/models'
   import {
+    DEFAULT_STICKY_LIMIT,
     isConnectionRoundRobin,
     stickyLimitOf,
     withConnectionRotation,
@@ -67,13 +68,14 @@
   let parentPath = $derived(KIND_PATHS[kind] || `/dashboard/media-providers/${kind}`)
 
   // Strategy & Round Robin
-  let isRoundRobin = $state(false)
-  let stickyLimit = $state('5')
+  let isRoundRobin = $state(true)
+  let stickyLimit = $state(String(DEFAULT_STICKY_LIMIT))
 
   $effect(() => {
     const strategy = settings?.providerStrategies?.[provider.id]
-    isRoundRobin = isConnectionRoundRobin(strategy)
-    stickyLimit = String(stickyLimitOf(strategy))
+    const legacy = provider.noAuth ? undefined : strategy?.rotateStrategy
+    isRoundRobin = isConnectionRoundRobin(strategy, legacy || settings.fallbackStrategy)
+    stickyLimit = String(stickyLimitOf(strategy, settings.stickyRoundRobinLimit))
   })
 
   async function toggleRoundRobin() {

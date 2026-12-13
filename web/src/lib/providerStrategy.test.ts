@@ -8,6 +8,30 @@ import {
 } from './providerStrategy'
 
 describe('providerStrategy', () => {
+  it('defaults built-in and custom providers to round robin without a saved strategy', () => {
+    for (const entry of [undefined, null, {}, { proxyPoolId: 'pool' }, { fallbackStrategy: '' }, { connRotateStrategy: '' }]) {
+      expect(isConnectionRoundRobin(entry)).toBe(true)
+      expect(stickyLimitOf(entry)).toBe(5)
+    }
+  })
+
+  it('inherits the profile unless the provider has its own choice', () => {
+    expect(isConnectionRoundRobin(undefined, '')).toBe(true)
+    expect(isConnectionRoundRobin(undefined, 'fill-first')).toBe(false)
+    expect(isConnectionRoundRobin({ fallbackStrategy: '' }, 'failover')).toBe(false)
+    expect(isConnectionRoundRobin({}, 'sticky-round-robin')).toBe(true)
+    expect(isConnectionRoundRobin({ connRotateStrategy: 'none' }, 'round-robin')).toBe(false)
+    expect(isConnectionRoundRobin({ fallbackStrategy: 'round-robin' }, 'fill-first')).toBe(true)
+    expect(isConnectionRoundRobin(withConnectionRotation({}, false, 5), 'round-robin')).toBe(false)
+  })
+
+  it('resolves the provider limit before the profile limit and ignores invalid limits', () => {
+    expect(stickyLimitOf({ stickyLimit: 3 }, 7)).toBe(3)
+    expect(stickyLimitOf({ stickyRoundRobinLimit: 0 }, 7)).toBe(7)
+    expect(stickyLimitOf(undefined, 0)).toBe(5)
+    expect(withConnectionRotation({}, true, '').stickyLimit).toBe(5)
+  })
+
   it('reads round robin from the parsed and the raw shape', () => {
     expect(isConnectionRoundRobin({ connRotateStrategy: 'round-robin' })).toBe(true)
     expect(isConnectionRoundRobin({ fallbackStrategy: 'round-robin' })).toBe(true)
