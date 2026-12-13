@@ -220,6 +220,16 @@ func (h *DashboardHandler) HandlePostAutoBackup(w http.ResponseWriter, r *http.R
 	action := strings.ToLower(strings.TrimSpace(req.Action))
 	cfg, _ := h.Repo.GetAutoBackupConfig(ctx)
 
+	// Restore and delete replace or destroy the database and its snapshots,
+	// so they carry the same re-typed-password step-up the import route
+	// demands (or the local CLI token).
+	if action == "restore" || action == "delete" {
+		if !trustedRequest(r) && !h.stepUpPasswordAccepted(r, r.Header.Get(passwordHeader)) {
+			writePlainError(w, http.StatusUnauthorized, "Invalid password")
+			return
+		}
+	}
+
 	switch action {
 	case "backup":
 		res, err := bm.CreateBackup(ctx, h.ExportDatabaseJSON)

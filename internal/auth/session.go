@@ -353,19 +353,7 @@ const maxLoginBuckets = 5000
 func RecordLoginFail(ip string) int {
 	loginMu.Lock()
 	defer loginMu.Unlock()
-	e := loginEntryLocked(ip)
-	if e == nil {
-		if len(loginAttempts) >= maxLoginBuckets {
-			// Evict buckets silent for a full window; if still full (active
-			// distributed scan), drop the oldest lastFail to stay bounded.
-			sweepLoginBucketsLocked()
-			if len(loginAttempts) >= maxLoginBuckets {
-				evictOldestLoginBucketLocked()
-			}
-		}
-		e = &loginAttempt{}
-		loginAttempts[ip] = e
-	}
+	e := loginEntryForWriteLocked(ip)
 	e.fails++
 	e.lastFail = time.Now()
 	if e.fails >= maxLoginFailsBeforeLock {
@@ -373,6 +361,46 @@ func RecordLoginFail(ip string) int {
 		e.lockUntil = time.Now().Add(step)
 		e.lockLevel++
 		e.fails = 0
+	}
+	return max(maxLoginFailsBeforeLock-e.fails, 0)
+}
+
+// ReserveLoginAttempt atomically checks the lockout and counts one attempt
+// against the bucket BEFORE the password is verified. Checking and recording
+// after bcrypt left a window: a parallel burst all passed the check before the
+// first failure landed, so N guesses ran where the limiter intends five. The
+// request that reaches the threshold still verifies (it returns false), which
+// keeps the sequential behavior where the fifth failure is the one answered
+// with 429.
+func ReserveLoginAttempt(ip string) (locked bool, retryAfter int) {
+	loginMu.Lock()
+	defer loginMu.Unlock()
+	e := loginEntryLocked(ip)
+	if e != nil && !e.lockUntil.IsZero() {
+		if remaining := time.Until(e.lockUntil); remaining > 0 {
+			return true, int(math.Ceil(remaining.Seconds()))
+		}
+	}
+	e = loginEntryForWriteLocked(ip)
+	e.fails++
+	e.lastFail = time.Now()
+	if e.fails >= maxLoginFailsBeforeLock {
+		step := loginLockSteps[min(e.lockLevel, len(loginLockSteps)-1)]
+		e.lockUntil = time.Now().Add(step)
+		e.lockLevel++
+		e.fails = 0
+	}
+	return false, 0
+}
+
+// LoginAttemptsLeft reports the attempts left before the next lockout without
+// changing the bucket.
+func LoginAttemptsLeft(ip string) int {
+	loginMu.Lock()
+	defer loginMu.Unlock()
+	e := loginEntryLocked(ip)
+	if e == nil {
+		return maxLoginFailsBeforeLock
 	}
 	return max(maxLoginFailsBeforeLock-e.fails, 0)
 }
@@ -432,6 +460,25 @@ func loginEntryLocked(ip string) *loginAttempt {
 		delete(loginAttempts, ip)
 		return nil
 	}
+	return e
+}
+
+// loginEntryForWriteLocked returns the bucket to record against, creating it
+// within the cap. Caller must hold loginMu.
+func loginEntryForWriteLocked(ip string) *loginAttempt {
+	if e := loginEntryLocked(ip); e != nil {
+		return e
+	}
+	if len(loginAttempts) >= maxLoginBuckets {
+		// Evict buckets silent for a full window; if still full (active
+		// distributed scan), drop the oldest lastFail to stay bounded.
+		sweepLoginBucketsLocked()
+		if len(loginAttempts) >= maxLoginBuckets {
+			evictOldestLoginBucketLocked()
+		}
+	}
+	e := &loginAttempt{}
+	loginAttempts[ip] = e
 	return e
 }
 

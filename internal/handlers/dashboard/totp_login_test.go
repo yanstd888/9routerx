@@ -174,3 +174,36 @@ func TestHandleAuthLoginTOTP_BackupCodeBurnsOnUse(t *testing.T) {
 	}
 	requireNoSession(t, replay)
 }
+
+// TestHandleAuthLoginTOTP_CodeIsSingleUse pins the one-time property of a TOTP
+// code: a code that already minted a session must not mint another inside its
+// skew window (X-3d4e4756db).
+func TestHandleAuthLoginTOTP_CodeIsSingleUse(t *testing.T) {
+	authTestEnv(t)
+	auth.ResetLoginLimiter()
+	secret, _, err := auth.GenerateTOTPSecret("dashboard-owner", "9RouterX")
+	if err != nil {
+		t.Fatalf("generate secret: %v", err)
+	}
+	enableTOTPForTest(t, secret, nil)
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	storePassword(t, repo, "s3cret-pass")
+	h := NewDashboardHandler(repo)
+
+	code, err := totp.GenerateCode(secret, time.Now())
+	if err != nil {
+		t.Fatalf("generate code: %v", err)
+	}
+	first := totpLoginRequest(t, h, "/api/auth/login/totp", "s3cret-pass", code)
+	if first.Code != http.StatusOK {
+		t.Fatalf("expected 200 for the first use, got %d: %s", first.Code, first.Body.String())
+	}
+
+	auth.ResetLoginLimiter()
+	replay := totpLoginRequest(t, h, "/api/auth/login/totp", "s3cret-pass", code)
+	if replay.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on replay, got %d: %s", replay.Code, replay.Body.String())
+	}
+	requireNoSession(t, replay)
+}

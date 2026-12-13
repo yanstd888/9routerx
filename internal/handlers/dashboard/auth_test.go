@@ -252,46 +252,36 @@ func TestHandleAuthLogin_RemoteDefaultPasswordMustChange(t *testing.T) {
 	}
 }
 
-func TestHandleAuthLogin_RemoteDefaultPasswordRotation(t *testing.T) {
+// A remote caller on the well-known default password must not rotate it and
+// walk away with a session (F-8db4d4d2cc): the remote fresh-install guard
+// gates the newPassword path too. The local operator keeps the rotation path
+// in TestLogin_LocalDefaultPasswordRotationStillWorks.
+func TestHandleAuthLogin_RemoteDefaultPasswordRotationRefused(t *testing.T) {
 	authTestEnv(t)
 	auth.ResetLoginLimiter()
 	repo, cleanup := setupTestDB(t)
 	defer cleanup()
 	h := NewDashboardHandler(repo)
 
-	// Remote request supplying newPassword alongside default password rotates and succeeds
 	body := `{"password":"123456","newPassword":"custom-new-password"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(body))
 	req.RemoteAddr = "203.0.113.10:1234"
 	req.Host = "203.0.113.10:20130"
 	rec := httptest.NewRecorder()
 	h.HandleAuthLogin(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 for password rotation, got %d: %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for remote default-password rotation, got %d: %s", rec.Code, rec.Body.String())
 	}
-	var out map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if out["success"] != true || out["mustChangePassword"] != false {
-		t.Errorf("expected success=true and mustChangePassword=false, got %v", out)
-	}
-	hasSessionCookie := false
 	for _, c := range rec.Result().Cookies() {
 		if c.Name == auth.CookieName && c.Value != "" {
-			hasSessionCookie = true
+			t.Error("remote default-password rotation must not issue a session cookie")
 		}
 	}
-	if !hasSessionCookie {
-		t.Error("successful rotation must issue a session cookie")
+	if h.verifyDashboardPassword("custom-new-password") {
+		t.Error("the password must not have been rotated")
 	}
-
-	// Verify that the new password is now stored and works
-	if !h.verifyDashboardPassword("custom-new-password") {
-		t.Error("new password must verify successfully")
-	}
-	if h.verifyDashboardPassword("123456") {
-		t.Error("old default password must no longer verify")
+	if !h.verifyDashboardPassword("123456") {
+		t.Error("the default password must still be the stored credential")
 	}
 }
 
@@ -452,5 +442,18 @@ func TestHandleAuthLogout_NoSessionIsNoRevocation(t *testing.T) {
 	}
 	if _, ok := raw["sessionRevokedBefore"]; ok {
 		t.Error("anonymous logout must not persist a revocation floor")
+	}
+}
+
+// The INITIAL_PASSWORD shipped in .env.example must not authenticate as an
+// admin password (F-e48df6ae07).
+func TestVerifyDashboardPasswordRejectsSamplePlaceholder(t *testing.T) {
+	authTestEnv(t)
+	t.Setenv("INITIAL_PASSWORD", "change-me")
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	h := NewDashboardHandler(repo)
+	if h.verifyDashboardPassword("change-me") {
+		t.Error("sample .env.example INITIAL_PASSWORD must not authenticate")
 	}
 }

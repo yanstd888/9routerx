@@ -24,6 +24,7 @@ import (
 	"9routerx/proxy/internal/db"
 	"9routerx/proxy/internal/handlers/chat"
 	"9routerx/proxy/internal/handlerutil"
+	"9routerx/proxy/internal/middleware"
 	"9routerx/proxy/internal/piivault"
 	"9routerx/proxy/internal/proxy"
 	"9routerx/proxy/internal/proxy/executor"
@@ -51,6 +52,24 @@ const (
 // protectedSettingKeys may never be written by the dashboard client — matches
 // Next's PROTECTED_SETTING_KEYS (the hashed password lives in settings too).
 var protectedSettingKeys = []string{"password", "mitmSudoEncrypted"}
+
+// authSettingKeys change who can reach the dashboard, so a scoped access token
+// may only write them with the admin scope: a write token that could flip
+// requireLogin off, replace the TOTP enrollment or rewrite the OIDC settings
+// would turn its limited grant into the whole install.
+var authSettingKeys = []string{
+	"requireLogin", "authMode", "ssoType", "totp",
+	"oidcIssuerUrl", "oidcClientId", "oidcClientSecret",
+	"samlEntryPoint", "samlCert",
+}
+
+// callerMayWriteAuthSettings reports whether the request may change
+// authSettingKeys. A session, the CLI token or the open-install caller carries
+// no access token; the admin scope is the session's equal.
+func callerMayWriteAuthSettings(repo *db.Repo, r *http.Request) bool {
+	scope, ok := middleware.AccessTokenScope(repo, r)
+	return !ok || scope == db.DashboardTokenScopeAdmin
+}
 
 // writePlainError answers with Next's flat { error: "message" } shape instead of
 // the OpenAI-style envelope, because the dashboard UI reads data.error as text.
@@ -92,6 +111,17 @@ func (h *DashboardHandler) HandleUpdateSettings(w http.ResponseWriter, r *http.R
 		updates = map[string]any{}
 	}
 
+	// Authentication-critical settings are the admin scope's to write; refuse
+	// before anything (a password change included) is persisted.
+	if !callerMayWriteAuthSettings(h.Repo, r) {
+		for _, key := range authSettingKeys {
+			if _, ok := updates[key]; ok {
+				handlerutil.WriteJSONErrorCode(w, http.StatusForbidden, "forbidden", "Admin scope required to change "+key)
+				return
+			}
+		}
+	}
+
 	// Password change carries current/new instead of a direct `password` write.
 	if _, wantsPasswordChange := updates["newPassword"]; wantsPasswordChange {
 		newPassword, _ := updates["newPassword"].(string)
@@ -105,6 +135,11 @@ func (h *DashboardHandler) HandleUpdateSettings(w http.ResponseWriter, r *http.R
 		if err := h.changeDashboardPassword(currentPassword, newPassword); err != nil {
 			handlerutil.WriteJSONError(w, http.StatusUnauthorized, err.Error())
 			return
+		}
+		// The rotation revoked every earlier session, this caller's included:
+		// hand it a fresh cookie so the dashboard it is using stays usable.
+		if token, err := auth.Sign(auth.Secret(), time.Now()); err == nil {
+			auth.SetCookie(w, r, token)
 		}
 	} else {
 		delete(updates, "currentPassword")
@@ -287,8 +322,9 @@ func (h *DashboardHandler) HandleImportDatabase(w http.ResponseWriter, r *http.R
 	password, _ := payload["password"].(string)
 	delete(payload, "password")
 
-	if !trustedRequest(r) && !h.verifyDashboardPassword(password) &&
-		!h.verifyDashboardPassword(r.Header.Get(passwordHeader)) {
+	if !trustedRequest(r) &&
+		!h.stepUpPasswordAccepted(r, password) &&
+		!h.stepUpPasswordAccepted(r, r.Header.Get(passwordHeader)) {
 		writePlainError(w, http.StatusUnauthorized, "Invalid password")
 		return
 	}
@@ -435,7 +471,11 @@ func (h *DashboardHandler) changeDashboardPassword(currentPassword, newPassword 
 	if err != nil {
 		return err
 	}
-	return h.Repo.UpdateSettingsRaw(map[string]any{"password": string(hashed)})
+	// A rotation invalidates every session issued before it, so a stolen
+	// cookie dies with the credential it was minted from. Persisted like
+	// logout's floor, or a restart would resurrect the revoked tokens.
+	floor := auth.RevokeSessionsAt(time.Now())
+	return h.Repo.UpdateSettingsRaw(map[string]any{"password": string(hashed), "sessionRevokedBefore": floor})
 }
 
 // verifyDashboardPassword mirrors Next's verifyDashboardPassword: a stored
@@ -473,10 +513,24 @@ func (h *DashboardHandler) exportAuthorized(r *http.Request) bool {
 	if trustedRequest(r) {
 		return true
 	}
-	if h.verifyDashboardPassword(r.Header.Get(passwordHeader)) {
+	if h.stepUpPasswordAccepted(r, r.Header.Get(passwordHeader)) {
 		return true
 	}
 	return auth.SessionValid(r) || !auth.RequireLogin(h.Repo)
+}
+
+// stepUpPasswordAccepted verifies a re-typed dashboard password on a
+// password-header/body step-up path and applies the login route's remote
+// gates: the well-known default is refused from a non-local caller, and a
+// tunnel whose dashboard access is disabled is refused outright. Without them
+// the step-up accepted the default password from anywhere, the one credential
+// the login route already refuses remotely.
+func (h *DashboardHandler) stepUpPasswordAccepted(r *http.Request, password string) bool {
+	if !h.verifyDashboardPassword(password) {
+		return false
+	}
+	raw := settingsOrEmpty(h)
+	return !auth.TunnelLoginBlocked(r, raw) && !mustChangeDefaultPassword(r, raw)
 }
 
 // sanitizeSettings copies settings and drops secrets, exposing `hasPassword`

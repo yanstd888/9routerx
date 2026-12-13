@@ -375,3 +375,8 @@ func isSafeCSRFOrigin(r *http.Request) bool {
 	}
 	return u.Host == r.Host
 }
+
+// IsSafeCSRFOrigin exposes the origin check for handlers mounted outside
+// RequireDashboardAuth (the public logout route), so they enforce the same
+// rule instead of growing a second one.
+func IsSafeCSRFOrigin(r *http.Request) bool { return isSafeCSRFOrigin(r) }

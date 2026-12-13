@@ -98,6 +98,16 @@ func TestAccessTokenScopeMatrix(t *testing.T) {
 		{"read", http.MethodGet, "/api/keys", false},
 		{"read", http.MethodGet, "/api/shutdown", false},
 		{"nonsense", http.MethodGet, "/api/keys", false},
+		// The auto-backup actions can retarget the remote destination and push
+		// the whole export to it, then restore or delete snapshots: admin only.
+		{"write", http.MethodPost, "/api/settings/auto-backup", false},
+		{"write", http.MethodPatch, "/api/settings/auto-backup", false},
+		{"read", http.MethodGet, "/api/settings/auto-backup", false},
+		{"admin", http.MethodPost, "/api/settings/auto-backup", true},
+		// A proxy pool URL can embed proxy credentials.
+		{"read", http.MethodGet, "/api/proxy-pools", false},
+		{"write", http.MethodGet, "/api/proxy-pools", false},
+		{"admin", http.MethodGet, "/api/proxy-pools", true},
 	}
 	for _, tc := range cases {
 		if got := AccessTokenScopeAllows(tc.scope, tc.method, tc.path); got != tc.want {

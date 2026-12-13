@@ -19,6 +19,7 @@ func TestAutoBackupDashboardEndpoints(t *testing.T) {
 
 	h := NewDashboardHandler(repo, nil)
 	backupDir := t.TempDir()
+	storePassword(t, repo, "auto-backup-pass")
 
 	// Seed config
 	_ = repo.SetAutoBackupConfig(t.Context(), db.AutoBackupConfig{
@@ -93,6 +94,7 @@ func TestAutoBackupDashboardEndpoints(t *testing.T) {
 			"file":   resp.Result.SQLitePath,
 		})
 		delReq := httptest.NewRequest(http.MethodPost, "/api/settings/auto-backup", bytes.NewReader(delPayload))
+		delReq.Header.Set(passwordHeader, "auto-backup-pass")
 		delRec := httptest.NewRecorder()
 		h.HandlePostAutoBackup(delRec, delReq)
 

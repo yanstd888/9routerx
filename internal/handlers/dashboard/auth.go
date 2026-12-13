@@ -3,6 +3,7 @@ package dashboard
 
 import (
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"9routerx/proxy/internal/config"
 	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/log"
+	"9routerx/proxy/internal/middleware"
 	"9routerx/proxy/internal/securitylog"
 )
 
@@ -41,10 +43,6 @@ func (h *DashboardHandler) HandleAuthLoginTOTP(w http.ResponseWriter, r *http.Re
 
 func (h *DashboardHandler) handleLogin(w http.ResponseWriter, r *http.Request, secondFactorStep bool) {
 	ip := auth.LoginClientIP(r)
-	if locked, retryAfter := auth.LoginLocked(ip); locked {
-		writeLoginLocked(w, retryAfter)
-		return
-	}
 
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -71,6 +69,14 @@ func (h *DashboardHandler) handleLogin(w http.ResponseWriter, r *http.Request, s
 	}
 	if msg, disabled := ssoPasswordDisabled(raw); disabled {
 		writePlainError(w, http.StatusForbidden, msg)
+		return
+	}
+
+	// Reserve the attempt before the password check: the check-then-record pair
+	// around bcrypt let a parallel burst all pass the lockout check before the
+	// first failure was recorded.
+	if locked, retryAfter := auth.ReserveLoginAttempt(ip); locked {
+		writeLoginLocked(w, retryAfter)
 		return
 	}
 
@@ -134,17 +140,11 @@ func (h *DashboardHandler) handleLogin(w http.ResponseWriter, r *http.Request, s
 			return
 		}
 		auth.RecordLoginSuccess(ip)
-		if payload.NewPassword != "" {
-			if err := h.changeDashboardPassword(payload.Password, payload.NewPassword); err != nil {
-				noStore(w)
-				handlerutil.WriteJSON(w, http.StatusBadRequest, map[string]any{
-					"success": false,
-					"error":   err.Error(),
-				})
-				return
-			}
-			raw = settingsOrEmpty(h)
-		} else if mustChangeDefaultPassword(r, raw) {
+		// The remote default-password refusal gates every way out of this
+		// branch, including a caller that supplies newPassword: otherwise a
+		// remote attacker who knows the default password rotates it and walks
+		// away with a session (CVE-2026-56679 class).
+		if mustChangeDefaultPassword(r, raw) {
 			securitylog.Record(securitylog.Entry{
 				Type:      "login_default_password",
 				Severity:  "critical",
@@ -164,6 +164,16 @@ func (h *DashboardHandler) handleLogin(w http.ResponseWriter, r *http.Request, s
 				"mustChangePassword": true,
 			})
 			return
+		}
+		if payload.NewPassword != "" {
+			if err := h.changeDashboardPassword(payload.Password, payload.NewPassword); err != nil {
+				noStore(w)
+				handlerutil.WriteJSON(w, http.StatusBadRequest, map[string]any{
+					"success": false,
+					"error":   err.Error(),
+				})
+				return
+			}
 		}
 		securitylog.Record(securitylog.Entry{
 			Type:      "login_success",
@@ -193,7 +203,8 @@ func (h *DashboardHandler) handleLogin(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 
-	remaining := auth.RecordLoginFail(ip)
+	// The reservation before the check already counted this failure.
+	remaining := auth.LoginAttemptsLeft(ip)
 	if locked, retryAfter := auth.LoginLocked(ip); locked {
 		securitylog.Record(securitylog.Entry{
 			Type:      "login_locked",
@@ -239,6 +250,13 @@ func (h *DashboardHandler) handleLogin(w http.ResponseWriter, r *http.Request, s
 // logout without a cookie stays the harmless no-op it was, so a cross-site
 // form POST cannot kick every logged-in browser.
 func (h *DashboardHandler) HandleAuthLogout(w http.ResponseWriter, r *http.Request) {
+	// The route is registered outside RequireDashboardAuth, so it runs the
+	// same origin check itself: a cross-site POST must not clear the victim's
+	// cookie or, when the cookie is sent, revoke every session.
+	if !middleware.IsSafeCSRFOrigin(r) {
+		http.Error(w, "CSRF: invalid origin", http.StatusForbidden)
+		return
+	}
 	if auth.SessionValid(r) {
 		floor := auth.RevokeSessionsAt(time.Now())
 		// Persist so a restart does not resurrect the revoked tokens: the
@@ -417,14 +435,47 @@ func loginLabel(raw map[string]any, key, fallback string) string {
 // well-known default password on a non-local connection forces a rotation
 // before any session cookie is issued.
 func loginRequestIsLocal(r *http.Request) bool {
+	if forwardedClientIsRemote(r) {
+		return false
+	}
 	client, err := netip.ParseAddr(auth.LoginClientIP(r))
 	return err == nil && client.Unmap().IsLoopback()
+}
+
+// forwardedClientIsRemote reports whether a forwarding header names a client
+// that is not loopback. The socket peer alone cannot answer "local": a tunnel
+// or reverse proxy in front of the dashboard also connects from 127.0.0.1, so a
+// request carrying a remote forwarded address is remote regardless of the peer.
+func forwardedClientIsRemote(r *http.Request) bool {
+	for _, header := range []string{"X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP", "True-Client-IP", "Forwarded"} {
+		for _, value := range r.Header.Values(header) {
+			for _, part := range strings.Split(value, ",") {
+				part = strings.TrimSpace(part)
+				if part == "" {
+					continue
+				}
+				// Forwarded carries "for=1.2.3.4;proto=https" pairs.
+				if i := strings.Index(strings.ToLower(part), "for="); i >= 0 {
+					part = part[i+4:]
+				}
+				part = strings.Trim(part, `"`)
+				if host, _, err := net.SplitHostPort(part); err == nil {
+					part = host
+				}
+				addr, err := netip.ParseAddr(strings.Trim(part, "[]"))
+				if err != nil || !addr.Unmap().IsLoopback() {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func mustChangeDefaultPassword(r *http.Request, raw map[string]any) bool {
 	return !hasStoredPassword(raw) &&
 		config.LoadConfig().InitialPassword == "" &&
-		!loginRequestIsLocal(r)
+		(auth.TunnelHost(r, raw) || !loginRequestIsLocal(r))
 }
 
 // strPtr maps an empty identity claim to JSON null (upstream status shape).
