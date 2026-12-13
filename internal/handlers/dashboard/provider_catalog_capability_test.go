@@ -46,6 +46,7 @@ func TestProviderCatalogExposesCapabilities(t *testing.T) {
 		{"tokenharbor", true, false}, // live /v1/models catalogue
 		{"antigravity", true, false},
 		{"grok-web", false, true},
+		{"supertoken", true, false}, // OpenAI-compatible gateway with /v1/models
 	}
 	for _, c := range cases {
 		entry, ok := got[c.id]

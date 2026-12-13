@@ -183,6 +183,9 @@ func WithoutStaticHeader(cfg *ProviderConfig, name string) *ProviderConfig {
 // (src/app/api/providers/[id]/models/route.js, v0.5.91).
 var modelsListURL = map[string]string{
 	"tokenharbor": "https://tokenharbor.ai/v1/models",
+	// SuperToken is an OpenAI-compatible gateway; its catalogue is the
+	// standard /v1/models shape (the endpoint the chat lane already posts to).
+	"supertoken": "https://std.ai.id/v1/models",
 	"dahl":        "https://inference.dahl.global/v1/models",
 	"atria":       "https://api.atria-asi.ai/v1/models",
 	"agnes":       "https://apihub.agnes-ai.com/v1/models",
