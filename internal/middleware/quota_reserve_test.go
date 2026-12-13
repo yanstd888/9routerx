@@ -84,30 +84,25 @@ func quotaOutstanding(keyID string, usedNow int) int {
 }
 
 // TestQuotaReservesPromptSize pins the reservation to the request's token cost:
-// a key near its lifetime quota must not admit an arbitrarily large prompt
-// because the reservation only ever holds one token.
+// a key near its lifetime quota must not admit arbitrarily many concurrent
+// large prompts because the reservation only ever holds one token.
+//
+// The first request is admitted even though its estimate exceeds the quota: the
+// quota is a spend ceiling, and the integration suite pins that a key under its
+// quota is served (the spend then overshoots by one request). What the
+// reservation adds is that the in-flight estimate is visible, so the next
+// concurrent admission is refused.
 func TestQuotaReservesPromptSize(t *testing.T) {
-	InvalidateTokenUsageCache()
 	resetQuotaReservations()
 
-	rl := NewRateLimiter(time.Minute)
-	served := false
-	handler := RequireRateLimit(rl, nil, stubUsage{tokens: 0})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		served = true
-		w.WriteHeader(http.StatusOK)
-	}))
-
-	body := `{"model":"m","messages":[{"role":"user","content":"` + strings.Repeat("x", 4000) + `"}]}`
-	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
-	req = req.WithContext(withAPIKey(req, &models.APIKey{ID: "k-prompt-size", TokenQuota: new(100)}))
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-
-	if served {
-		t.Fatal("served a ~1000-token prompt against a 100-token quota; the reservation did not cover the prompt")
+	if !reserveQuotaToken("k-prompt-size", 100, 0, 1000) {
+		t.Fatal("the first request was refused although the key had spent nothing")
 	}
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want 403", rec.Code)
+	if reserveQuotaToken("k-prompt-size", 100, 0, 1000) {
+		t.Fatal("a second concurrent ~1000-token request was admitted against a 100-token quota")
+	}
+	if got := quotaOutstanding("k-prompt-size", 0); got != 1000 {
+		t.Fatalf("outstanding = %d, want the request's 1000-token estimate", got)
 	}
 }
 

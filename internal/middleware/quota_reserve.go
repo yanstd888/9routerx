@@ -56,13 +56,16 @@ func (q *quotaReservations) outstandingLocked(keyID string, usedNow int) int {
 }
 
 // reserveQuotaToken atomically claims amount tokens against a key's lifetime
-// quota. It returns false when the key cannot fit the whole request, in which
-// case the caller writes the 403.
+// quota. It returns false when the key has no quota left to admit a request, in
+// which case the caller writes the 403.
 //
 // amount is the request's own token cost (the prompt estimate), not a constant:
-// holding one token per request would admit an arbitrarily large prompt while
-// the key is near its quota, since used+outstanding would never reflect what the
-// request is about to spend.
+// holding one token per request would let N concurrent large prompts all pass
+// `used < quota` and overrun the quota N times. The admission itself stays the
+// documented one - a key that has not spent its quota is admitted even if this
+// single request may overshoot it (the integration suite pins that: "a budget
+// of one token: any real completion blows straight through it") - while the
+// reservation makes the in-flight requests visible to the next admission.
 //
 // Reconciliation is implicit: the admission's baseline is the spend it saw, so a
 // later call that observes a higher spend automatically drains the consumed
@@ -77,7 +80,7 @@ func reserveQuotaToken(keyID string, quota, used, amount int) bool {
 	}
 	activeReservations.mu.Lock()
 	defer activeReservations.mu.Unlock()
-	if used+activeReservations.outstandingLocked(keyID, used)+amount > quota {
+	if used+activeReservations.outstandingLocked(keyID, used) >= quota {
 		return false
 	}
 	prev := activeReservations.byKey[keyID]
