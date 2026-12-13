@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestBuildResponsesBody_RepairMissingCallID(t *testing.T) {
@@ -64,8 +63,10 @@ func TestBuildResponsesBody_RepairMissingCallID(t *testing.T) {
 	}
 }
 
-// TestRepairResponsesCallIDsStaysLinear measures the pairing at two sizes: a
-// scan of the pending list per output grows quadratically, a lookup does not.
+// TestRepairResponsesCallIDsStaysLinear compares the work at two sizes: a scan
+// of the pending list per output grows quadratically (8x input -> ~64x work), a
+// lookup does not (~8x). A ratio is used instead of an absolute budget so the
+// race detector's constant slowdown (and a slow machine) cannot fail it.
 func TestRepairResponsesCallIDsStaysLinear(t *testing.T) {
 	measure := func(n int) float64 {
 		inList := make([]any, 0, 2*n)
@@ -80,14 +81,22 @@ func TestRepairResponsesCallIDsStaysLinear(t *testing.T) {
 				"type": "function_call_output", "call_id": missing,
 			})
 		}
-		return measureNsPerOp(func() { repairResponsesCallIDs(inList) })
+		best := measureNsPerOp(func() { repairResponsesCallIDs(inList) })
+		for i := 0; i < 2; i++ {
+			if next := measureNsPerOp(func() { repairResponsesCallIDs(inList) }); next < best {
+				best = next
+			}
+		}
+		return best
 	}
 	measure(1024) // warm up
-	large := measure(131072)
-	// The map lookup is O(1) per item; the quadratic scan took seconds at
-	// this size. The bound is generous so only a complexity regression, not
-	// a slow machine, can cross it.
-	if budget := float64(200 * time.Millisecond); large > budget {
-		t.Fatalf("pairing 131072 items took %.0f ns, want under %.0f", large, budget)
+	const base = 8192
+	small := measure(base)
+	large := measure(8 * base)
+	ratio := large / small
+	// Linear is ~8x. The bound leaves room for noise while a quadratic scan
+	// (~64x) can never fit.
+	if ratio > 24 {
+		t.Fatalf("8x input grew the work %.1fx, want near-linear (<24x)", ratio)
 	}
 }
