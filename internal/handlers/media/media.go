@@ -732,7 +732,7 @@ func (h *MediaHandler) forwardMiMoSpeech(w http.ResponseWriter, r *http.Request,
 	connID := ""
 	if conn != nil {
 		connID = conn.ID
-		h.Repo.UpdateConnectionLastUsed(conn.ID)
+		h.Repo.UpdateConnectionLastUsed(conn.ID) //nolint:errcheck // best-effort rotation stamp, like the funnel
 	}
 	h.ChatH.LogUsage(r.Context(), &shared.UsageLogInfo{
 		Provider:     modelInfo.Provider,
