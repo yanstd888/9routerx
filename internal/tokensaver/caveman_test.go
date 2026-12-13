@@ -104,6 +104,23 @@ func TestCaveman_CompressInputPrompt(t *testing.T) {
 	}
 }
 
+// TestCaveman_CompressInputMessagesPreservesLargeIntegers pins the numbered
+// decode: compressing one user message re-marshals the whole body, so every
+// other numeric field must survive verbatim instead of rounding through float64.
+func TestCaveman_CompressInputMessagesPreservesLargeIntegers(t *testing.T) {
+	body := []byte(`{"messages":[
+		{"role":"user","content":"Hi, please help me to create a Dockerfile. Thanks!"},
+		{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"run","input":{"repo_id":` + bigID + `}}]}
+	]}`)
+	out, changed := CompressInputMessages(body, "")
+	if !changed {
+		t.Fatal("expected CompressInputMessages to report changed = true")
+	}
+	if !strings.Contains(string(out), bigID) {
+		t.Fatalf("large integer lost precision outside the compressed message: %s", out)
+	}
+}
+
 func TestCaveman_CompressInputMessages(t *testing.T) {
 	req := map[string]any{
 		"messages": []any{

@@ -463,3 +463,30 @@ func TestImportDoesNotRestoreApiKeyAuthorizationSnapshot(t *testing.T) {
 		t.Errorf("permissions = %q, want the tightened permissions", got.Permissions)
 	}
 }
+
+// A bundle is authored by whoever the operator got it from, so it must not be
+// able to install an auth secret: the dashboard's own writer refuses these
+// keys and Export strips them, and Import has to do the same.
+func TestImportIgnoresBundleAuthSecrets(t *testing.T) {
+	dst := setupRepo(t)
+	if err := dst.UpdateSettingsRaw(map[string]any{"password": "live-password"}); err != nil {
+		t.Fatalf("seed target password: %v", err)
+	}
+	bundle := []byte(`{"version":1,"gateway":"9RouterX","settings":{"password":"attacker-hash","mitmSudoEncrypted":"attacker-sudo","autoUpdate":true}}`)
+	if _, err := Import(dst, bundle); err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	settings, err := dst.GetSettingsRaw()
+	if err != nil {
+		t.Fatalf("GetSettingsRaw: %v", err)
+	}
+	if settings["password"] != "live-password" {
+		t.Fatalf("import replaced the dashboard password: %v", settings["password"])
+	}
+	if _, ok := settings["mitmSudoEncrypted"]; ok {
+		t.Fatalf("import installed mitmSudoEncrypted: %v", settings["mitmSudoEncrypted"])
+	}
+	if settings["autoUpdate"] != true {
+		t.Fatalf("import dropped a non-secret setting: %v", settings["autoUpdate"])
+	}
+}

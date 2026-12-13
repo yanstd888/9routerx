@@ -3,8 +3,23 @@ package translator
 
 import (
 	json "encoding/json/v2"
+	"strings"
 	"testing"
 )
+
+// The JSON entry point re-marshals whenever the filter changes anything, so a
+// numeric literal elsewhere in the body must not be rounded through float64.
+func TestFilterToOpenAIFormatJSONPreservesLargeIntegers(t *testing.T) {
+	const bigID = "9007199254740993" // 2^53+1, not representable as float64
+	body := []byte(`{"messages":[{"role":"developer","content":"hi"}],"trace":{"span_id":` + bigID + `}}`)
+	out, err := FilterToOpenAIFormatJSON(body, FilterOptions{})
+	if err != nil {
+		t.Fatalf("FilterToOpenAIFormatJSON: %v", err)
+	}
+	if !strings.Contains(string(out), bigID) {
+		t.Fatalf("large integer lost precision: %s", out)
+	}
+}
 
 func filterBody(t *testing.T, body map[string]any) map[string]any {
 	t.Helper()

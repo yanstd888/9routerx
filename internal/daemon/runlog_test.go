@@ -175,24 +175,24 @@ func TestBindFailureSeenReadsOnlyTheTail(t *testing.T) {
 	noise := strings.Repeat("noise\n", int(startupLogScanBytes))
 
 	writeLog(t, "startup chatter\n"+noise+string(bindFailureMarkers[0]))
-	if !bindFailureSeen() {
+	if !bindFailureSeen(0) {
 		t.Fatalf("a bind failure at the end of the log must be seen")
 	}
 
 	writeLog(t, string(bindFailureMarkers[0])+noise)
-	if bindFailureSeen() {
+	if bindFailureSeen(0) {
 		t.Fatalf("a marker older than the window must not decide this start")
 	}
 
 	writeLog(t, "startup chatter\n")
-	if bindFailureSeen() {
+	if bindFailureSeen(0) {
 		t.Fatalf("a clean log must not report a bind failure")
 	}
 
 	if err := os.Remove(LogPath()); err != nil {
 		t.Fatalf("remove log: %v", err)
 	}
-	if bindFailureSeen() {
+	if bindFailureSeen(0) {
 		t.Fatalf("a missing log must not report a bind failure")
 	}
 }

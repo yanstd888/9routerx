@@ -501,3 +501,23 @@ export function parseShareInput(input: string): ProviderShareLink[] | null {
   }
   return null
 }
+
+/**
+ * pendingShareLinks reads a share link for the dashboard's add flow.
+ *
+ * The fragment is untrusted input: a malformed link must be ignored, not
+ * thrown out of the caller's mount, where it would leave the dashboard stuck
+ * on its spinner. Returns [] when there is nothing usable to add.
+ */
+export function pendingShareLinks(input: string): ProviderShareLink[] {
+  let parsed: ProviderShareLink | ProviderShareLink[] | null
+  try {
+    parsed = parseProviderShareHash(input)
+  } catch {
+    // A malformed link is untrusted input; ignore it rather than abort the
+    // caller's mount.
+    return []
+  }
+  if (Array.isArray(parsed)) return parsed
+  return parsed ? [parsed] : []
+}

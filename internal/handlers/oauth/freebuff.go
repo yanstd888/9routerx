@@ -409,19 +409,13 @@ func (h *OAuthHandler) HandleFreebuffPoll(w http.ResponseWriter, r *http.Request
 		log.Info("oauth", "saving freebuff connection", "connID", connID, "name", connName, "email", email)
 
 		if h.Repo != nil && h.Repo.RawDB() != nil {
-			now := currentTimestamp()
 			var exists int
 			_ = h.Repo.RawDB().QueryRow("SELECT COUNT(*) FROM providerConnections WHERE id = ?", connID).Scan(&exists)
 			if exists > 0 {
-				_, err = h.Repo.RawDB().Exec(
-					"UPDATE providerConnections SET name = ?, data = ?, updatedAt = ? WHERE id = ?",
-					connName, string(dataBytes), now, connID,
-				)
+				// Sealing writer: the tokens must never sit in `data` in the clear.
+				err = h.Repo.ReplaceProviderConnectionPayload(connID, connName, string(dataBytes))
 			} else {
-				_, err = h.Repo.RawDB().Exec(
-					"INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, 'freebuff', 'oauth', ?, 1, ?, ?, ?)",
-					connID, connName, string(dataBytes), now, now,
-				)
+				err = h.Repo.CreateProviderConnectionFull(connID, "freebuff", "oauth", connName, nil, string(dataBytes))
 			}
 			if err != nil {
 				log.Error("oauth", "save freebuff connection failed", "conn", connID, "error", err)

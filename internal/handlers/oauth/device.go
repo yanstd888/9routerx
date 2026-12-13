@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"9routerx/proxy/internal/handlerutil"
+	"9routerx/proxy/internal/log"
 	"9routerx/proxy/internal/providers"
 	"9routerx/proxy/internal/proxy"
 	proxyoauth "9routerx/proxy/internal/proxy/oauth"
@@ -691,16 +692,18 @@ func (h *OAuthHandler) saveDeviceConnection(provider string, t deviceTokens) sav
 		var existing string
 		err := h.Repo.RawDB().QueryRow("SELECT data FROM providerConnections WHERE id = ?", id).Scan(&existing)
 		if err == nil && existing != "" {
-			_, _ = h.Repo.RawDB().Exec(
-				"UPDATE providerConnections SET name = ?, data = ?, updatedAt = ? WHERE id = ?", name, string(raw), now, id)
+			// Sealing writer: the tokens must never sit in `data` in the clear.
+			if err := h.Repo.ReplaceProviderConnectionPayload(id, name, string(raw)); err != nil {
+				log.Warn("oauth", "save device connection failed", "conn", id, "error", err)
+			}
 		} else {
 			priority := 1
 			if h.Repo != nil {
 				priority = h.Repo.ResolveDefaultPriority(provider)
 			}
-			_, _ = h.Repo.RawDB().Exec(
-				"INSERT INTO providerConnections (id, provider, authType, name, priority, isActive, data, createdAt, updatedAt) VALUES (?, ?, 'oauth', ?, ?, 1, ?, ?, ?)",
-				id, provider, name, priority, string(raw), now, now)
+			if err := h.Repo.CreateProviderConnectionFull(id, provider, "oauth", name, &priority, string(raw)); err != nil {
+				log.Warn("oauth", "save device connection failed", "conn", id, "error", err)
+			}
 		}
 	}
 	return savedConn{id, name, email}

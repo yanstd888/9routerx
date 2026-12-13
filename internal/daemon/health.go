@@ -43,7 +43,10 @@ var healthClient = &http.Client{Timeout: 2 * time.Second}
 // waitHealthy polls the daemon's /health until it answers, the process dies,
 // or StartupTimeout elapses. The process check is what makes a failed bind
 // (port already in use) report as an error instead of a hung terminal.
-func waitHealthy(url string, pid int) error {
+//
+// logStart is the run log size just before the child was spawned: only bytes
+// written after it can belong to this child.
+func waitHealthy(url string, pid int, logStart int64) error {
 	deadline := time.Now().Add(StartupTimeout)
 	target := strings.TrimSuffix(url, "/") + HealthPath
 
@@ -54,7 +57,7 @@ func waitHealthy(url string, pid int) error {
 		if probeHealthy(target) {
 			return nil
 		}
-		if bindFailureSeen() {
+		if bindFailureSeen(logStart) {
 			return fmt.Errorf("daemon.Start: the daemon could not bind its port — see %s", LogPath())
 		}
 		if time.Now().After(deadline) {
@@ -67,8 +70,9 @@ func waitHealthy(url string, pid int) error {
 // startupLogScanBytes bounds what one bind-failure poll reads off the end of
 // the log. waitHealthy runs this every 150ms for up to StartupTimeout, and
 // reading the whole file turned a startup into hundreds of full-file reads
-// against a log that is already capped at RunLogMaxBytes and only ever holds
-// the lines written since the daemon was spawned.
+// against a log that is already capped at RunLogMaxBytes. The scan starts at
+// the size recorded before the spawn, so older lines in the window are never
+// read as this child's output.
 const startupLogScanBytes int64 = 32 << 10
 
 // bindFailureMarkers are the strings a failed listen leaves behind: Go reports
@@ -79,7 +83,8 @@ var bindFailureMarkers = [][]byte{
 	[]byte("address already in use"),
 }
 
-// bindFailureSeen reports whether the daemon logged an address-in-use failure.
+// bindFailureSeen reports whether the daemon logged an address-in-use failure
+// after start, the run log size recorded just before the child was spawned.
 // The server treats a failed bind as fatal, but the log line lands a moment
 // before the liveness check notices the exit; catching it keeps a failed start
 // from burning the whole startup timeout.
@@ -88,7 +93,7 @@ var bindFailureMarkers = [][]byte{
 // directly: the failure happens in a goroutine in the child, the log is the
 // only channel it has to the parent, and reading a marker out of it is what
 // turns that channel into an error message instead of a twenty second hang.
-func bindFailureSeen() bool {
+func bindFailureSeen(start int64) bool {
 	f, err := os.Open(LogPath())
 	if err != nil {
 		return false
@@ -100,8 +105,15 @@ func bindFailureSeen() bool {
 		return false
 	}
 	offset := size - startupLogScanBytes
+	if offset < start {
+		offset = start
+	}
 	if offset < 0 {
 		offset = 0
+	}
+	if offset > size {
+		// The log was trimmed below the recorded start; nothing here is ours.
+		return false
 	}
 	if _, err := f.Seek(offset, io.SeekStart); err != nil {
 		return false

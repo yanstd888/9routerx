@@ -47,6 +47,7 @@ const Gateway = "9RouterX"
 // future settings key rather than duplicating the dashboard's coupling here.
 var secretSettingKeys = []string{
 	"password",
+	"mitmSudoEncrypted",
 	"oidcClientSecret",
 	"jwtSecret",
 	"apiKeySecret",

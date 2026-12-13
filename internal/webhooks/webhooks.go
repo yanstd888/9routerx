@@ -107,6 +107,12 @@ var defaultClient = &http.Client{
 		if err := assertPublicURL(req.URL.String()); err != nil {
 			return fmt.Errorf("webhooks: redirect refused: %w", err)
 		}
+		// The address guard alone is not enough: a 307/308 re-sends the POST
+		// body, so a hop to http:// would carry the payload in clear text even
+		// to a public host. ValidateTarget enforces https on the first URL only.
+		if err := assertOutboundScheme(req.URL.String()); err != nil {
+			return fmt.Errorf("webhooks: redirect refused: %w", err)
+		}
 		if len(via) >= 10 {
 			return fmt.Errorf("webhooks: stopped after 10 redirects")
 		}

@@ -383,6 +383,28 @@ func TestRedirectToBlockedHostRefused(t *testing.T) {
 	}
 }
 
+// TestCheckRedirectRefusesPlainHTTPHop pins the https rule on redirect hops.
+// ValidateTarget enforces it on the first URL, but Go re-sends the POST body
+// for a 307/308, so a hop to http:// would put the payload on the wire in
+// clear text.
+func TestCheckRedirectRefusesPlainHTTPHop(t *testing.T) {
+	t.Cleanup(setAssertPublicURL(func(string) error { return nil }))
+
+	req := httptest.NewRequest(http.MethodPost, "http://public.example/hook", nil)
+	err := defaultClient.CheckRedirect(req, []*http.Request{req})
+	if err == nil {
+		t.Fatal("CheckRedirect followed an http:// hop, want refusal")
+	}
+	if !strings.Contains(err.Error(), "https") {
+		t.Errorf("CheckRedirect error = %v, want it to name the scheme", err)
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "https://public.example/hook", nil)
+	if err := defaultClient.CheckRedirect(req, []*http.Request{req}); err != nil {
+		t.Errorf("CheckRedirect(https) = %v, want nil", err)
+	}
+}
+
 func TestValidateTargetRequiresHTTPSApartFromLoopback(t *testing.T) {
 	cases := []struct {
 		name   string

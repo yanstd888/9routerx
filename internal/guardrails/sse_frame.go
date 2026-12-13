@@ -129,6 +129,22 @@ func payloadText(payload map[string]any) []string {
 		if text, ok := delta["content"].(string); ok {
 			out = append(out, text)
 		}
+		if text, ok := delta["refusal"].(string); ok {
+			out = append(out, text)
+		}
+		for _, call := range sliceOf(delta["tool_calls"]) {
+			callMap, ok := call.(map[string]any)
+			if !ok {
+				continue
+			}
+			fn, ok := callMap["function"].(map[string]any)
+			if !ok {
+				continue
+			}
+			if text, ok := fn["arguments"].(string); ok {
+				out = append(out, text)
+			}
+		}
 	}
 	if block, ok := payload["content_block"].(map[string]any); ok {
 		if text, ok := block["text"].(string); ok {
@@ -174,6 +190,22 @@ func setPayloadText(payload map[string]any, values []string) {
 		}
 		if _, ok := delta["content"].(string); ok {
 			delta["content"] = next()
+		}
+		if _, ok := delta["refusal"].(string); ok {
+			delta["refusal"] = next()
+		}
+		for _, call := range sliceOf(delta["tool_calls"]) {
+			callMap, ok := call.(map[string]any)
+			if !ok {
+				continue
+			}
+			fn, ok := callMap["function"].(map[string]any)
+			if !ok {
+				continue
+			}
+			if _, ok := fn["arguments"].(string); ok {
+				fn["arguments"] = next()
+			}
 		}
 	}
 	if block, ok := payload["content_block"].(map[string]any); ok {

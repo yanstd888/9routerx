@@ -104,6 +104,16 @@ func (h *ChatHandler) withOutboundPolicy(ctx context.Context) context.Context {
 	})
 }
 
+// outboundPolicyActive reports whether an outbound policy applies to this
+// request. A cached answer is replayed without the tap, so it must not be
+// served or stored while one does.
+func (h *ChatHandler) outboundPolicyActive(ctx context.Context) bool {
+	if guardrails.PolicyFrom(ctx) != nil {
+		return true
+	}
+	return guardrails.PolicyFrom(h.withOutboundPolicy(ctx)) != nil
+}
+
 // guardrailSwitch reads the global kill-switch from settings. It defaults to on
 // when the row cannot be read: an operator who configured a policy would rather
 // eat a transient lookup error than silently lose their filter.

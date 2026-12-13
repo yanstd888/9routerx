@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"9routerx/proxy/internal/constants"
+	"9routerx/proxy/internal/guardrails"
 	"9routerx/proxy/internal/handlers/shared"
 	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/providers"
@@ -694,16 +695,17 @@ func (h *ChatHandler) handleGeminiNonStream(ctx context.Context, w http.Response
 	}
 	if err != nil {
 		// Fallback: write raw body
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		w.Write(body)
-		return nil
+		return writeGuardedJSON(ctx, w, body)
 	}
 
 	if translator.NeedsResponsesBridge(ctx) {
 		// The body is already Chat Completions at this point, so it goes
 		// through the same converter the other non-streaming paths use.
-		return h.respondAsResponses(ctx, w, openaiResp)
+		guarded, gerr := guardrails.ApplyBuffered(ctx, openaiResp)
+		if gerr != nil {
+			return guardrailBlockedError()
+		}
+		return h.respondAsResponses(ctx, w, guarded)
 	}
 
 	if translateResp {
@@ -713,19 +715,24 @@ func (h *ChatHandler) handleGeminiNonStream(ctx context.Context, w http.Response
 			translator.SetUsage(ctx, claudeUsage)
 		}
 		if tErr != nil || claudeResp == nil {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			w.Write(openaiResp)
-			return nil
+			return writeGuardedJSON(ctx, w, openaiResp)
 		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		w.Write(claudeResp)
-		return nil
+		return writeGuardedJSON(ctx, w, claudeResp)
 	}
 
+	return writeGuardedJSON(ctx, w, openaiResp)
+}
+
+// writeGuardedJSON applies the outbound policy to a buffered answer and writes
+// it. This lane writes the body itself, so the check happens here: the stream
+// tap is a no-op for a non-stream response.
+func writeGuardedJSON(ctx context.Context, w http.ResponseWriter, body []byte) error {
+	filtered, err := guardrails.ApplyBuffered(ctx, body)
+	if err != nil {
+		return guardrailBlockedError()
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	w.Write(openaiResp)
+	_, _ = w.Write(filtered)
 	return nil
 }

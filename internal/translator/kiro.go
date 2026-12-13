@@ -517,7 +517,7 @@ func kiroParseToolInput(raw any) any {
 		return raw
 	}
 	var parsed any
-	if err := json.Unmarshal([]byte(s), &parsed); err != nil {
+	if err := unmarshalNumbered([]byte(s), &parsed); err != nil {
 		return map[string]any{}
 	}
 	return parsed

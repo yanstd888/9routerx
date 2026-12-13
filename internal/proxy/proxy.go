@@ -93,6 +93,19 @@ func strictTLSRequested() bool {
 	return v == "true" || v == "1"
 }
 
+// insecureTLSRetryRequested reports whether the operator opted into the
+// certificate-verification-disabled replay. It is off by default: that replay
+// hands a network-position attacker the Authorization header and the whole
+// conversation whenever it can present any invalid certificate, so it may only
+// run when the operator explicitly accepts the risk. STRICT_SSL still wins.
+func insecureTLSRetryRequested() bool {
+	if strictTLSRequested() {
+		return false
+	}
+	v := strings.TrimSpace(os.Getenv("ALLOW_INSECURE_TLS_RETRY"))
+	return v == "true" || v == "1"
+}
+
 // InsecureClientFor returns the cached client that reaches proxyURL with
 // certificate verification disabled, or "" for a direct one. Callers check
 // strictTLSRequested first, exactly as upstream checks STRICT_SSL before
@@ -360,8 +373,8 @@ func ForbidsDirectReplay(client *http.Client) bool {
 // assigned, or ctx carries WithStrictProxy. Both turn that replay into an error
 // instead of publishing the operator's egress IP (decolua/9router#4333). A
 // certificate verification failure gets its own single replay with verification
-// disabled, for the corporate proxies and antivirus middleboxes that re-sign
-// TLS, unless STRICT_SSL forbids it.
+// disabled only when ALLOW_INSECURE_TLS_RETRY is set, for the corporate proxies
+// and antivirus middleboxes that re-sign TLS; STRICT_SSL forbids it outright.
 func DoRequest(ctx context.Context, client *http.Client, method, url string, headers map[string]string, body []byte) (*http.Response, error) {
 	if body != nil {
 		ctx = WithRetryBodyHash(ctx, RetryBodyHash(body))
@@ -382,7 +395,7 @@ func doRequestOnce(ctx context.Context, client *http.Client, method, url string,
 
 	switch {
 	case isCertificateFailure(err):
-		if strictTLSRequested() {
+		if !insecureTLSRetryRequested() {
 			break
 		}
 		log.Warn("proxy", "TLS verification failed, retrying without certificate verification", "url", url, "error", err)

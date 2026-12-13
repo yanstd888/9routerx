@@ -12,6 +12,7 @@ import {
   parseKeysBlock,
   parseProviderShareHash,
   parseShareInput,
+  pendingShareLinks,
   SCHEME_CAPS,
   SET_CAPS,
   SHARE_LINK_TIERS,
@@ -414,5 +415,22 @@ describe('decode caps run before the decode work', () => {
   it('rejects an oversized file before parsing it', () => {
     const text = JSON.stringify({ version: 1, links: [baseLink] }).padEnd((1 << 20) + 1, ' ')
     expect(() => decodeShareFile(text)).toThrow()
+  })
+})
+
+describe('pendingShareLinks', () => {
+  it('ignores a malformed share link instead of throwing out of the mount', () => {
+    expect(pendingShareLinks('#set=AAAA')).toEqual([])
+  })
+
+  it('returns a single link and a set as one list', () => {
+    expect(pendingShareLinks('#prov=p&api=sk-1').map((l) => l.prov)).toEqual(['p'])
+    const link = (prov: string) => ({ prov, url: '', api: [], models: 'none' as const, prefix: '', name: '', note: '', type: 'openai-compatible', apiType: 'chat' })
+    const set = encodeSetPayload([link('a'), link('b')])
+    expect(pendingShareLinks('#set=' + set).map((l) => l.prov)).toEqual(['a', 'b'])
+  })
+
+  it('returns nothing for a fragment that is not a share link', () => {
+    expect(pendingShareLinks('#other=1')).toEqual([])
   })
 })

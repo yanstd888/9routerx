@@ -49,7 +49,7 @@ func TestLoginLocalityUsesTrustedClientIP(t *testing.T) {
 	if loginRequestIsLocal(req) {
 		t.Fatal("trusted proxy's remote client must not be treated as local")
 	}
-	if !nodeRequestIsLocal(req) {
-		t.Fatal("provider-node locality must remain based on the direct peer")
+	if nodeRequestIsLocal(req) {
+		t.Fatal("a loopback peer forwarding a remote client must not be provider-node local")
 	}
 }

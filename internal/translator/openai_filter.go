@@ -81,7 +81,7 @@ func filterToOpenAIFormat(body map[string]any, opts FilterOptions) bool {
 // upstream would answer that with a 400, so the caller answers it here.
 func FilterToOpenAIFormatJSON(body []byte, opts FilterOptions) ([]byte, error) {
 	var m map[string]any
-	if err := json.Unmarshal(body, &m); err != nil || m == nil {
+	if err := unmarshalNumbered(body, &m); err != nil || m == nil {
 		return body, nil
 	}
 	changed := filterToOpenAIFormat(m, opts)

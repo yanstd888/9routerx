@@ -713,8 +713,14 @@ func isValidHTTPURL(v string) bool {
 }
 
 // Only the socket peer establishes provider-node locality; Host is supplied
-// by the caller and must not bypass private-address validation.
+// by the caller and must not bypass private-address validation. A forwarding
+// header naming a remote client overrides the peer: a same-host reverse proxy
+// makes every remote caller a loopback peer, so the address alone is not an
+// operator locality signal.
 func nodeRequestIsLocal(r *http.Request) bool {
+	if forwardedClientIsRemote(r) {
+		return false
+	}
 	peer, err := netip.ParseAddrPort(r.RemoteAddr)
 	return err == nil && peer.Addr().Unmap().IsLoopback()
 }

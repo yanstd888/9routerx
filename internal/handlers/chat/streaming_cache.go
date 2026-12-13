@@ -29,6 +29,11 @@ func storeStreamCache(ctx context.Context, h *ChatHandler, metrics *streamMetric
 	if metrics == nil || metrics.ResponseBuf.Len() == 0 {
 		return
 	}
+	if h.outboundPolicyActive(ctx) {
+		// The outbound tap judges this stream as it is written; a cached copy
+		// would be replayed later without it.
+		return
+	}
 	cachedReq := semanticcache.CachedRequestFromContext(ctx)
 	if cachedReq == nil {
 		return

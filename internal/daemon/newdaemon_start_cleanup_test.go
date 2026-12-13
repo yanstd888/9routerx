@@ -46,6 +46,39 @@ func TestStartUnhealthyChildIsKilled(t *testing.T) {
 	}
 }
 
+// The run log is appended to across starts and request logging can put any
+// text in it, so a bind marker that was already there must not decide this
+// start: only what the spawned child writes may.
+func TestStartIgnoresBindFailureMarkerWrittenBeforeSpawn(t *testing.T) {
+	dir := isolate(t)
+	addr := unusedStartAddress(t)
+	t.Setenv("9ROUTERX_START_HELPER", "unhealthy")
+	t.Setenv("9ROUTERX_START_HELPER_ADDR", addr)
+	rescueStartChild(t, dir)
+
+	if err := os.MkdirAll(Dir(), 0755); err != nil {
+		t.Fatalf("create run dir: %v", err)
+	}
+	if err := os.WriteFile(LogPath(), []byte(string(bindFailureMarkers[0])+"\n"), 0644); err != nil {
+		t.Fatalf("seed run log: %v", err)
+	}
+
+	started := time.Now()
+	_, err := Start("http://"+addr, []string{"-test.run=^TestDaemonStartHelper$"})
+	if err == nil {
+		t.Fatal("Start() = nil, want the health timeout")
+	}
+	if strings.Contains(err.Error(), "could not bind") {
+		t.Fatalf("Start() treated a pre-spawn log line as this child's bind failure: %v", err)
+	}
+	if !strings.Contains(err.Error(), "no response from") {
+		t.Fatalf("Start() error = %v, want the unchanged health timeout", err)
+	}
+	if elapsed := time.Since(started); elapsed < StartupTimeout {
+		t.Errorf("Start() returned after %s, before StartupTimeout %s", elapsed, StartupTimeout)
+	}
+}
+
 func TestStartHealthyChildKeepsProcessAndClaim(t *testing.T) {
 	dir := isolate(t)
 	addr := unusedStartAddress(t)

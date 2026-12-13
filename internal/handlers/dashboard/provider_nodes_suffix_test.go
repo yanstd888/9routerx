@@ -448,3 +448,34 @@ func assertKVMissing(t *testing.T, repo *db.Repo, scope, key string) {
 		t.Errorf("kv [%s %s] must not survive the rename", scope, key)
 	}
 }
+
+// A same-host reverse proxy makes every remote caller a loopback socket peer,
+// so the peer address alone cannot grant the private-address allowance: a
+// forwarded remote client is remote no matter what RemoteAddr says.
+func TestNodeRequestIsLocalRejectsForwardedRemoteClient(t *testing.T) {
+	tests := []struct {
+		name    string
+		remote  string
+		headers map[string][]string
+		want    bool
+	}{
+		{name: "direct loopback", remote: "127.0.0.1:5000", want: true},
+		{name: "loopback with loopback forwarded", remote: "127.0.0.1:5000", headers: map[string][]string{"X-Forwarded-For": {"127.0.0.1"}}, want: true},
+		{name: "loopback proxying a remote client", remote: "127.0.0.1:5000", headers: map[string][]string{"X-Forwarded-For": {"203.0.113.9"}}, want: false},
+		{name: "loopback with real ip", remote: "127.0.0.1:5000", headers: map[string][]string{"X-Real-Ip": {"203.0.113.9"}}, want: false},
+		{name: "loopback with forwarded pair", remote: "127.0.0.1:5000", headers: map[string][]string{"Forwarded": {`for="203.0.113.9";proto=https`}}, want: false},
+		{name: "remote peer", remote: "203.0.113.9:5000", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/provider-nodes", nil)
+			req.RemoteAddr = tt.remote
+			for k, vs := range tt.headers {
+				req.Header[k] = vs
+			}
+			if got := nodeRequestIsLocal(req); got != tt.want {
+				t.Fatalf("nodeRequestIsLocal(%s, %v) = %t, want %t", tt.remote, tt.headers, got, tt.want)
+			}
+		})
+	}
+}

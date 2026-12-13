@@ -172,7 +172,7 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 	// uses the same BuildCacheKey as the non-streaming lane, namespaced into its
 	// own lane so a stream answer never serves a non-stream request.
 	if reqBody.Stream && !handlerutil.IsProbeContext(ctx) && StreamingSemanticCacheEnabled() &&
-		h.SemanticCache != nil && h.SemanticCache.Enabled() {
+		h.SemanticCache != nil && h.SemanticCache.Enabled() && !h.outboundPolicyActive(ctx) {
 		var openAIReq translator.OpenAIRequest
 		if err := json.Unmarshal(body, &openAIReq); err == nil {
 			if entry, score, hit := h.SemanticCache.Lookup(ctx, &openAIReq); hit {

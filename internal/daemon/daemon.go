@@ -139,6 +139,10 @@ func Start(url string, extraArgs []string) (StartResult, error) {
 	}
 	defer logFile.Close()
 
+	// Only what the child writes may signal its own bind failure: the log is
+	// appended to across starts and request logging can put any text in it.
+	logStart, _ := logSize()
+
 	cmd := exec.Command(execPath, childArgs(extraArgs)...)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
@@ -163,7 +167,7 @@ func Start(url string, extraArgs []string) (StartResult, error) {
 		return StartResult{PID: pid}, fmt.Errorf("daemon.Start: release background process: %w", err)
 	}
 
-	if err := waitHealthy(url, pid); err != nil {
+	if err := waitHealthy(url, pid, logStart); err != nil {
 		return StartResult{PID: pid}, cleanupFailedStart(pid, execPath, err, proc.ForceKill)
 	}
 

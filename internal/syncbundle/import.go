@@ -87,6 +87,11 @@ func Import(repo *db.Repo, blob []byte) (ImportReport, error) {
 
 	report := ImportReport{}
 	if len(bundle.Settings) > 0 {
+		// The bundle is authored elsewhere, so it must not install an auth
+		// secret: Export strips these keys and the dashboard writer refuses
+		// them, and a bundle carrying one would otherwise replace the
+		// dashboard password hash or the signing secrets.
+		stripSecretSettings(bundle.Settings)
 		// UpdateSettingsRaw merges under the repo's write lock, so keys the
 		// bundle does not carry (including the auth secrets it must never
 		// carry) keep their live values — the stripped password does not

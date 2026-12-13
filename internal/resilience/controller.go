@@ -34,7 +34,9 @@ func NewController(breaker BreakerOptions, semaphore SemaphoreOptions) *Controll
 
 // DefaultController returns a Controller with the package defaults.
 func DefaultController() *Controller {
-	return NewController(BreakerOptions{}, SemaphoreOptions{})
+	// The semaphore must be given a real cap: a zero MaxConcurrency bypasses
+	// the limiter, which is the opposite of a default on the inference path.
+	return NewController(BreakerOptions{}, SemaphoreOptions{MaxConcurrency: defaultMaxConcurrency})
 }
 
 // Decision is what Admit reports.

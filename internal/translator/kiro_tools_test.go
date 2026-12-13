@@ -82,6 +82,20 @@ func TestOpenAIToKiro_AttachesToolSpecsToLastUserTurn(t *testing.T) {
 	}
 }
 
+// Tool arguments are numbers decoded into `any` before the Kiro envelope is
+// marshaled, so a large integer must stay verbatim rather than round through
+// float64 and reach the tool with a different value.
+func TestKiroParseToolInputPreservesLargeIntegers(t *testing.T) {
+	const bigID = "9007199254740993" // 2^53+1, not representable as float64
+	out, err := json.Marshal(kiroParseToolInput(`{"repo_id":` + bigID + `}`))
+	if err != nil {
+		t.Fatalf("marshal parsed input: %v", err)
+	}
+	if !strings.Contains(string(out), bigID) {
+		t.Fatalf("large integer lost precision: %s", out)
+	}
+}
+
 // A tool call followed by a tool result must still round-trip: the catalogue
 // and the toolResults share the same context object on the last turn.
 func TestOpenAIToKiro_ToolResultsStillTravel(t *testing.T) {

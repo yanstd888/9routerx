@@ -31,6 +31,48 @@ func TestPayloadTextReadsAnthropicDeltaObject(t *testing.T) {
 	}
 }
 
+// Tool-call arguments and a refusal are model text too. A policy that never
+// sees them cannot mask or block what reaches the client and the tool executor,
+// while the buffered path scans every string of the payload.
+func TestPayloadTextReadsToolCallArguments(t *testing.T) {
+	payload := map[string]any{
+		"choices": []any{
+			map[string]any{
+				"delta": map[string]any{
+					"content": "calling ",
+					"refusal": "no",
+					"tool_calls": []any{
+						map[string]any{
+							"index":    0,
+							"function": map[string]any{"name": "run", "arguments": `{"cmd":"a@b.c"}`},
+						},
+						map[string]any{
+							"index":    1,
+							"function": map[string]any{"arguments": "second"},
+						},
+					},
+				},
+			},
+		},
+	}
+	want := []string{"calling ", "no", `{"cmd":"a@b.c"}`, "second"}
+	if got := payloadText(payload); !reflect.DeepEqual(got, want) {
+		t.Fatalf("payloadText = %v, want %v", got, want)
+	}
+
+	setPayloadText(payload, []string{"X", "Y", "Z", "W"})
+	delta := payload["choices"].([]any)[0].(map[string]any)["delta"].(map[string]any)
+	if delta["content"] != "X" || delta["refusal"] != "Y" {
+		t.Errorf("setPayloadText wrote content/refusal %v/%v, want X/Y", delta["content"], delta["refusal"])
+	}
+	calls := delta["tool_calls"].([]any)
+	for i, wantArg := range []string{"Z", "W"} {
+		if got := calls[i].(map[string]any)["function"].(map[string]any)["arguments"]; got != wantArg {
+			t.Errorf("tool call %d arguments = %v, want %s", i, got, wantArg)
+		}
+	}
+}
+
 // A policy may name one detector instead of a group. The engine runs groups,
 // so the name has to resolve to its group or the policy silently runs nothing.
 func TestResolveDetectorNamesMapsSingleDetectorToGroup(t *testing.T) {

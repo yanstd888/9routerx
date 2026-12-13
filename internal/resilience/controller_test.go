@@ -2,9 +2,38 @@
 package resilience
 
 import (
+	"context"
 	"testing"
 	"time"
 )
+
+// TestDefaultControllerEnforcesConcurrencyCap pins that the inference path's
+// controller still gates per-account concurrency: a request past the cap must
+// wait instead of running unbounded. The zero-value SemaphoreOptions used to
+// bypass the limiter entirely.
+func TestDefaultControllerEnforcesConcurrencyCap(t *testing.T) {
+	ResetSemaphores()
+	ResetAllBreakers()
+	t.Cleanup(ResetSemaphores)
+
+	c := DefaultController()
+	c.Semaphore.Timeout = 50 * time.Millisecond
+
+	var releases []func()
+	for i := 0; i < defaultMaxConcurrency; i++ {
+		release, ok := c.Reserve(context.Background(), "testprov", "acct", "direct")
+		if !ok {
+			t.Fatalf("Reserve(%d) refused below the cap", i)
+		}
+		releases = append(releases, release)
+	}
+	if _, ok := c.Reserve(context.Background(), "testprov", "acct", "direct"); ok {
+		t.Error("Reserve allowed a request beyond the cap")
+	}
+	for _, release := range releases {
+		release()
+	}
+}
 
 func TestControllerAdmitRefusesOnOpenBreaker(t *testing.T) {
 	ResetAllBreakers()

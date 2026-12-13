@@ -14,9 +14,11 @@ import (
 
 // TestDoRequestRetriesWithInsecureTLS is the upstream b58bd804 fallback: a
 // corporate middlebox that re-signs TLS presents a certificate no public root
-// vouches for. The request must still get through, exactly once more.
+// vouches for. With the operator's explicit opt-in the request must still get
+// through, exactly once more.
 func TestDoRequestRetriesWithInsecureTLS(t *testing.T) {
 	t.Setenv("STRICT_SSL", "")
+	t.Setenv("ALLOW_INSECURE_TLS_RETRY", "true")
 	t.Setenv("ALLOW_PRIVATE_NETWORKING", "true")
 
 	var hits atomic.Int64
@@ -33,6 +35,34 @@ func TestDoRequestRetriesWithInsecureTLS(t *testing.T) {
 	resp.Body.Close()
 	if hits.Load() != 1 {
 		t.Errorf("upstream hits = %d, want the insecure retry to have reached it", hits.Load())
+	}
+}
+
+// TestDoRequestDoesNotRetryInsecureTLSByDefault pins the secure default: a
+// certificate verification failure must surface rather than be replayed with
+// verification disabled, because that replay would hand a network-position
+// attacker the Authorization header and the whole conversation.
+func TestDoRequestDoesNotRetryInsecureTLSByDefault(t *testing.T) {
+	t.Setenv("STRICT_SSL", "")
+	t.Setenv("ALLOW_INSECURE_TLS_RETRY", "")
+	t.Setenv("ALLOW_PRIVATE_NETWORKING", "true")
+
+	var hits atomic.Int64
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	_, err := DoRequest(context.Background(), &http.Client{}, http.MethodPost, upstream.URL, nil, []byte(`{}`))
+	if err == nil {
+		t.Fatal("an unverified replay must not happen without an explicit opt-in")
+	}
+	if hits.Load() != 0 {
+		t.Errorf("upstream hits = %d, want no insecure attempt to have been made", hits.Load())
+	}
+	if !strings.Contains(err.Error(), "certificate") && !strings.Contains(err.Error(), "x509") {
+		t.Errorf("error = %v, want the certificate verification failure", err)
 	}
 }
 

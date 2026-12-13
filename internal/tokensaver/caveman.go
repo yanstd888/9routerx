@@ -190,7 +190,7 @@ func CompressInputPrompt(text string, preserveKeywords string) string {
 // CompressInputMessages compresses user messages in the request body in-place.
 func CompressInputMessages(body []byte, preserveKeywords string) ([]byte, bool) {
 	var req map[string]any
-	if err := json.Unmarshal(body, &req); err != nil {
+	if err := unmarshalNumbered(body, &req); err != nil {
 		return body, false
 	}
 

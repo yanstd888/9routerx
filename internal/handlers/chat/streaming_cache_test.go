@@ -6,6 +6,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"9routerx/proxy/internal/guardrails"
+	"9routerx/proxy/internal/semanticcache"
+	"9routerx/proxy/internal/translator"
 )
 
 // countingFlusher counts flushes and delegates writing to an
@@ -53,5 +58,30 @@ func TestReplaySSE_AbortStopsReplay(t *testing.T) {
 	}
 	if fl.flushes != 0 {
 		t.Errorf("aborted replay flushed %d times, want 0", fl.flushes)
+	}
+}
+
+// A stream the outbound policy judged must not be stored: the replay path
+// writes the cached bytes without running the tap again, so a blocked answer
+// would come back on the next identical request.
+func TestStoreStreamCacheSkipsWhenOutboundPolicyActive(t *testing.T) {
+	t.Setenv("9ROUTERX_STREAMING_SEMANTIC_CACHE", "1")
+	cache := semanticcache.New(semanticcache.Config{Enabled: true}, semanticcache.NewLRUStore(10, time.Minute))
+	cache.SetStreamingEnabled(true)
+	h := &ChatHandler{SemanticCache: cache}
+	req := &translator.OpenAIRequest{Model: "m", Messages: []translator.OpenAIMessage{{Role: "user", Content: "hi"}}}
+	ctx := semanticcache.WithCachedRequest(context.Background(), req)
+
+	engine := guardrails.NewEngineWithCustom(nil, guardrails.ActionBlock, []guardrails.CustomPattern{
+		{Name: "secret", Regex: "BLOCKME"},
+	})
+	ctx = guardrails.WithPolicy(ctx, &guardrails.Policy{Engine: engine})
+
+	metrics := &streamMetrics{}
+	metrics.ResponseBuf.Write([]byte("data: BLOCKME\n\n"))
+	storeStreamCache(ctx, h, metrics)
+
+	if _, _, hit := cache.Lookup(ctx, req); hit {
+		t.Fatal("a stream judged by an outbound policy was stored and would replay unchecked")
 	}
 }
