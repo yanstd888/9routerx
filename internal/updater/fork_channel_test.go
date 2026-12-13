@@ -46,6 +46,9 @@ func TestParityUnconfiguredChannelMakesNoRequest(t *testing.T) {
 func TestParityForkFallbackStaysOnConfiguredRepository(t *testing.T) {
 	t.Setenv("UPDATE_URL", "")
 	t.Setenv("UPDATE_REPO", "")
+	// The mock release host is loopback; the update guard only permits that
+	// under the operator opt-in.
+	t.Setenv("ALLOW_PRIVATE_NETWORKING", "true")
 	oldURL, oldRepo, oldAPI, oldVersion := DefaultUpdateURL, DefaultGitHubRepo, githubReleasesAPI, CurrentVersion
 	t.Cleanup(func() {
 		DefaultUpdateURL, DefaultGitHubRepo = oldURL, oldRepo

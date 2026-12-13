@@ -120,6 +120,9 @@ func TestCycleDisabledIsNoop(t *testing.T) {
 // TestNetDialerLocalLoopback proves the real dialer with a local listener (no
 // internet): an open port is alive, a closed one is not.
 func TestNetDialerLocalLoopback(t *testing.T) {
+	// The dialer refuses loopback unless the operator opted in; this test is
+	// about the dial itself, so it opts in.
+	t.Setenv("ALLOW_PRIVATE_NETWORKING", "true")
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Skipf("no local listener: %v", err)

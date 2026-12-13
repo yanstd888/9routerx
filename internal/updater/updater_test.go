@@ -313,6 +313,9 @@ func releaseServer(t *testing.T, handler func(w http.ResponseWriter, r *http.Req
 }
 
 func TestCheckGitHubReleases_PublishesPlatformChecksum(t *testing.T) {
+	// The mock release host is loopback; the update guard only permits that
+	// under the operator opt-in.
+	t.Setenv("ALLOW_PRIVATE_NETWORKING", "true")
 	platformAsset := platformBinaryAsset()
 	wantDigest := strings.Repeat("ab", 32)
 	var base string
@@ -511,6 +514,9 @@ func stubRunningBinary(t *testing.T, payload []byte) string {
 }
 
 func TestPerformSelfUpdate_RefusesInstallWithoutChecksum(t *testing.T) {
+	// The mock download host is loopback; the update guard only permits that
+	// under the operator opt-in.
+	t.Setenv("ALLOW_PRIVATE_NETWORKING", "true")
 	stub := stubRunningBinary(t, []byte("ORIGINAL_RUNNING_BINARY"))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Write(updateAssetTarGz(t, targetExecutablePayload(t, 2048)))
@@ -531,6 +537,9 @@ func TestPerformSelfUpdate_RefusesInstallWithoutChecksum(t *testing.T) {
 }
 
 func TestPerformSelfUpdate_KeepsBinaryOnChecksumMismatch(t *testing.T) {
+	// The mock download host is loopback; the update guard only permits that
+	// under the operator opt-in.
+	t.Setenv("ALLOW_PRIVATE_NETWORKING", "true")
 	stub := stubRunningBinary(t, []byte("ORIGINAL_RUNNING_BINARY"))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Write(updateAssetTarGz(t, targetExecutablePayload(t, 2048)))
@@ -555,6 +564,9 @@ func TestPerformSelfUpdate_KeepsBinaryOnChecksumMismatch(t *testing.T) {
 }
 
 func TestRunCheckCycle_SkipsPrereleaseForFinalInstall(t *testing.T) {
+	// The mock release host is loopback; the update guard only permits that
+	// under the operator opt-in.
+	t.Setenv("ALLOW_PRIVATE_NETWORKING", "true")
 	stub := stubRunningBinary(t, []byte("ORIGINAL_RUNNING_BINARY"))
 
 	previousVersion := CurrentVersion
@@ -667,6 +679,9 @@ func TestRunCheckCycle_SkipsPrereleaseForFinalInstall(t *testing.T) {
 // being a lead rather than an answer when it describes an update it cannot
 // verify.
 func TestCheckUpdate_ManifestWithoutDigestFallsThroughToReleaseDigest(t *testing.T) {
+	// The mock release host is loopback; the update guard only permits that
+	// under the operator opt-in.
+	t.Setenv("ALLOW_PRIVATE_NETWORKING", "true")
 	payload := targetExecutablePayload(t, 2048)
 	digest := ComputeSHA256(payload)
 	assetName := platformBinaryAsset()

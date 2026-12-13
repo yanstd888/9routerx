@@ -19,6 +19,9 @@ import (
 // need the REAL guard (the SSRF block cases) leave it alone.
 func pointAtTestServer(t *testing.T) {
 	t.Helper()
+	// The guarded dialer still refuses loopback unless the operator opted in;
+	// these tests deliver to loopback on purpose.
+	t.Setenv("ALLOW_PRIVATE_NETWORKING", "true")
 	t.Cleanup(setAssertPublicURL(func(string) error { return nil }))
 }
 
@@ -341,6 +344,9 @@ func TestNewTargetUnknownType(t *testing.T) {
 // connection — delivered there. Before the CheckRedirect hook the client
 // followed the hop and the guard saw only the first URL.
 func TestRedirectToBlockedHostRefused(t *testing.T) {
+	// The mock destination is loopback; the dial guard only permits that under
+	// the operator opt-in. This test is about the redirect hop, not the dial.
+	t.Setenv("ALLOW_PRIVATE_NETWORKING", "true")
 	var internalHits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
