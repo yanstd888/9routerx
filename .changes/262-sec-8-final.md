@@ -1,0 +1,6 @@
+### Fixed
+- Remaining findings of the security audit (14). Guardrails now judge streamed tool-call argument text and refusals, a non-stream Gemini answer goes through the outbound policy, and a stream that an outbound policy judged is never stored in the streaming cache. Device and freebuff OAuth connections are sealed at rest. A bundle import ignores the bundle's auth secrets (the export already strips them), so it cannot replace the dashboard password. Provider-node locality is revoked when a forwarding header names a remote client. The daemon reads only this spawn's log tail for a bind-failure marker. The insecure-TLS retry is now opt-in (`ALLOW_INSECURE_TLS_RETRY=true`, documented in `.env.example`; `STRICT_SSL` still forbids it). The default resilience controller enforces its concurrency cap. The tokensaver, Kiro tool input and OpenAI shape filter preserve large integers through their round trips. Webhook redirects stay https-only, and a malformed provider share fragment is ignored instead of leaving the dashboard stuck on its onMount.
+
+### Verification
+- Red-first test per finding; full `go test ./...` green; `golangci-lint` ratchet 0 issues; `bun test src` 958 pass.
+- No new dependencies.
