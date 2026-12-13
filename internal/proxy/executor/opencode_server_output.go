@@ -37,7 +37,14 @@ func opencodeServerPump(ctx context.Context, state *opencodeServerStreamState, s
 			if !ok {
 				return state.failure(errors.New("event stream closed"))
 			}
+			// The event bus is shared by every request on one OpenCode server,
+			// so an error that names another session is that client's failure:
+			// relaying it here would abort this stream and leak its text. A
+			// session-less error is a bus-level failure and still aborts.
 			if event.Type == "session.error" {
+				if event.SessionID != "" && event.SessionID != sessionID {
+					continue
+				}
 				return state.failure(fmt.Errorf("%s", event.Error))
 			}
 			if event.Type == "server.connected" || event.SessionID != sessionID {

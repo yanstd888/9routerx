@@ -230,6 +230,40 @@ func deepSeekTestBody(t *testing.T, model string, messages ...map[string]any) []
 	return body
 }
 
+// With web executors disabled the lane must refuse before it exchanges the
+// stored DeepSeek userToken or opens an upstream session.
+func TestForwardDeepSeekWebHonorsWebExecutorGate(t *testing.T) {
+	SetWebExecutorsEnabled(false)
+	t.Setenv("ENABLE_WEB_EXECUTORS", "")
+	t.Cleanup(func() { SetWebExecutorsEnabled(false) })
+
+	upstream := newDeepSeekFakeUpstream(t,
+		`data: {"p":"response","v":{"response":{"fragments":[{"type":"ANSWER","content":"answer"}]}}}`+"\n\n",
+		`data: {"p":"response/status","v":"FINISHED"}`+"\n\n",
+	)
+	server := httptest.NewServer(upstream)
+	defer server.Close()
+
+	rec := httptest.NewRecorder()
+	req := &Request{
+		Ctx:      context.Background(),
+		Client:   server.Client(),
+		Config:   deepSeekTestConfig(server.URL),
+		APIKey:   "user-token-1",
+		Body:     deepSeekTestBody(t, "deepseek-v4-pro-think", map[string]any{"role": "user", "content": "hello"}),
+		IsStream: true,
+	}
+	if err := ForwardDeepSeekWeb(rec, req); err == nil {
+		t.Fatal("deepseek-web ran while web executors were disabled")
+	}
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+	if calls := upstream.callPaths(); len(calls) != 0 {
+		t.Fatalf("upstream touched while disabled: %v", calls)
+	}
+}
+
 // TestForwardDeepSeekWebStreams proves a browser-login credential completes a
 // streaming turn end to end: the four upstream calls happen in order, the proof
 // of work is actually solved, the reasoning and answer channels stay separate,

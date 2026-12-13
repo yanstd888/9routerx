@@ -432,6 +432,12 @@ func grokScanNDJSON(body io.Reader, emit func(grokChunk)) error {
 
 // ForwardGrokWeb routes a chat completion through grok.com's web client.
 func ForwardGrokWeb(w http.ResponseWriter, req *Request) error {
+	if !CheckWebExecutorAllowed(w, "grok-web") {
+		return &proxy.UpstreamError{
+			StatusCode: http.StatusForbidden,
+			Body:       []byte(`{"error":{"code":"web_executors_disabled","message":"grok-web is disabled by policy","type":"policy_error"}}`),
+		}
+	}
 	ctx := req.Ctx
 	if ctx == nil {
 		ctx = context.Background()

@@ -108,6 +108,7 @@ func TestGeminiDOMCapture(t *testing.T) {
 func TestGeminiBrowserLeasePool(t *testing.T) {
 	t.Run("gated_by_web_executors_disabled", func(t *testing.T) {
 		SetWebExecutorsEnabled(false)
+		t.Setenv("ENABLE_WEB_EXECUTORS", "")
 		pool := NewGeminiBrowserLeasePool(1, time.Second)
 		_, err := pool.Acquire(context.Background(), "c1")
 		if !errors.Is(err, ErrWebExecutorsDisabled) {

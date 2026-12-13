@@ -40,6 +40,12 @@ var (
 )
 
 func ForwardAdaptaWeb(w http.ResponseWriter, req *Request) error {
+	if !CheckWebExecutorAllowed(w, "adapta-web") {
+		return &proxy.UpstreamError{
+			StatusCode: http.StatusForbidden,
+			Body:       []byte(`{"error":{"code":"web_executors_disabled","message":"adapta-web is disabled by policy","type":"policy_error"}}`),
+		}
+	}
 	if req.Config == nil {
 		return proxy.UpstreamFailure(http.StatusBadGateway, "Adapta provider config missing")
 	}

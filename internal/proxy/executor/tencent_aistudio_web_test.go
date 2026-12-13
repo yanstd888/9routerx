@@ -12,6 +12,9 @@ import (
 )
 
 func TestForwardTencentAistudioWeb(t *testing.T) {
+	SetWebExecutorsEnabled(true)
+	t.Cleanup(func() { SetWebExecutorsEnabled(false) })
+
 	var path, cookie, origin, referer string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path, cookie, origin, referer = r.URL.Path, r.Header.Get("Cookie"), r.Header.Get("Origin"), r.Header.Get("Referer")
@@ -37,6 +40,38 @@ func TestForwardTencentAistudioWeb(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "tencent-ok") {
 		t.Fatalf("body = %s", rec.Body.String())
+	}
+}
+
+// With web executors disabled the lane must refuse before it uses the stored
+// Tencent session Cookie.
+func TestForwardTencentAistudioWebHonorsWebExecutorGate(t *testing.T) {
+	SetWebExecutorsEnabled(false)
+	t.Setenv("ENABLE_WEB_EXECUTORS", "")
+	t.Cleanup(func() { SetWebExecutorsEnabled(false) })
+
+	var hits int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+	}))
+	defer server.Close()
+
+	req := &Request{
+		Ctx:    proxy.WithAllowLoopback(context.Background()),
+		APIKey: "Cookie: session=abc",
+		Client: server.Client(),
+		Body:   []byte(`{"model":"hy3-g","messages":[{"role":"user","content":"hi"}]}`),
+		Config: &providers.ProviderConfig{BaseURL: server.URL},
+	}
+	rec := httptest.NewRecorder()
+	if err := ForwardTencentAistudioWeb(rec, req); err == nil {
+		t.Fatal("tencent-aistudio-web ran while web executors were disabled")
+	}
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+	if hits != 0 {
+		t.Fatalf("upstream touched %d times while disabled", hits)
 	}
 }
 

@@ -98,6 +98,28 @@ func TestOpenCodeServerSessionError(t *testing.T) {
 	}
 }
 
+// One client's session error must not abort another client's stream on the
+// shared OpenCode server bus.
+func TestOpenCodeServerIgnoresAnotherSessionsError(t *testing.T) {
+	f := newOpenCodeServerFixture(t)
+	f.setEvents(
+		opencodeServerEventFrame("message.updated", `{"type":"message.updated","properties":{"sessionID":"ses_fixture","info":{"id":"msg_1","role":"assistant","sessionID":"ses_fixture"}}}`),
+		opencodeServerEventFrame("session.error", `{"type":"session.error","properties":{"sessionID":"ses_other","error":{"message":"other session failed"}}}`),
+		opencodeServerEventFrame("session.idle", `{"type":"session.idle","properties":{"sessionID":"ses_fixture"}}`),
+	)
+	rec := httptest.NewRecorder()
+	if err := ForwardOpenCodeServer(rec, opencodeServerRequest(f, "big-pickle", true, nil)); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	body := rec.Body.String()
+	if strings.Contains(body, "other session failed") {
+		t.Fatalf("another session's error was relayed: %s", body)
+	}
+	if !strings.Contains(body, "data: [DONE]") {
+		t.Fatalf("another session's error aborted the stream: %s", body)
+	}
+}
+
 func TestOpenCodeServerFilePartGuard(t *testing.T) {
 	cases := map[string]bool{
 		"data:image/png;base64,AAAA": true,

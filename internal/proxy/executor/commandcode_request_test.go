@@ -536,6 +536,39 @@ func TestCommandcodeSessionKeyStablePerConversation(t *testing.T) {
 	}
 }
 
+// Two gateway keys sharing one connection (and sending no session data) must
+// not derive the same upstream threadId: the client controls its session id,
+// so an unnamespaced key would let one key name another key's conversation.
+func TestForwardCommandcodeThreadIDIsNamespacedPerAPIKey(t *testing.T) {
+	var sessionIDs []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sessionIDs = append(sessionIDs, r.Header.Get("x-session-id"))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("data: {\"type\":\"text-delta\",\"text\":\"ok\"}\n"))
+	}))
+	defer server.Close()
+
+	for _, key := range []string{"key-a", "key-b"} {
+		req := &Request{
+			Client:       server.Client(),
+			Config:       &providers.ProviderConfig{BaseURL: server.URL},
+			APIKey:       key,
+			ConnectionID: "conn-1",
+			IsStream:     true,
+			Body:         []byte(`{"model":"cc-model","messages":[{"role":"user","content":"hi"}]}`),
+		}
+		if err := ForwardCommandcode(httptest.NewRecorder(), req); err != nil {
+			t.Fatalf("ForwardCommandcode(%s): %v", key, err)
+		}
+	}
+	if len(sessionIDs) != 2 {
+		t.Fatalf("upstream calls = %d, want 2", len(sessionIDs))
+	}
+	if sessionIDs[0] == sessionIDs[1] {
+		t.Fatalf("two API keys share threadId %q", sessionIDs[0])
+	}
+}
+
 func TestForwardCommandcodeRetriesTransient(t *testing.T) {
 	calls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

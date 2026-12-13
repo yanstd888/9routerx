@@ -108,6 +108,30 @@ func grokChatRequest(t *testing.T, body string, cookie string, stream bool) *Req
 	}
 }
 
+// With web executors disabled the lane must refuse before it uses the stored
+// grok.com Cookie.
+func TestForwardGrokWebHonorsWebExecutorGate(t *testing.T) {
+	SetWebExecutorsEnabled(false)
+	t.Setenv("ENABLE_WEB_EXECUTORS", "")
+	t.Cleanup(func() { SetWebExecutorsEnabled(false) })
+
+	hits := 0
+	grokTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		hits++
+	})
+	rec := httptest.NewRecorder()
+	req := grokChatRequest(t, `{"model":"grok-4","messages":[{"role":"user","content":"hi"}]}`, "sso=abc", false)
+	if err := ForwardGrokWeb(rec, req); err == nil {
+		t.Fatal("grok-web ran while web executors were disabled")
+	}
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+	if hits != 0 {
+		t.Fatalf("upstream touched %d times while disabled", hits)
+	}
+}
+
 func TestForwardGrokWebStream(t *testing.T) {
 	ndjson := strings.Join([]string{
 		`{"result":{"response":{"token":"Hello"}}}`,

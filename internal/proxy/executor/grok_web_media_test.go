@@ -30,6 +30,31 @@ func TestGrokFindVideoURL(t *testing.T) {
 	}
 }
 
+// With web executors disabled the Imagine lane must refuse before it uses the
+// stored grok.com Cookie.
+func TestGenerateGrokMediaHonorsWebExecutorGate(t *testing.T) {
+	SetWebExecutorsEnabled(false)
+	t.Setenv("ENABLE_WEB_EXECUTORS", "")
+	t.Cleanup(func() { SetWebExecutorsEnabled(false) })
+
+	hits := 0
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+	}))
+	defer site.Close()
+	prevURL, prevFactory := grokWebChatURL, grokTransportFactory
+	grokWebChatURL = site.URL
+	grokTransportFactory = func(*http.Client, string) (grokDoer, error) { return &grokPlainDoer{}, nil }
+	t.Cleanup(func() { grokWebChatURL, grokTransportFactory = prevURL, prevFactory })
+
+	if _, err := GenerateGrokMedia(context.Background(), nil, "sso=abc", "a cat", "image", "1:1", 0, 1); err == nil {
+		t.Fatal("grok-web media ran while web executors were disabled")
+	}
+	if hits != 0 {
+		t.Fatalf("upstream touched %d times while disabled", hits)
+	}
+}
+
 func TestGenerateGrokMediaImage(t *testing.T) {
 	jpeg := []byte{0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0}
 	card := `{"image_chunk":{"progress":100,"imageUrl":"/img/final.jpg","mimeType":"image/jpeg"}}`

@@ -209,7 +209,7 @@ func qoderCachedModelConfigAny(creds QoderCosyCreds, region QoderRegion) *qoderC
 
 // qoderFetchCatalogOnce performs the COSY-signed GET of /algo/api/v2/model/list.
 func qoderFetchCatalogOnce(ctx context.Context, do QoderDoer, creds QoderCosyCreds, region QoderRegion) (*qoderCatalog, error) {
-	modelListURL := QoderEndpointsFor(string(region)).ModelListURLForToken(creds.AuthToken)
+	modelListURL := QoderEndpointsForRegion(region).ModelListURLForToken(creds.AuthToken)
 
 	headers, err := buildQoderCosyHeaders(nil, modelListURL, creds)
 	if err != nil {

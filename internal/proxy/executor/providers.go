@@ -648,8 +648,11 @@ func ForwardCommandcode(w http.ResponseWriter, req *Request) error {
 	// sends no session at all must not fall through to a per-request random
 	// id — that re-cached the whole prefix on every request (upstream
 	// decolua/9router#5006 measured 0 cache reads on 4.7B prompt tokens).
-	reqBody, err := buildCommandcodeBodyForSession(body, oreq.Model,
-		commandcodeSessionKey(body, req.SessionID, req.ConnectionID))
+	sessionKey := commandcodeSessionKey(body, req.SessionID, req.ConnectionID)
+	if sessionKey != "" {
+		sessionKey = commandcodeKeyNamespace(req.APIKey) + sessionKey
+	}
+	reqBody, err := buildCommandcodeBodyForSession(body, oreq.Model, sessionKey)
 	if err != nil {
 		return fmt.Errorf("marshal commandcode body: %w", err)
 	}

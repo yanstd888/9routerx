@@ -26,6 +26,9 @@ func TestNotrackCookieAndModel(t *testing.T) {
 }
 
 func TestForwardNotrackWeb(t *testing.T) {
+	SetWebExecutorsEnabled(true)
+	t.Cleanup(func() { SetWebExecutorsEnabled(false) })
+
 	var path, cookie, userAgent string
 	var payload map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -65,5 +68,37 @@ func TestForwardNotrackWeb(t *testing.T) {
 	body := rec.Body.String()
 	if !strings.Contains(body, `"content":"not"`) || !strings.Contains(body, `"content":"rack-ok"`) || strings.Contains(body, "ignored") {
 		t.Fatalf("body = %s", body)
+	}
+}
+
+// With web executors disabled the lane must refuse before it uses the stored
+// NoTrack cookie.
+func TestForwardNotrackWebHonorsWebExecutorGate(t *testing.T) {
+	SetWebExecutorsEnabled(false)
+	t.Setenv("ENABLE_WEB_EXECUTORS", "")
+	t.Cleanup(func() { SetWebExecutorsEnabled(false) })
+
+	var hits int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+	}))
+	defer server.Close()
+
+	req := &Request{
+		Ctx:    proxy.WithAllowLoopback(context.Background()),
+		APIKey: "uid=1; si_usr_id=2; si_ses_id=3",
+		Client: server.Client(),
+		Body:   []byte(`{"model":"ntw/notrack-c","messages":[{"role":"user","content":"hi"}]}`),
+		Config: &providers.ProviderConfig{BaseURL: server.URL},
+	}
+	rec := httptest.NewRecorder()
+	if err := ForwardNotrackWeb(rec, req); err == nil {
+		t.Fatal("notrack-web ran while web executors were disabled")
+	}
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+	if hits != 0 {
+		t.Fatalf("upstream touched %d times while disabled", hits)
 	}
 }

@@ -25,6 +25,12 @@ const (
 // ForwardNotrackWeb posts one flattened prompt to /api/dispatch and converts
 // the upstream notrack events into OpenAI frames or one completion.
 func ForwardNotrackWeb(w http.ResponseWriter, req *Request) error {
+	if !CheckWebExecutorAllowed(w, "notrack-web") {
+		return &proxy.UpstreamError{
+			StatusCode: http.StatusForbidden,
+			Body:       []byte(`{"error":{"code":"web_executors_disabled","message":"notrack-web is disabled by policy","type":"policy_error"}}`),
+		}
+	}
 	if req.Config == nil {
 		return proxy.UpstreamFailure(http.StatusBadGateway, "NoTrack provider config missing")
 	}

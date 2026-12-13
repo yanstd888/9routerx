@@ -34,6 +34,12 @@ var (
 )
 
 func ForwardChatplayground(w http.ResponseWriter, req *Request) error {
+	if !CheckWebExecutorAllowed(w, "chatplayground") {
+		return &proxy.UpstreamError{
+			StatusCode: http.StatusForbidden,
+			Body:       []byte(`{"error":{"code":"web_executors_disabled","message":"chatplayground is disabled by policy","type":"policy_error"}}`),
+		}
+	}
 	if req.Config == nil {
 		return proxy.UpstreamFailure(http.StatusBadGateway, "ChatPlayground provider config missing")
 	}

@@ -54,7 +54,14 @@ func QoderRegionOf(providerID string) QoderRegion {
 
 // QoderEndpointsFor returns the endpoint set for one provider id.
 func QoderEndpointsFor(providerID string) QoderEndpoints {
-	if QoderRegionOf(providerID) == QoderRegionCN {
+	return QoderEndpointsForRegion(QoderRegionOf(providerID))
+}
+
+// QoderEndpointsForRegion returns the endpoint set for a deployment. Chat
+// knows only the region (derived from the endpoint host), so it must not go
+// through the provider-id lookup: the region string is not a provider id.
+func QoderEndpointsForRegion(region QoderRegion) QoderEndpoints {
+	if region == QoderRegionCN {
 		return QoderEndpoints{
 			JobTokenExchangeURL: "https://openapi.qoder.com.cn/api/v1/jobToken/exchange",
 			UserInfoURL:         "https://openapi.qoder.com.cn/api/v1/userinfo",

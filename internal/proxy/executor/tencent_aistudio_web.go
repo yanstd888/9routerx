@@ -47,6 +47,12 @@ func readAllBounded(r io.Reader) []byte {
 }
 
 func ForwardTencentAistudioWeb(w http.ResponseWriter, req *Request) error {
+	if !CheckWebExecutorAllowed(w, "tencent-aistudio-web") {
+		return &proxy.UpstreamError{
+			StatusCode: http.StatusForbidden,
+			Body:       []byte(`{"error":{"code":"web_executors_disabled","message":"tencent-aistudio-web is disabled by policy","type":"policy_error"}}`),
+		}
+	}
 	if req.Config == nil {
 		return proxy.UpstreamFailure(http.StatusBadGateway, "Tencent AI Studio provider config missing")
 	}

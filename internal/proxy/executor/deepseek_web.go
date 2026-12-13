@@ -59,6 +59,12 @@ func deepSeekFirstMessageFingerprint(messages []deepSeekMessage) string {
 // fingerprint, whether the conversation is pinned to one upstream session with
 // only its new tail sent, and how many turns one account may run at once.
 func ForwardDeepSeekWeb(w http.ResponseWriter, req *Request) error {
+	if !CheckWebExecutorAllowed(w, "deepseek-web") {
+		return &proxy.UpstreamError{
+			StatusCode: http.StatusForbidden,
+			Body:       []byte(`{"error":{"code":"web_executors_disabled","message":"deepseek-web is disabled by policy","type":"policy_error"}}`),
+		}
+	}
 	var envelope deepSeekRequestEnvelope
 	if err := json.Unmarshal(req.Body, &envelope); err != nil {
 		return fmt.Errorf("deepseek-web: parse request: %w", err)

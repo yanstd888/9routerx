@@ -93,6 +93,18 @@ func commandcodeSessionKey(body []byte, headerSession, connectionID string) stri
 	return ""
 }
 
+// commandcodeKeyNamespace binds a thread identity to the gateway key that
+// asked for it. The client controls the session headers/body and the
+// connection-wide fallback is shared by every client on that connection, so
+// without this one key could name another key's upstream conversation.
+func commandcodeKeyNamespace(apiKey string) string {
+	if apiKey == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(apiKey))
+	return "key\000" + hex.EncodeToString(sum[:8]) + "\000"
+}
+
 var commandcodeClaudeSessionRe = regexp.MustCompile(`(?i)_session_([0-9a-f][0-9a-f-]*)$`)
 
 // commandcodeBodySession reads the client's own session declaration out of the

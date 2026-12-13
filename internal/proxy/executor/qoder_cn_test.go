@@ -2,6 +2,9 @@
 package executor
 
 import (
+	"context"
+	"net/http"
+	"strings"
 	"testing"
 
 	"9routerx/proxy/internal/providers"
@@ -69,5 +72,40 @@ func TestQoderProvidersAreIsolated(t *testing.T) {
 	}
 	if providers.ResolveAlias("qdcn") != "qoder-cn" {
 		t.Error("alias qdcn must resolve to qoder-cn")
+	}
+}
+
+// A CN connection's PAT must be exchanged on the CN deployment. The region
+// value is what the executor knows at this point; passing it to a helper keyed
+// on the provider id silently selected the Intl hosts.
+func TestQoderCNCredentialExchangeStaysOnCN(t *testing.T) {
+	var gotURL string
+	do := func(_ context.Context, _, rawURL string, _ map[string]string, _ []byte) (int, []byte, error) {
+		gotURL = rawURL
+		return http.StatusOK, []byte(`{"token":"jt-new"}`), nil
+	}
+	creds := QoderCosyCreds{UserID: "u1", AuthToken: "pt-secret"}
+	if _, err := qoderResolveCredential(context.Background(), do, creds, QoderRegionCN); err != nil {
+		t.Fatalf("qoderResolveCredential: %v", err)
+	}
+	if !strings.Contains(gotURL, "qoder.com.cn") {
+		t.Fatalf("CN PAT exchange went to %q", gotURL)
+	}
+}
+
+// The CN model list is COSY-signed with the CN identity, so it must be fetched
+// from the CN gateway too.
+func TestQoderCNModelListStaysOnCN(t *testing.T) {
+	var gotURL string
+	do := func(_ context.Context, _, rawURL string, _ map[string]string, _ []byte) (int, []byte, error) {
+		gotURL = rawURL
+		return http.StatusOK, []byte(`{"chat":[{"key":"m1"}]}`), nil
+	}
+	creds := QoderCosyCreds{UserID: "u1", AuthToken: "jt-x"}
+	if _, err := qoderFetchCatalogOnce(context.Background(), do, creds, QoderRegionCN); err != nil {
+		t.Fatalf("qoderFetchCatalogOnce: %v", err)
+	}
+	if !strings.Contains(gotURL, "qoder.com.cn") {
+		t.Fatalf("CN model list went to %q", gotURL)
 	}
 }

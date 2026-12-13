@@ -41,6 +41,9 @@ func TestChatplaygroundModelAndPayload(t *testing.T) {
 }
 
 func TestForwardChatplayground(t *testing.T) {
+	SetWebExecutorsEnabled(true)
+	t.Cleanup(func() { SetWebExecutorsEnabled(false) })
+
 	var path, auth string
 	var payload map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -74,5 +77,37 @@ func TestForwardChatplayground(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "cpl-ok") || strings.Contains(rec.Body.String(), "CHAT_ID") {
 		t.Fatalf("body = %s", rec.Body.String())
+	}
+}
+
+// With web executors disabled the lane must refuse before it exchanges the
+// stored Clerk token or calls the upstream.
+func TestForwardChatplaygroundHonorsWebExecutorGate(t *testing.T) {
+	SetWebExecutorsEnabled(false)
+	t.Setenv("ENABLE_WEB_EXECUTORS", "")
+	t.Cleanup(func() { SetWebExecutorsEnabled(false) })
+
+	var hits int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+	}))
+	defer server.Close()
+
+	req := &Request{
+		Ctx:    proxy.WithAllowLoopback(context.Background()),
+		Client: server.Client(),
+		APIKey: "Bearer " + cplTestJWT(t),
+		Body:   []byte(`{"model":"chatplayground/gpt-6.1-sol","messages":[{"role":"user","content":"hi"}]}`),
+		Config: &providers.ProviderConfig{BaseURL: server.URL + "/api/chat"},
+	}
+	rec := httptest.NewRecorder()
+	if err := ForwardChatplayground(rec, req); err == nil {
+		t.Fatal("chatplayground ran while web executors were disabled")
+	}
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+	if hits != 0 {
+		t.Fatalf("upstream touched %d times while disabled", hits)
 	}
 }

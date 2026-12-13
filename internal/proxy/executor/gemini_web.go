@@ -33,6 +33,12 @@ import (
 // accounting, cooling down — stays with the router; this returns an
 // *UpstreamError carrying the status it has to act on.
 func ForwardGeminiWeb(w http.ResponseWriter, req *Request) error {
+	if !CheckWebExecutorAllowed(w, "gemini-web") {
+		return &proxy.UpstreamError{
+			StatusCode: http.StatusForbidden,
+			Body:       []byte(`{"error":{"code":"web_executors_disabled","message":"gemini-web is disabled by policy","type":"policy_error"}}`),
+		}
+	}
 	envelope, err := geminiWebParseRequest(req)
 	if err != nil {
 		return err

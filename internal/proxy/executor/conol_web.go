@@ -22,6 +22,12 @@ const (
 )
 
 func ForwardConolWeb(w http.ResponseWriter, req *Request) error {
+	if !CheckWebExecutorAllowed(w, "conol-web") {
+		return &proxy.UpstreamError{
+			StatusCode: http.StatusForbidden,
+			Body:       []byte(`{"error":{"code":"web_executors_disabled","message":"conol-web is disabled by policy","type":"policy_error"}}`),
+		}
+	}
 	if req.Config == nil {
 		return proxy.UpstreamFailure(http.StatusBadGateway, "Conol provider config missing")
 	}

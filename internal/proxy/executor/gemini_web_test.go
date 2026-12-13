@@ -305,6 +305,35 @@ func geminiWebChunkText(chunks []geminiWebChunk) string {
 	return sb.String()
 }
 
+// With web executors disabled the lane must refuse before it bootstraps a
+// session or touches the upstream.
+func TestForwardGeminiWebHonorsWebExecutorGate(t *testing.T) {
+	SetWebExecutorsEnabled(false)
+	t.Setenv("ENABLE_WEB_EXECUTORS", "")
+	t.Cleanup(func() { SetWebExecutorsEnabled(false) })
+
+	upstream := newGeminiWebFakeUpstream(t)
+	upstream.streamBody = geminiWebStreamFixture("should not run")
+	server := withGeminiWebUpstream(t, upstream)
+
+	rec := httptest.NewRecorder()
+	err := ForwardGeminiWeb(rec, &Request{
+		Ctx:      context.Background(),
+		Config:   geminiWebTestConfig(server),
+		Body:     geminiWebTestBody(t, "gemini-3.1-flash-lite", "hi", nil),
+		IsStream: true,
+	})
+	if err == nil {
+		t.Fatal("gemini-web ran while web executors were disabled")
+	}
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+	if calls := upstream.callPaths(); len(calls) != 0 {
+		t.Fatalf("upstream touched while disabled: %v", calls)
+	}
+}
+
 // TestGeminiWebStreamsAnAnonymousTurn is the whole path: bootstrap, model
 // registry, then a streamed answer, with no credential at all.
 //
