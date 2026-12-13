@@ -524,8 +524,6 @@ func TestGeminiWebRefusesToCarryTheSessionToAnInternalUploadHost(t *testing.T) {
 	}
 }
 
-
-//
 // The site's own jar already carries these cookies, and a hand-written header
 // would be appended to the jar's rather than replace it — the same name twice,
 // which the site reads as a cancelled session.

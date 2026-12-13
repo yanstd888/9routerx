@@ -5,14 +5,18 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/log"
-	"9routerx/proxy/internal/proxy"
+	"9routerx/proxy/internal/netguard"
 )
 
 // checksumsAssetName is the manifest release.yml publishes next to every
@@ -147,9 +151,15 @@ func fetchChecksumManifest(ctx context.Context, manifestURL string) ([]byte, err
 }
 
 // updateAllowLocal reports whether the operator opted into private or loopback
-// update endpoints (a local mirror). Same switch the provider dispatch guard
-// reads.
-func updateAllowLocal() bool { return proxy.IsPrivateNetworkingAllowed() }
+// update endpoints (a local mirror): the same ALLOW_PRIVATE_NETWORKING switch
+// the provider dispatch guard reads. Read here directly because internal/proxy
+// imports this package's transitive importer (middleware -> guardrails ->
+// translator), so importing it from the updater closes an import cycle in
+// translator's tests.
+func updateAllowLocal() bool {
+	b, err := strconv.ParseBool(strings.TrimSpace(os.Getenv("ALLOW_PRIVATE_NETWORKING")))
+	return err == nil && b
+}
 
 // assertUpdateHopAllowed judges one URL the updater is about to GET: cloud
 // metadata endpoints are refused unconditionally, private/loopback targets only
@@ -188,7 +198,7 @@ func assertUpdateHopAllowed(rawURL string, allowLocal bool) error {
 func guardedUpdateClient(timeout time.Duration) *http.Client {
 	return &http.Client{
 		Timeout:   timeout,
-		Transport: proxy.NewDirectSafeTransport(),
+		Transport: guardedUpdateTransport(),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
 				return fmt.Errorf("stopped after 10 redirects")
@@ -196,6 +206,35 @@ func guardedUpdateClient(timeout time.Duration) *http.Client {
 			return assertUpdateHopAllowed(req.URL.String(), false)
 		},
 	}
+}
+
+// guardedUpdateTransport is the direct (no proxy) transport of the update
+// downloads, with a dial-time guard against private and reserved addresses.
+// The predicate is netguard's, the same one internal/proxy's safe dialer uses;
+// the dialer is built here rather than imported from internal/proxy because of
+// the import cycle described on updateAllowLocal.
+func guardedUpdateTransport() *http.Transport {
+	dialer := &net.Dialer{
+		Timeout:   30 * time.Second,
+		KeepAlive: 30 * time.Second,
+		ControlContext: func(_ context.Context, _, address string, _ syscall.RawConn) error {
+			if updateAllowLocal() {
+				return nil
+			}
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				host = address
+			}
+			if ip := netguard.ParseIP(host); ip != nil && netguard.IsPrivateOrReserved(ip) {
+				return fmt.Errorf("updater: request to private/reserved IP %s blocked", ip)
+			}
+			return nil
+		},
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.DialContext = dialer.DialContext
+	return transport
 }
 
 // logChecksumLookupFailure records why the checksum is missing. The check itself

@@ -120,7 +120,7 @@ func DoFreebuffHTTP(ctx context.Context, client *http.Client, req *http.Request)
 		return resp, err
 	}
 	if resp != nil {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 	}
 	reqClone := req.Clone(ctx)
 	if reqClone.GetBody != nil {

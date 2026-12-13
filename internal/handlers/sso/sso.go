@@ -279,7 +279,8 @@ func assertOIDCURLAllowed(ctx context.Context, rawURL string) error {
 	if err != nil || u.Host == "" {
 		return fmt.Errorf("invalid URL")
 	}
-	if u.Scheme != "https" && !(allowLocal && u.Scheme == "http") {
+	allowedScheme := u.Scheme == "https" || (allowLocal && u.Scheme == "http")
+	if !allowedScheme {
 		return fmt.Errorf("URL must use https")
 	}
 	return nil
