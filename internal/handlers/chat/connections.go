@@ -1301,8 +1301,19 @@ func filterConnectionsForModel(provider string, connections []*models.ProviderCo
 	if settings == nil || settings.ProviderStrategies == nil || model == "" {
 		return connections
 	}
-	strat, ok := settings.ProviderStrategies[provider]
-	if !ok || !strat.StrictModelAssignment {
+	// The strategy may be stored under the dashboard alias or the canonical id
+	// while the request names the other spelling (the same mismatch
+	// connRotationStrategy resolves): a raw lookup would miss and silently
+	// disable strict assignment.
+	var strat db.ProviderStrategy
+	found := false
+	for _, key := range providerStrategyKeys(provider) {
+		if s, ok := settings.ProviderStrategies[key]; ok {
+			strat, found = s, true
+			break
+		}
+	}
+	if !found || !strat.StrictModelAssignment {
 		return connections
 	}
 

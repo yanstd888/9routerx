@@ -9,6 +9,7 @@ import (
 	"9routerx/proxy/internal/models"
 	"9routerx/proxy/internal/providers"
 	"9routerx/proxy/internal/thinking"
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -315,10 +316,48 @@ func (h *ChatHandler) accessCandidates(modelID string) []string {
 
 	add(bare)
 	add(modelID)
-	if info, err := h.resolveModel(bare); err == nil && info != nil && info.Provider != "" {
+	// A combo is matched on its own name only. Adding its first resolved seat
+	// here let a key that cannot even list the combo call it whenever that
+	// seat happened to be allowed, and dispatch then ran every seat.
+	if info, err := h.resolveModel(bare); err == nil && info != nil && info.Provider != "" && len(info.ComboModels) == 0 {
 		add(info.Provider + "/" + info.Model)
 	}
 	return out
+}
+
+// comboSeatsAllowed drops the seats of a combo the calling key's model policy
+// forbids, before any of them is dispatched. The entry-point gate only judged
+// the requested id (the combo name), so without this a restricted key could
+// spend every seat behind it, including models its deny list excludes.
+//
+// The allowlist is loaded once for the whole ladder. A policy read failure
+// aborts the request with the same 503 the entry gate writes: dropping every
+// seat instead would surface as "all combo models failed" and hide a policy
+// outage the client has to see. It reports false when the response was written.
+func (h *ChatHandler) comboSeatsAllowed(ctx context.Context, cw *committedResponseWriter, seats []string) ([]string, bool) {
+	key := requestKeyFromContext(ctx)
+	patterns, err := h.effectiveAllowedModels(key)
+	if err != nil {
+		writeModelAccessError(cw, err)
+		return nil, false
+	}
+	out := make([]string, 0, len(seats))
+	for _, seat := range seats {
+		if err := h.checkModelHidden(key, seat); err != nil {
+			log.Info("combo", "seat hidden for api key, skipping", "model", seat)
+			continue
+		}
+		if !modelAllowed(patterns, h.accessCandidates(seat)...) {
+			log.Info("combo", "seat denied by api key allowlist, skipping", "model", seat)
+			continue
+		}
+		out = append(out, seat)
+	}
+	if len(seats) > 0 && len(out) == 0 {
+		writeModelAccessError(cw, &ErrModelNotAllowed{Model: seats[0]})
+		return nil, false
+	}
+	return out, true
 }
 
 // checkModelAccess is the dispatch gate. Callers run it after the bypass path

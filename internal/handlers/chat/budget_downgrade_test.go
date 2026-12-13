@@ -3,12 +3,18 @@ package chat
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"9routerx/proxy/internal/budget"
+	"9routerx/proxy/internal/db"
+	"9routerx/proxy/internal/middleware"
+	"9routerx/proxy/internal/models"
+	"9routerx/proxy/internal/providers"
 )
 
 func budgetTestDecision() budget.Decision {
@@ -29,11 +35,13 @@ func TestApplyBudgetDowngradeReroutesToCheapest(t *testing.T) {
 	budget.SetBreachMode(budget.BreachModeDowngrade)
 	t.Cleanup(func() { budget.SetBreachMode(prevMode) })
 
+	InvalidateHiddenModelsCache()
+	h := NewChatHandler(nil)
 	rec := httptest.NewRecorder()
 	ctx := budget.WithBudgetDowngrade(context.Background(), budgetTestDecision())
 	body := []byte(`{"model":"deepseek-reasoner","messages":[{"role":"user","content":"hi"}]}`)
 
-	newBody, handled := applyBudgetDowngrade(ctx, rec, body, "deepseek", "deepseek-reasoner")
+	newBody, handled := h.applyBudgetDowngrade(ctx, rec, body, "deepseek", "deepseek-reasoner")
 	if !handled {
 		t.Fatal("marked refusal not handled")
 	}
@@ -59,7 +67,8 @@ func TestApplyBudgetDowngradeNoCandidateWritesGeneric402(t *testing.T) {
 	body := []byte(`{"model":"deepseek-reasoner","messages":[{"role":"user","content":"hi"}]}`)
 
 	// A provider with no registry models offers no candidate.
-	newBody, handled := applyBudgetDowngrade(ctx, rec, body, "provider-without-models", "whatever")
+	h := NewChatHandler(nil)
+	newBody, handled := h.applyBudgetDowngrade(ctx, rec, body, "provider-without-models", "whatever")
 	if !handled {
 		t.Fatal("marked refusal not handled")
 	}
@@ -70,6 +79,64 @@ func TestApplyBudgetDowngradeNoCandidateWritesGeneric402(t *testing.T) {
 		t.Errorf("body = %s, want the generic wording", rec.Body.String())
 	}
 	_ = newBody
+}
+
+// TestBudgetDowngradeRespectsKeyAllowlist is the red test for the downgrade
+// bypass: the cheapest model is chosen after the entry-point access gate ran,
+// so it must be checked against the key's policy before the body is rewritten
+// and dispatched.
+func TestBudgetDowngradeRespectsKeyAllowlist(t *testing.T) {
+	var upstreamHits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&upstreamHits, 1)
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"downgraded answered"}}]}`))
+	}))
+	defer srv.Close()
+
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	if _, err := database.Exec(`DELETE FROM providerConnections`); err != nil {
+		t.Fatalf("clear connections: %v", err)
+	}
+	seedConnDB(t, database, "deepseek", "conn-dg", "sk-dg", srv.URL)
+	repo := db.NewRepo(database)
+	InvalidateHiddenModelsCache()
+
+	// Pick a requested model that the downgrade will not land on, so the
+	// cheapest model is genuinely a different (and denied) one.
+	body := []byte(`{"model":"placeholder","messages":[{"role":"user","content":"hi"}]}`)
+	cheapest, _, ok := cheapestModelFor("deepseek", providers.ProviderModels["deepseek"], estimatePromptTokens(body))
+	if !ok {
+		t.Fatal("no cheapest model for deepseek")
+	}
+	original := ""
+	for _, m := range providers.ProviderModels["deepseek"] {
+		if !strings.EqualFold(m, cheapest) {
+			original = m
+			break
+		}
+	}
+	if original == "" {
+		t.Fatal("no second deepseek model to request")
+	}
+	body = []byte(`{"model":"` + original + `","messages":[{"role":"user","content":"hi"}]}`)
+	if err := repo.SetAllowedModels("1", []string{original}); err != nil {
+		t.Fatalf("SetAllowedModels: %v", err)
+	}
+
+	ctx := budget.WithBudgetDowngrade(context.Background(), budgetTestDecision())
+	ctx = context.WithValue(ctx, middleware.ApiKeyContextKey, &models.APIKey{ID: "1"})
+	h := NewChatHandler(repo)
+	rec := httptest.NewRecorder()
+	_ = h.handleAccountFallback(ctx, rec, "deepseek", original, "", body, false, false, "/v1/chat/completions")
+
+	if rec.Code != http.StatusPaymentRequired {
+		t.Fatalf("status = %d, want 402 (cheapest model %q is outside the key's allowlist); body: %s", rec.Code, cheapest, rec.Body.String())
+	}
+	if got := atomic.LoadInt32(&upstreamHits); got != 0 {
+		t.Fatalf("denied downgrade model was dispatched %d time(s)", got)
+	}
 }
 
 // TestBreachModeContract pins the mode holder: reject is the default,

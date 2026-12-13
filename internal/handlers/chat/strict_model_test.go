@@ -85,6 +85,24 @@ func TestFilterConnectionsForModel_Conditions(t *testing.T) {
 	}
 }
 
+// TestFilterConnectionsForModelResolvesProviderSpelling is the red test for the
+// strict-assignment lookup: the strategy is stored under the dashboard alias
+// ("ds") while the request names the canonical id ("deepseek"), and the raw map
+// lookup used to miss and silently skip the filter.
+func TestFilterConnectionsForModelResolvesProviderSpelling(t *testing.T) {
+	connAssigned := &models.ProviderConnection{ID: "c1", Data: `{"assignedModel":"model-a"}`}
+	connOther := &models.ProviderConnection{ID: "c2", Data: `{"assignedModel":"model-b"}`}
+	settings := &db.SettingsData{
+		ProviderStrategies: map[string]db.ProviderStrategy{
+			"ds": {StrictModelAssignment: true},
+		},
+	}
+	res := filterConnectionsForModel("deepseek", []*models.ProviderConnection{connAssigned, connOther}, "model-a", settings)
+	if len(res) != 1 || res[0].ID != "c1" {
+		t.Fatalf("strict assignment stored under the provider alias was not applied: got %v", res)
+	}
+}
+
 func TestGetBestConnection_StrictAssignmentIntegration(t *testing.T) {
 	database, cleanup := setupChatTestDB(t)
 	defer cleanup()

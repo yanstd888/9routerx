@@ -67,7 +67,12 @@ func cheapestModelFor(provider string, models []string, estimatedTokens int) (mo
 // applyBudgetDowngrade handles a marked refusal. The reroute rewrites the
 // model in the body and flags the response header; the same generic 402 the
 // middleware writes is the answer when no candidate fits.
-func applyBudgetDowngrade(ctx context.Context, w http.ResponseWriter, body []byte, provider, model string) ([]byte, bool) {
+//
+// The entry-point access gate judged the model the client named, and this
+// rewrite happens after it, so the cheapest model is checked against the same
+// per-key policy before it replaces the requested one. A denied candidate is
+// refused with the generic 402 rather than dispatched.
+func (h *ChatHandler) applyBudgetDowngrade(ctx context.Context, w http.ResponseWriter, body []byte, provider, model string) ([]byte, bool) {
 	d, marked := budget.BudgetDowngradeFrom(ctx)
 	if !marked || !d.Refuse {
 		return body, false
@@ -82,6 +87,10 @@ func applyBudgetDowngrade(ctx context.Context, w http.ResponseWriter, body []byt
 	if !ok || strings.EqualFold(cheapest, model) {
 		// Nothing cheaper fits: the generic refusal stands, worded exactly
 		// like the middleware's reject path so the client contract holds.
+		rejectBudgetGeneric(w, d)
+		return body, true
+	}
+	if err := h.checkModelAccess(requestKeyFromContext(ctx), provider+"/"+cheapest); err != nil {
 		rejectBudgetGeneric(w, d)
 		return body, true
 	}

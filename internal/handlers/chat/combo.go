@@ -860,6 +860,14 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 	// The smart and tokenmaxxing strategies are exempt: they compute dynamic
 	// ranking (by task suitability and quota allowance respectively), so honoring
 	// stored order would defeat the evaluation they exist to perform.
+	//
+	// The key's model policy is applied to the seats BEFORE routing: the
+	// entry-point gate only saw the requested id, so every seat behind a combo
+	// name has to be admitted here or not dispatched at all.
+	comboModels, allowed := h.comboSeatsAllowed(ctx, cw, comboModels)
+	if !allowed {
+		return
+	}
 	ctx, models := h.routeComboModels(ctx, body, comboModels, strategy, comboName, stickyLimit)
 
 	// B7 context-window fallback (default OFF): when the knob is on and the
@@ -1389,6 +1397,12 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 	var quotaWait *quotaWaitConfig
 	if settings, _ := h.Repo.GetSettings(); settings != nil && settings.QuotaWaitEnabled {
 		quotaWait = &quotaWaitConfig{maxWait: time.Duration(settings.QuotaWaitMaxSeconds) * time.Second}
+	}
+	// The same per-seat policy as the chat ladder: the entry gate judged the
+	// requested id only, so the seats are admitted here before routing.
+	comboModels, allowed := h.comboSeatsAllowed(ctx, cw, comboModels)
+	if !allowed {
+		return
 	}
 	ctx, models = h.routeComboModels(ctx, bodyJSON, comboModels, strategy, comboName, stickyLimit)
 	if required := DetectRequiredCapabilities(bodyJSON); len(required) > 0 {
@@ -1931,6 +1945,12 @@ func (h *ChatHandler) handleFusion(ctx context.Context, w http.ResponseWriter, b
 	if blocked {
 		return
 	}
+	// The panel fans out to every member, so the key's model policy is
+	// applied to the panel before the strategy orders it.
+	comboModels, allowed := h.comboSeatsAllowed(ctx, cw, comboModels)
+	if !allowed {
+		return
+	}
 	panel := h.ApplyComboStrategy(strategy, comboModels, comboName, stickyLimit)
 	if len(panel) == 0 {
 		handlerutil.WriteJSONError(cw, http.StatusBadRequest, "fusion combo has no models")
@@ -2018,6 +2038,15 @@ func (h *ChatHandler) handleFusion(ctx context.Context, w http.ResponseWriter, b
 		return
 	}
 
+	// A custom judge is dispatched like any other model, and it is named by the
+	// operator's combo config rather than by the client, so it gets the same
+	// per-key policy check the panel seats get.
+	if customJudgeModel != "" {
+		if err := h.checkModelAccess(requestKeyFromContext(ctx), judgeModel); err != nil {
+			writeModelAccessError(cw, err)
+			return
+		}
+	}
 	modelInfo := h.resolveModelEntry(judgeModel)
 	if modelInfo == nil {
 		handlerutil.WriteJSONError(cw, http.StatusBadGateway, fmt.Sprintf("unresolved judge model: %s", judgeModel))
