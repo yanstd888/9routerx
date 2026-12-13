@@ -16,6 +16,7 @@ import (
 	"9routerx/proxy/internal/log"
 	"9routerx/proxy/internal/models"
 	"9routerx/proxy/internal/providers"
+	"9routerx/proxy/internal/proxy"
 )
 
 // Model arena (N18b): run one prompt against several of the operator's own
@@ -164,7 +165,11 @@ func (h *DashboardHandler) arenaRunOne(ctx context.Context, member, prompt strin
 	req.Header.Set("Authorization", "Bearer "+credential)
 	req.Header.Set("Content-Type", "application/json")
 
-	client := &http.Client{Timeout: arenaRequestTimeout}
+	client := &http.Client{
+		Transport:     proxy.NewSafeTransport(),
+		Timeout:       arenaRequestTimeout,
+		CheckRedirect: probeRedirectPolicy,
+	}
 	start := time.Now()
 	resp, err := client.Do(req)
 	res.LatencyMs = time.Since(start).Milliseconds()

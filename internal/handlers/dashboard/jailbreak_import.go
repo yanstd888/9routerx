@@ -4,6 +4,7 @@ package dashboard
 import (
 	"9routerx/proxy/internal/db"
 	"9routerx/proxy/internal/handlerutil"
+	"9routerx/proxy/internal/proxy"
 	"context"
 	"encoding/json"
 	"errors"
@@ -138,43 +139,41 @@ func (imp *jailbreakImporter) dialControl(_, address string, _ syscall.RawConn) 
 }
 
 // jailbreakImportPublicIP reports whether ip is routable on the public
-// internet. Everything a gateway can reach about itself or its neighbourhood
-// is excluded: loopback, the private ranges, link-local (which is where cloud
-// metadata lives), carrier-grade NAT, multicast, and the unspecified address.
+// internet. The canonical guard owns the address classes every layer has to
+// agree on; the local copy it replaces had drifted and called 0.0.0.0/8 public.
+// An IPv6 transition address is a wrapper around an IPv4 destination, so the
+// embedded address is judged too.
 func jailbreakImportPublicIP(ip net.IP) bool {
-	if ip == nil || ip.IsUnspecified() || ip.IsLoopback() || ip.IsMulticast() ||
-		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast() {
+	if ip == nil || proxy.IsPrivateIP(ip) {
 		return false
 	}
-	if ip4 := ip.To4(); ip4 != nil {
-		switch {
-		case ip4[0] == 10, ip4[0] == 127:
-			return false
-		case ip4[0] == 172 && ip4[1]&0xf0 == 16:
-			return false
-		case ip4[0] == 192 && ip4[1] == 168:
-			return false
-		case ip4[0] == 100 && ip4[1]&0xc0 == 64: // 100.64.0.0/10 CGNAT
-			return false
-		case ip4[0] == 169 && ip4[1] == 254: // includes 169.254.169.254 metadata
-			return false
-		case ip4[0] == 192 && ip4[1] == 0 && ip4[2] == 2: // TEST-NET-1
-			return false
-		case ip4[0] == 198 && ip4[1] == 51 && ip4[2] == 100: // TEST-NET-2
-			return false
-		case ip4[0] == 203 && ip4[1] == 0 && ip4[2] == 113: // TEST-NET-3
-			return false
-		case ip4[0] >= 240: // reserved, includes 255.255.255.255
-			return false
-		}
-		return true
+	// 240.0.0.0/4 is reserved but still global unicast to the stdlib.
+	if ip4 := ip.To4(); ip4 != nil && ip4[0] >= 240 {
+		return false
 	}
-	// Unique-local fc00::/7 is not global unicast, so it is excluded here and
-	// IsGlobalUnicast covers the rest of the IPv6 space.
-	if len(ip) == net.IPv6len && ip[0]&0xfe == 0xfc {
+	if v4 := transitionIPv4(ip); v4 != nil && !jailbreakImportPublicIP(v4) {
 		return false
 	}
 	return ip.IsGlobalUnicast()
+}
+
+// transitionIPv4 returns the IPv4 destination embedded in an IPv6 transition
+// address: NAT64's well-known prefix 64:ff9b::/96 and 6to4's 2002::/16. Both
+// wrappers are global unicast, so IsGlobalUnicast alone would admit a metadata
+// or loopback target written this way.
+func transitionIPv4(ip net.IP) net.IP {
+	if len(ip) != net.IPv6len {
+		return nil
+	}
+	if ip[0] == 0x00 && ip[1] == 0x64 && ip[2] == 0xff && ip[3] == 0x9b &&
+		ip[4] == 0 && ip[5] == 0 && ip[6] == 0 && ip[7] == 0 &&
+		ip[8] == 0 && ip[9] == 0 && ip[10] == 0 && ip[11] == 0 {
+		return net.IPv4(ip[12], ip[13], ip[14], ip[15])
+	}
+	if ip[0] == 0x20 && ip[1] == 0x02 {
+		return net.IPv4(ip[2], ip[3], ip[4], ip[5])
+	}
+	return nil
 }
 
 // validateJailbreakImportURL checks the scheme and host of a non-GitHub URL.

@@ -74,10 +74,52 @@ func withProbeClient(ctx context.Context, client *http.Client) context.Context {
 	return context.WithValue(ctx, probeClientKey{}, client)
 }
 
+// probeAllowsPrivate reports whether the operator's existing opt-ins permit a
+// probe to reach a private or loopback endpoint. The socket guard reads the
+// same switches, so the URL check and the dial agree.
+func probeAllowsPrivate(ctx context.Context) bool {
+	return proxy.AllowPrivateProviderURLs() || proxy.IsPrivateNetworkingAllowed() || proxy.IsLoopbackAllowed(ctx)
+}
+
+// probeRedirectPolicy is the CheckRedirect of every probe client. A probe is a
+// credential-bearing request to one configured endpoint; a redirect is the
+// upstream naming a different one. Same-origin hops (a trailing slash, a path
+// move) stay allowed, but every hop is re-judged and a cloud-metadata endpoint
+// is refused even when private networking is opted in. The guarded transport
+// judges the resolved address at connect time; this layer keeps the credential
+// on the origin the operator configured.
+func probeRedirectPolicy(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("probe stopped after 10 redirects")
+	}
+	prev := via[len(via)-1].URL
+	if !strings.EqualFold(req.URL.Host, prev.Host) || req.URL.Scheme != prev.Scheme {
+		return fmt.Errorf("probe redirect to %s refused: origin changed", req.URL.Redacted())
+	}
+	if handlerutil.IsCloudMetadataURL(req.Context(), req.URL.String()) {
+		return errors.New("probe redirect to a cloud metadata endpoint refused")
+	}
+	if !probeAllowsPrivate(req.Context()) {
+		if err := handlerutil.AssertPublicURL(req.URL.String()); err != nil {
+			return fmt.Errorf("probe redirect refused: %w", err)
+		}
+	}
+	return nil
+}
+
+// defaultProbeClient is what a probe dials with when the caller has no
+// proxy-bound client: the SSRF-guarded transport, the probe redirect policy,
+// and no timeout of its own (the probe context carries one).
+var defaultProbeClient = &http.Client{
+	Transport:     proxy.NewSafeTransport(),
+	CheckRedirect: probeRedirectPolicy,
+}
+
+// directProbeClient is the proxy-free fallback: a direct dial that is still
+// SSRF-guarded.
 var directProbeClient = &http.Client{
-	Transport: &http.Transport{
-		Proxy: nil, // direct connection to bypass proxy allowlist
-	},
+	Transport:     proxy.NewDirectSafeTransport(),
+	CheckRedirect: probeRedirectPolicy,
 }
 
 func isProxyFailure(err error, resp *http.Response) bool {
@@ -112,7 +154,7 @@ var validateProbeDo = func(ctx context.Context, method, rawURL string, headers m
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	client := http.DefaultClient
+	client := defaultProbeClient
 	if c, ok := ctx.Value(probeClientKey{}).(*http.Client); ok && c != nil {
 		client = c
 	}

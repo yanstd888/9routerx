@@ -11,6 +11,8 @@ import (
 	"time"
 
 	json "encoding/json/v2"
+
+	"9routerx/proxy/internal/proxy"
 )
 
 const defaultQuotaPath = "/credits"
@@ -121,10 +123,13 @@ func fetchCustomCreditsUsage(ctx context.Context, provider string, data map[stri
 	}
 
 	quotaPath := normalizeQuotaPath(psd["quotaPath"])
-	targetURL := quotaPath
-	if !strings.HasPrefix(targetURL, "http://") && !strings.HasPrefix(targetURL, "https://") {
-		targetURL = baseURL + quotaPath
+	// An absolute quotaPath replaces the operator's base URL entirely, which
+	// would send the stored key to a host the base URL never named. The path is
+	// a path: it belongs to the configured origin.
+	if strings.HasPrefix(quotaPath, "http://") || strings.HasPrefix(quotaPath, "https://") {
+		return usageResult{message: fmt.Sprintf("%s: quota path must be relative to the base URL.", provider), bare: true}, true
 	}
+	targetURL := baseURL + quotaPath
 
 	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -136,7 +141,8 @@ func fetchCustomCreditsUsage(ctx context.Context, provider string, data map[stri
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := http.DefaultClient.Do(req)
+	client := &http.Client{Transport: proxy.NewSafeTransport()}
+	resp, err := client.Do(req)
 	if err != nil {
 		return usageResult{message: fmt.Sprintf("Quota request failed: %v", err), bare: true}, true
 	}

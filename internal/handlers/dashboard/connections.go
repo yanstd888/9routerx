@@ -1591,6 +1591,21 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 		return
 	}
 	baseURL = strings.TrimSuffix(baseURL, "/")
+	// The stored baseUrl is write-scope input; the probe carries the stored key.
+	// Metadata is refused either way, and private or loopback targets only
+	// under the operator's existing opt-ins. The guarded probe client below
+	// re-judges the resolved address at dial time, so a rebind between this
+	// check and the dial still fails.
+	if handlerutil.IsCloudMetadataURL(r.Context(), baseURL) {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "base URL is not allowed")
+		return
+	}
+	if !probeAllowsPrivate(r.Context()) {
+		if err := handlerutil.AssertPublicURL(baseURL); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "base URL is not allowed")
+			return
+		}
+	}
 	headers := map[string]string{"Content-Type": "application/json"}
 	if isAnthropic {
 		baseURL = strings.TrimSuffix(baseURL, "/messages")

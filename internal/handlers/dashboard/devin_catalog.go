@@ -7,6 +7,7 @@ import (
 
 	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/models"
+	"9routerx/proxy/internal/proxy"
 	"9routerx/proxy/internal/proxy/executor"
 )
 
@@ -31,7 +32,22 @@ func (h *DashboardHandler) writeDevinConnectionModels(w http.ResponseWriter, r *
 	if base == "" {
 		base = data.ProviderSpecificData.BaseURL
 	}
-	client := http.DefaultClient
+	// The executor's own check is literal-only; a hostname that resolves to an
+	// internal address passes it. Metadata is refused either way, and private
+	// or loopback targets only under the operator's existing opt-ins.
+	if base != "" {
+		if handlerutil.IsCloudMetadataURL(r.Context(), base) {
+			handlerutil.WriteJSONError(w, 400, "Devin service URL not allowed")
+			return
+		}
+		if !probeAllowsPrivate(r.Context()) {
+			if err := handlerutil.AssertPublicURL(base); err != nil {
+				handlerutil.WriteJSONError(w, 400, "Devin service URL not allowed")
+				return
+			}
+		}
+	}
+	client := &http.Client{Transport: proxy.NewSafeTransport()}
 	if configured, ok := r.Context().Value(probeClientKey{}).(*http.Client); ok && configured != nil {
 		client = configured
 	}

@@ -120,7 +120,7 @@ var connectionProbeDo = func(ctx context.Context, client *http.Client, method, r
 		req.Header.Set(k, v)
 	}
 	if client == nil {
-		client = http.DefaultClient
+		client = defaultProbeClient
 	}
 	resp, err := client.Do(req)
 	if isProxyFailure(err, resp) {
@@ -409,8 +409,9 @@ func (h *DashboardHandler) probeHTTPClient(data connectionProbeData, raw map[str
 	tr := proxy.NewSafeTransport()
 	tr.Proxy = http.ProxyURL(parsed)
 	return &http.Client{
-		Transport: tr,
-		Timeout:   connectionProbeTimeout,
+		Transport:     tr,
+		Timeout:       connectionProbeTimeout,
+		CheckRedirect: probeRedirectPolicy,
 	}, proxyURLStr
 }
 
