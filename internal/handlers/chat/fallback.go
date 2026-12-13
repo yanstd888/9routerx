@@ -181,6 +181,9 @@ func (h *ChatHandler) handleAccountFallback(
 				ConnectionID: "default", ConnData: &ConnectionData{APIKey: apiKey, ProxyPoolID: proxyPoolID}, Body: body, Attempts: 1,
 				IsStream: isStream, TranslateResponse: translateResponse, Endpoint: endpoint,
 			}); err != nil {
+				if errors.Is(err, resilience.ErrSemaphoreCapacity) {
+					return err
+				}
 				// Same contract as the multi-connection loop's return: a
 				// free-tier refusal leaves this path as the classified
 				// answer, not the upstream body verbatim.
@@ -280,6 +283,7 @@ func (h *ChatHandler) handleAccountFallback(
 	// of burning a healthy account.
 	excludedPools := map[string]bool{}
 	var lastErr error
+	var lastFailedID string
 	for _, c := range allConns {
 		if slices.Contains(excludeIDs, c.ID) {
 			continue
@@ -337,8 +341,17 @@ func (h *ChatHandler) handleAccountFallback(
 				h.getSessionAffinity().Bind(provider, model, sessionID, connObj.ID)
 			}
 			return nil
+		} else if errors.Is(err, resilience.ErrSemaphoreCapacity) {
+			// Selection recorded this candidate, but it never reached the
+			// provider. Keep any earlier error and the account that returned it.
+			if lastErr == nil {
+				lastErr = err
+			}
+			handlerutil.ProbeConnectionRecorderFrom(ctx).Set(lastFailedID)
+			continue
 		} else {
 			lastErr = err
+			lastFailedID = connObj.ID
 			observ.IncFallback(provider, model, observ.FallbackReasonUpstreamError)
 			RecordAttemptFromContext(ctx, connObj.ID, connObjName(connObj), provider, model, 0, err, time.Since(attemptStart).Milliseconds())
 		}
@@ -1394,6 +1407,11 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	}
 	if !completed && (metrics == nil || metrics.ResponseBuf.Len() == 0) {
 		clearRouteHeaders(w)
+	}
+	if errors.Is(fwdErr, resilience.ErrSemaphoreCapacity) {
+		// Release the pending request without flagging the provider as failed.
+		fwdErr = nil
+		return resilience.ErrSemaphoreCapacity
 	}
 
 	var zc *internalproxy.ZeroContentError

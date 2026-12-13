@@ -7,11 +7,7 @@
   import { emailPrivacy, formatEmailLabel } from '../../lib/privacy'
   import { copyToClipboard } from '../../lib/clipboard'
   import { getModelKind, getModelsByProviderId, PROVIDER_ID_TO_ALIAS } from '../../lib/models'
-  import {
-    isConnectionRoundRobin,
-    stickyLimitOf,
-    withConnectionRotation,
-  } from '../../lib/providerStrategy'
+  import { createProviderStrategy } from '../../lib/providerStrategyState.svelte'
   import { parseCustomModelsResponse, subscribeCustomModelsChanged } from '../../lib/customModels'
   import type { ProviderCatalogItem } from '../../lib/providers'
   import Badge from '../../lib/ui/Badge.svelte'
@@ -36,7 +32,6 @@
     kind,
     connections = [],
     apiKeys = [],
-    settings = {},
     onBack,
     onRefresh
   }: Props = $props()
@@ -66,45 +61,7 @@
   let kindTitle = $derived(KIND_LABELS[kind] || MEDIA_KIND_INFO[kind]?.title || kind)
   let parentPath = $derived(KIND_PATHS[kind] || `/dashboard/media-providers/${kind}`)
 
-  // Strategy & Round Robin
-  let isRoundRobin = $state(false)
-  let stickyLimit = $state('5')
-
-  $effect(() => {
-    const strategy = settings?.providerStrategies?.[provider.id]
-    isRoundRobin = isConnectionRoundRobin(strategy)
-    stickyLimit = String(stickyLimitOf(strategy))
-  })
-
-  async function toggleRoundRobin() {
-    isRoundRobin = !isRoundRobin
-    const current = settings?.providerStrategies || {}
-    const updated = {
-      ...current,
-      [provider.id]: withConnectionRotation(current[provider.id], isRoundRobin, stickyLimit)
-    }
-    try {
-      await api.updateSettings({ providerStrategies: updated })
-      onRefresh()
-    } catch (e) {
-      console.error('Failed to toggle round robin', e)
-    }
-  }
-
-  async function handleStickyLimitChange() {
-    if (!isRoundRobin) return
-    const current = settings?.providerStrategies || {}
-    const updated = {
-      ...current,
-      [provider.id]: withConnectionRotation(current[provider.id], true, stickyLimit)
-    }
-    try {
-      await api.updateSettings({ providerStrategies: updated })
-      onRefresh()
-    } catch (e) {
-      console.error('Failed to update sticky limit', e)
-    }
-  }
+  const strategy = createProviderStrategy(() => provider.id)
 
   // Connections state
   let providerConns = $derived(connections.filter((c) => c.provider === provider.id))
@@ -704,7 +661,7 @@
 
   <!-- 3. Connections Card / NoAuthProxyCard -->
   {#if provider.noAuth}
-    <NoAuthProxyCard providerId={provider.id} />
+    <NoAuthProxyCard {strategy} />
   {:else}
     <div class="bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-soft)] p-6">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-4">
@@ -716,23 +673,25 @@
               type="button"
               role="switch"
               aria-label={t('Toggle Round Robin')}
-              aria-checked={isRoundRobin}
-              onclick={toggleRoundRobin}
-              class="relative inline-flex shrink-0 cursor-pointer rounded-full border transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-brand-500/30 {isRoundRobin
+              aria-checked={strategy.state.roundRobin}
+              onclick={strategy.toggle}
+              disabled={strategy.state.busy}
+              class="relative inline-flex shrink-0 cursor-pointer rounded-full border transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-brand-500/30 {strategy.state.roundRobin
                 ? 'border-transparent bg-brand-500 shadow-[inset_0_1px_3px_rgba(0,0,0,0.25)]'
                 : 'border-border-subtle bg-surface-3 shadow-[var(--9x-inset-rest)]'} w-11 h-6"
             >
-              <span class="pointer-events-none inline-block rounded-full bg-white shadow-sm transform transition duration-200 ease-in-out {isRoundRobin ? 'translate-x-5' : 'translate-x-0.5'} size-5 mt-0.5"></span>
+              <span class="pointer-events-none inline-block rounded-full bg-white shadow-sm transform transition duration-200 ease-in-out {strategy.state.roundRobin ? 'translate-x-5' : 'translate-x-0.5'} size-5 mt-0.5"></span>
             </button>
           </div>
-          {#if isRoundRobin}
+          {#if strategy.state.roundRobin}
             <div class="flex flex-wrap items-center gap-1.5 ml-2">
               <span class="text-xs text-text-muted">{t('Sticky:')}</span>
               <input
                 type="number"
                 min="1"
-                bind:value={stickyLimit}
-                onchange={handleStickyLimitChange}
+                bind:value={strategy.state.sticky}
+                disabled={strategy.state.busy}
+                onchange={(e) => strategy.changeSticky(e.currentTarget.valueAsNumber)}
                 class="w-16 px-2 py-1 text-xs border border-border rounded-md bg-background text-text-main focus:outline-none focus:border-brand-500"
               />
             </div>

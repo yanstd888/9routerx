@@ -198,11 +198,8 @@ func (h *DashboardHandler) HandleUpdateSettings(w http.ResponseWriter, r *http.R
 	h.recordAudit(r, AuditActionUpdateSettings, "",
 		map[string]any{"keys": auditSettingsKeys(current)},
 		map[string]any{"keys": auditSettingsKeys(updates)})
-	// comboStrategies merges per combo instead of replacing the whole map: two
-	// tabs editing different combos would otherwise overwrite each other, and
-	// the map is keyed by name, so a wholesale replace also resurrects entries
-	// the other tab deleted. A null entry is the tombstone that removes one.
-	if err := h.Repo.UpdateSettingsRawMergingComboStrategies(updates); err != nil {
+	// Merge provider PATCHes and combo edits under the settings write lock.
+	if err := h.Repo.UpdateDashboardSettings(updates, r.Method == http.MethodPatch); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

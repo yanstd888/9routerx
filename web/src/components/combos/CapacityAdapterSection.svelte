@@ -5,10 +5,12 @@
   import Button from '../../lib/ui/Button.svelte'
   import Card from '../../lib/ui/Card.svelte'
   import Toggle from '../../lib/ui/Toggle.svelte'
-  import type { CapacityAdapterState, AdapterPool } from './types'
+  import type { CapacityAdapterState } from './types'
   import { getModelCaps } from '../../lib/models'
 
-  type PoolKey = 'vision' | 'audioInput' | 'pdf' | 'videoInput'
+  type PoolKey = keyof CapacityAdapterState
+  const previewLimit = 3
+  let expanded = $state<Partial<Record<PoolKey, boolean>>>({})
 
   interface Props {
     capacityAdapter: CapacityAdapterState
@@ -49,6 +51,8 @@
     const arr = [...capacityAdapter[type].models]
     const target = index + delta
     if (target < 0 || target >= arr.length) return
+    // Keep the moved row visible when it crosses the preview boundary.
+    if (target >= previewLimit) expanded[type] = true
     const temp = arr[index]
     arr[index] = arr[target]
     arr[target] = temp
@@ -65,8 +69,6 @@
       [type]: { ...capacityAdapter[type], models: arr },
     })
   }
-
-  const poolOf = (k: PoolKey): AdapterPool => capacityAdapter[k]
 </script>
 
 <div class="flex flex-col gap-3">
@@ -78,11 +80,14 @@
   </div>
   <div class="flex flex-col gap-4">
     {#each pools as pool (pool.key)}
-      <Card padding="sm" class={`group ${!poolOf(pool.key).enabled ? 'opacity-50' : ''}`}>
+      {@const { enabled, roundRobin, models } = capacityAdapter[pool.key]}
+      {@const isExpanded = expanded[pool.key] ?? false}
+      {@const visibleModels = isExpanded ? models : models.slice(0, previewLimit)}
+      <Card padding="sm" class={enabled ? '' : 'opacity-50'}>
         <div class="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div class="flex min-w-0 flex-1 items-start gap-3 sm:items-center">
             <Toggle
-              checked={poolOf(pool.key).enabled}
+              checked={enabled}
               onChange={(v) => toggleAdapter(pool.key, v)}
             />
 
@@ -95,68 +100,14 @@
                 <code class="font-mono text-sm font-medium text-text-main">{t(pool.label)}</code>
                 <span class="text-[10px] text-text-muted">{t(pool.hint)}</span>
               </div>
-              <div class="mt-1 flex min-w-0 flex-wrap items-center gap-1">
-                {#if poolOf(pool.key).models.length === 0}
-                  <span class="text-xs text-text-muted italic">{t('No models')}</span>
-                {:else}
-                  {#each poolOf(pool.key).models.slice(0, 3) as model, idx}
-                    {@const mcap = getModelCaps(model)}
-                    <code
-                      class="group/chip inline-flex min-w-0 max-w-full items-center gap-1 rounded bg-black/5 dark:bg-white/5 px-1.5 py-0.5 font-mono text-xs text-text-muted"
-                    >
-                      <span class="min-w-0 max-w-[28rem] truncate" title={model}>{model}</span>
-                      {#if pool.showCaps && mcap.vision}
-                        <span class="shrink-0" title={t('Vision — Supports image input')}><Eye class="w-3 h-3 text-blue-500" /></span>
-                      {/if}
-                      {#if pool.showCaps && mcap.reasoning}
-                        <span class="shrink-0" title={t('Reasoning — Supports reasoning / thinking')}><Brain class="w-3 h-3 text-amber-500" /></span>
-                      {/if}
-                      <button
-                        type="button"
-                        onclick={() => moveAdapterModel(pool.key, idx, -1)}
-                        disabled={idx === 0}
-                        class="leading-none opacity-0 group-hover/chip:opacity-100 {idx === 0
-                          ? 'text-text-muted/20 cursor-not-allowed'
-                          : 'text-text-muted hover:text-brand-500'} cursor-pointer"
-                        title={t('Move up')}
-                      >
-                        <ArrowUp class="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onclick={() => moveAdapterModel(pool.key, idx, 1)}
-                        disabled={idx === poolOf(pool.key).models.length - 1}
-                        class="leading-none opacity-0 group-hover/chip:opacity-100 {idx ===
-                        poolOf(pool.key).models.length - 1
-                          ? 'text-text-muted/20 cursor-not-allowed'
-                          : 'text-text-muted hover:text-brand-500'} cursor-pointer"
-                        title={t('Move down')}
-                      >
-                        <ArrowDown class="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onclick={() => removeAdapterModel(pool.key, idx)}
-                        class="leading-none opacity-0 group-hover/chip:opacity-100 text-text-muted hover:text-red-500 cursor-pointer"
-                        title={t('Remove model')}
-                      >
-                        <X class="w-3 h-3" />
-                      </button>
-                    </code>
-                  {/each}
-                  {#if poolOf(pool.key).models.length > 3}
-                    <span class="text-[10px] text-text-muted">+{poolOf(pool.key).models.length - 3} more</span>
-                  {/if}
-                {/if}
-              </div>
             </div>
           </div>
 
           <div class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center sm:gap-3 sm:shrink-0">
             <label class="flex items-center gap-1.5 text-xs text-text-muted cursor-pointer select-none">
               <Toggle
-                checked={poolOf(pool.key).roundRobin}
-                disabled={!poolOf(pool.key).enabled}
+                checked={roundRobin}
+                disabled={!enabled}
                 onChange={(v) => toggleAdapterRoundRobin(pool.key, v)}
               />
               <span>{t('Round')}</span>
@@ -166,11 +117,75 @@
               variant="ghost"
               size="sm"
               onclick={() => onOpenModelPicker(pool.key)}
-              disabled={!poolOf(pool.key).enabled}
+              disabled={!enabled}
               title={t('Add ' + pool.label + ' model')}
             >{t('Add Model')}</Button>
           </div>
         </div>
+
+        {#if models.length === 0}
+          <p class="mt-3 text-center text-xs text-text-muted italic">{t('No models')}</p>
+        {:else}
+          <ol
+            id={`adapter-${pool.key}-models`}
+            aria-label={t(pool.label)}
+            class="mt-3 divide-y divide-border-subtle rounded-[10px] border border-border-subtle text-xs"
+          >
+            {#each visibleModels as model, idx (`${model}-${idx}`)}
+              {@const caps = pool.showCaps && getModelCaps(model)}
+              <li class="flex items-center gap-2 px-2 py-1 hover:bg-surface-2">
+                <span class="w-6 shrink-0 text-center tabular-nums text-text-muted">{idx + 1}</span>
+                <code class="min-w-0 flex-1 wrap-anywhere font-mono text-text-main">{model}</code>
+                {#if caps && caps.vision}
+                  <span title={t('Vision — Supports image input')}><Eye class="size-3 text-blue-500" /></span>
+                {/if}
+                {#if caps && caps.reasoning}
+                  <span title={t('Reasoning — Supports reasoning / thinking')}><Brain class="size-3 text-amber-500" /></span>
+                {/if}
+                <div class="flex shrink-0 items-center gap-1 text-text-muted">
+                  <button
+                    type="button"
+                    onclick={() => moveAdapterModel(pool.key, idx, -1)}
+                    disabled={!enabled || idx === 0}
+                    class="cursor-pointer rounded p-1.5 enabled:hover:text-brand-500 disabled:cursor-not-allowed disabled:opacity-30"
+                    title={t('Move up')}
+                  >
+                    <ArrowUp class="size-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() => moveAdapterModel(pool.key, idx, 1)}
+                    disabled={!enabled || idx === models.length - 1}
+                    class="cursor-pointer rounded p-1.5 enabled:hover:text-brand-500 disabled:cursor-not-allowed disabled:opacity-30"
+                    title={t('Move down')}
+                  >
+                    <ArrowDown class="size-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() => removeAdapterModel(pool.key, idx)}
+                    disabled={!enabled}
+                    class="cursor-pointer rounded p-1.5 enabled:hover:text-red-500 disabled:cursor-not-allowed disabled:opacity-30"
+                    title={t('Remove model')}
+                  >
+                    <X class="size-4" />
+                  </button>
+                </div>
+              </li>
+            {/each}
+          </ol>
+          {#if models.length > previewLimit}
+            <button
+              type="button"
+              aria-expanded={isExpanded}
+              aria-controls={`adapter-${pool.key}-models`}
+              onclick={() => (expanded[pool.key] = !isExpanded)}
+              class="mt-1 cursor-pointer px-2 py-1 text-xs font-medium text-brand-500 hover:underline"
+            >
+              {isExpanded ? t('Show less') : `+${models.length - previewLimit} ${t('more')}`}
+            </button>
+          {/if}
+        {/if}
       </Card>
     {/each}
   </div>
