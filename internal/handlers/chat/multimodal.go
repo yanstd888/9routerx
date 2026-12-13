@@ -131,7 +131,7 @@ func (h *ChatHandler) forwardMultimodal(w http.ResponseWriter, r *http.Request, 
 	io.Copy(w, resp.Body)
 
 	if resp.StatusCode == http.StatusOK {
-		h.Repo.RecordConnectionSuccess(ctx.conn)
+		_ = h.Repo.RecordConnectionSuccess(ctx.conn)
 	}
 }
 
@@ -219,7 +219,7 @@ func (h *ChatHandler) HandleAudioTranscriptions(w http.ResponseWriter, r *http.R
 	io.Copy(w, resp.Body)
 
 	if resp.StatusCode == http.StatusOK {
-		h.Repo.RecordConnectionSuccess(ctx.conn)
+		_ = h.Repo.RecordConnectionSuccess(ctx.conn)
 	}
 }
 
@@ -340,6 +340,6 @@ func (h *ChatHandler) HandleVideoGet(w http.ResponseWriter, r *http.Request) {
 	io.Copy(w, resp.Body)
 
 	if resp.StatusCode == http.StatusOK {
-		h.Repo.RecordConnectionSuccess(conn)
+		_ = h.Repo.RecordConnectionSuccess(conn)
 	}
 }
