@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"9routerx/proxy/internal/auth"
 	"9routerx/proxy/internal/db"
 )
 
@@ -138,6 +139,40 @@ func TestMCPServerAuthRequired(t *testing.T) {
 	s.ServeHTTP(rec2, httpReq2)
 	if rec2.Code != http.StatusUnauthorized {
 		t.Errorf("wrong token: status = %d, want 401", rec2.Code)
+	}
+}
+
+func TestMCPServerBearerGuessingLocksOut(t *testing.T) {
+	repo := setupMCPTestRepo(t)
+	s := NewMCPServer(repo)
+	s.token = "test-token-123"
+	auth.ResetLoginLimiter()
+	t.Cleanup(auth.ResetLoginLimiter)
+
+	req := map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+	body, _ := json.Marshal(req)
+	ip := auth.LoginClientIP(httptest.NewRequest(http.MethodPost, "/", nil))
+
+	for i := 0; i < 5; i++ {
+		rec := httptest.NewRecorder()
+		httpReq := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(string(body)))
+		httpReq.Header.Set("Authorization", "Bearer wrong-token")
+		s.ServeHTTP(rec, httpReq)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: status = %d, want 401", i+1, rec.Code)
+		}
+	}
+	if locked, _ := auth.LoginLocked(ip); !locked {
+		t.Fatalf("five wrong bearer tokens did not lock the client bucket")
+	}
+
+	// While locked, even the right token must be refused.
+	rec := httptest.NewRecorder()
+	httpReq := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(string(body)))
+	httpReq.Header.Set("Authorization", "Bearer test-token-123")
+	s.ServeHTTP(rec, httpReq)
+	if rec.Code == http.StatusOK {
+		t.Fatalf("the correct token was accepted while the client bucket was locked")
 	}
 }
 

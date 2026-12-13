@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"9routerx/proxy/internal/auth"
 	"9routerx/proxy/internal/db"
 )
 
@@ -197,6 +198,36 @@ func TestAuth(t *testing.T) {
 				t.Fatal("missing unconfigured-token diagnostic")
 			}
 		})
+	}
+}
+
+// TestBearerGuessingLocksOut pins that failed A2A token comparisons share the
+// dashboard login bucket: without it a weak ROUTERX_A2A_TOKEN could be guessed
+// online without limit while /api/auth/login stops after five failures.
+func TestBearerGuessingLocksOut(t *testing.T) {
+	repo := setupA2ATestRepo(t)
+	s := newTestServer(t, repo, "tok-1")
+	SetEnabled(true)
+	auth.ResetLoginLimiter()
+	t.Cleanup(auth.ResetLoginLimiter)
+
+	body := `{"jsonrpc":"2.0","id":1,"method":"tasks/list","params":{}}`
+	ip := auth.LoginClientIP(httptest.NewRequest(http.MethodPost, "/api/a2a", nil))
+
+	for i := 0; i < 5; i++ {
+		rec := postRPCHeader(s, body, func(r *http.Request) { r.Header.Set("Authorization", "Bearer nope") })
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: status = %d, want 401", i+1, rec.Code)
+		}
+	}
+	if locked, _ := auth.LoginLocked(ip); !locked {
+		t.Fatalf("five wrong bearer tokens did not lock the client bucket")
+	}
+
+	// While locked, even the right token must be refused.
+	rec := postRPCHeader(s, body, func(r *http.Request) { r.Header.Set("Authorization", "Bearer tok-1") })
+	if rec.Code == http.StatusOK {
+		t.Fatalf("the correct token was accepted while the client bucket was locked")
 	}
 }
 

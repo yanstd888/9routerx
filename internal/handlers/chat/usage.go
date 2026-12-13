@@ -214,12 +214,16 @@ func (h *ChatHandler) LogFailure(
 		if !isProxyBlocked {
 			h.upsertDailyUsageError(failureProvider, failureModel, failureEndpoint, failureConn, failureAPIKey, status)
 		}
-		if failureCallerID != "" {
+	})
+	// The request cap reads usedRequests, so this bump is enforcement state and
+	// must not be dropped with the analytics job above.
+	if failureCallerID != "" {
+		enqueueCriticalUsageWrite(func() {
 			if err := failureRepo.BumpApiKeyRequests(failureCallerID, time.Now()); err != nil {
 				log.Error("usage", "key request bump failed", "error", err, "key", failureCallerID)
 			}
-		}
-	})
+		})
+	}
 
 	usagetracker.GetTracker().PushRecent(usagetracker.RecentRequest{
 		Timestamp:        now.Format(time.RFC3339),
@@ -244,6 +248,45 @@ func metricsTTFT(metrics *streamMetrics) int64 {
 		return 0
 	}
 	return metrics.TTFT
+}
+
+// clampUsageCounts returns usage with every token counter floored at zero. It
+// copies rather than mutating the caller's struct, and returns the same pointer
+// when nothing is negative so the common path stays allocation-free.
+func clampUsageCounts(u *translator.OpenAIUsage) *translator.OpenAIUsage {
+	if u == nil {
+		return &translator.OpenAIUsage{}
+	}
+	negative := func(v int) bool { return v < 0 }
+	bad := negative(u.PromptTokens) || negative(u.CompletionTokens) ||
+		negative(u.CachedTokens) || negative(u.CacheCreationInputTokens) ||
+		(u.PromptTokensDetails != nil && negative(u.PromptTokensDetails.CachedTokens)) ||
+		(u.CompletionTokensDetails != nil && negative(u.CompletionTokensDetails.ReasoningTokens))
+	if !bad {
+		return u
+	}
+	nonNeg := func(v int) int {
+		if v < 0 {
+			return 0
+		}
+		return v
+	}
+	out := *u
+	out.PromptTokens = nonNeg(u.PromptTokens)
+	out.CompletionTokens = nonNeg(u.CompletionTokens)
+	out.CachedTokens = nonNeg(u.CachedTokens)
+	out.CacheCreationInputTokens = nonNeg(u.CacheCreationInputTokens)
+	if u.PromptTokensDetails != nil {
+		d := *u.PromptTokensDetails
+		d.CachedTokens = nonNeg(d.CachedTokens)
+		out.PromptTokensDetails = &d
+	}
+	if u.CompletionTokensDetails != nil {
+		d := *u.CompletionTokensDetails
+		d.ReasoningTokens = nonNeg(d.ReasoningTokens)
+		out.CompletionTokensDetails = &d
+	}
+	return &out
 }
 
 func sanitizeDetailError(message string) string {
@@ -291,6 +334,10 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	if usage == nil {
 		usage = &translator.OpenAIUsage{}
 	}
+	// The upstream response is untrusted: a negative counter would flow into
+	// the cost formula, the stored ledger row and the daily totals, understating
+	// what the turn cost.
+	usage = clampUsageCounts(usage)
 
 	var ttftMs int64
 	var respContent string
@@ -406,23 +453,27 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		if err := repo.IncrementFreeTierUsage(usageProvider, int64(usageTotal)); err != nil {
 			log.Error("usage", "free tier usage bump failed", "error", err, "provider", usageProvider)
 		}
-		// serenhope per-key accounting (port(serenhope)): the realized cost and
-		// the request itself land on the caller's own row — costSpent/costDay
-		// with the lazy daily reset, usedRequests with its interval window — so
-		// the per-key caps the middleware enforces read counters written for
-		// exactly that purpose, not a query over the prunable usage ledger.
-		// This runs off the response path, inside the same writer queue as the
-		// ledger row, and a failed bump never fails the request.
-		if callerID != "" {
-			day := time.Now().UTC().Format("2006-01-02")
+	})
+	// serenhope per-key accounting (port(serenhope)): the realized cost and
+	// the request itself land on the caller's own row — costSpent/costDay
+	// with the lazy daily reset, usedRequests with its interval window — so
+	// the per-key caps the middleware enforces read counters written for
+	// exactly that purpose, not a query over the prunable usage ledger.
+	//
+	// These are enforcement state, not analytics: they go through the
+	// non-droppable enqueue so a full writer queue cannot let a key spend past
+	// its budget or request cap. A failed bump never fails the request.
+	if callerID != "" {
+		day := time.Now().UTC().Format("2006-01-02")
+		enqueueCriticalUsageWrite(func() {
 			if err := repo.BumpApiKeyCostSpent(callerID, cost, day); err != nil {
 				log.Error("usage", "key cost bump failed", "error", err, "key", callerID)
 			}
 			if err := repo.BumpApiKeyRequests(callerID, time.Now()); err != nil {
 				log.Error("usage", "key request bump failed", "error", err, "key", callerID)
 			}
-		}
-	})
+		})
+	}
 
 	// Prometheus mirrors the row that was just inserted: a request is counted
 	// once, labelled with the provider/model the usage row names, and never

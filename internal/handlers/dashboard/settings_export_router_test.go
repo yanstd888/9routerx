@@ -65,6 +65,46 @@ func TestHandleExportDatabase_PasswordHeaderReachesTheRealRoute(t *testing.T) {
 	})
 }
 
+// TestHandleExportDatabase_StepUpSharesLoginLockout pins that the backup
+// step-up, which verifies the same dashboard password as /api/auth/login, is
+// bounded by that route's per-client lockout. Without it the password can be
+// guessed without limit on a route whose success exports the whole database.
+func TestHandleExportDatabase_StepUpSharesLoginLockout(t *testing.T) {
+	authTestEnv(t)
+	auth.ResetLoginLimiter()
+	t.Cleanup(auth.ResetLoginLimiter)
+
+	repo, cleanup := setupSettingsTestDB(t)
+	defer cleanup()
+	router := setupTestRouter(repo)
+	storePassword(t, repo, "correct-horse")
+
+	probe := httptest.NewRequest(http.MethodGet, "/api/settings/database", nil)
+	ip := auth.LoginClientIP(probe)
+
+	for i := 0; i < 5; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/api/settings/database", nil)
+		req.Header.Set(passwordHeader, "wrong-guess")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: expected 401, got %d: %s", i+1, rec.Code, rec.Body.String())
+		}
+	}
+	if locked, _ := auth.LoginLocked(ip); !locked {
+		t.Fatalf("five wrong step-up guesses did not lock the client bucket")
+	}
+
+	// While locked, even the right password must not authorize.
+	req := httptest.NewRequest(http.MethodGet, "/api/settings/database", nil)
+	req.Header.Set(passwordHeader, "correct-horse")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code == http.StatusOK {
+		t.Fatalf("the correct password was accepted while the client bucket was locked")
+	}
+}
+
 // TestHandleExportDatabase_NoStore pins that the credential-bearing backup is
 // never cacheable: without an explicit directive a shared cache may store the
 // 200 response and replay the whole database to a different caller.

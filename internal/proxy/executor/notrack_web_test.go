@@ -71,6 +71,36 @@ func TestForwardNotrackWeb(t *testing.T) {
 	}
 }
 
+// TestNotrackCompletionDoesNotDerivePromptTokensFromID pins that the reported
+// prompt usage never comes from the response id. The id is generated locally
+// (chatcmpl-notrack-...), not the prompt, and a non-zero value there suppresses
+// logUsage's request-body fallback, so a large prompt would be recorded as the
+// few tokens of the id.
+func TestNotrackCompletionDoesNotDerivePromptTokensFromID(t *testing.T) {
+	raw := []byte(`data: {"type":"delta","chunk":"hello"}`)
+
+	promptTokens := func(id string) int {
+		encoded, err := notrackCompletion(raw, id, "m", 1)
+		if err != nil {
+			t.Fatalf("notrackCompletion: %v", err)
+		}
+		var completion struct {
+			Usage struct {
+				PromptTokens int `json:"prompt_tokens"`
+			} `json:"usage"`
+		}
+		if err := json.Unmarshal(encoded, &completion); err != nil {
+			t.Fatalf("unmarshal completion: %v", err)
+		}
+		return completion.Usage.PromptTokens
+	}
+
+	short, long := promptTokens("chatcmpl-notrack-1"), promptTokens("chatcmpl-notrack-"+strings.Repeat("f", 400))
+	if short != long {
+		t.Fatalf("prompt_tokens depends on the response id: short id = %d, long id = %d", short, long)
+	}
+}
+
 // With web executors disabled the lane must refuse before it uses the stored
 // NoTrack cookie.
 func TestForwardNotrackWebHonorsWebExecutorGate(t *testing.T) {

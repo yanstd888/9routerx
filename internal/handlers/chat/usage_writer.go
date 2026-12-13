@@ -78,6 +78,28 @@ func enqueueUsageWrite(job usageWriteJob) {
 	}
 }
 
+// enqueueCriticalUsageWrite persists a job that enforcement state depends on:
+// the per-key cost and request counters the budget and request caps read. It is
+// never discarded. When the queue is full it runs inline, trading response
+// latency under overload for counters that must not silently fall behind; the
+// analytics jobs keep the dropping contract above.
+func enqueueCriticalUsageWrite(job usageWriteJob) {
+	if job == nil {
+		return
+	}
+	if usageSynchronous.Load() {
+		job()
+		return
+	}
+	ensureUsageWorker()
+	select {
+	case usageWriteQueue <- job:
+	default:
+		// One inline write is bounded work; a lost counter is not.
+		job()
+	}
+}
+
 // FlushUsageWrites waits until every usage write enqueued before the call has
 // landed, or the timeout expires. It is the drain hook for graceful shutdown
 // and for tests that opt into the asynchronous path. Reports whether the

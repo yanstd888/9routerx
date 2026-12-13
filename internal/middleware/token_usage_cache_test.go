@@ -114,7 +114,7 @@ func TestQuotaCheck_UsesCacheForRepeatChecks(t *testing.T) {
 	limits := Limits{TokenQuota: 100}
 	for i := 0; i < 2; i++ {
 		rec := httptest.NewRecorder()
-		if quotaCheck(rec, httptest.NewRequest(http.MethodPost, "/v1/x", nil), key, limits, fake) {
+		if _, refused := quotaCheck(rec, httptest.NewRequest(http.MethodPost, "/v1/x", nil), key, limits, fake, 0); refused {
 			t.Fatal("check under quota returned rejected")
 		}
 	}
@@ -131,12 +131,12 @@ func TestQuotaCheck_RejectsAfterSpendInvalidation(t *testing.T) {
 	fake := &fakeUsageReader{total: 10, mark: 1}
 	key := &models.APIKey{ID: "k-spend"}
 	limits := Limits{TokenQuota: 1000}
-	if quotaCheck(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/x", nil), key, limits, fake) {
+	if _, refused := quotaCheck(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/x", nil), key, limits, fake, 0); refused {
 		t.Fatal("under quota rejected")
 	}
 	fake.total = 1100
 	InvalidateTokenUsageCache()
-	if !quotaCheck(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/x", nil), key, limits, fake) {
+	if _, refused := quotaCheck(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/x", nil), key, limits, fake, 0); !refused {
 		t.Fatal("over-budget check was served from a stale cached total")
 	}
 }

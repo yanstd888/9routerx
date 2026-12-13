@@ -2,9 +2,15 @@
 package chat
 
 import (
+	"context"
 	"sync"
 	"testing"
 	"time"
+
+	"9routerx/proxy/internal/db"
+	"9routerx/proxy/internal/middleware"
+	"9routerx/proxy/internal/models"
+	"9routerx/proxy/internal/translator"
 )
 
 // asyncModeForTest flips the package into the production asynchronous mode and
@@ -125,5 +131,57 @@ func TestUsageWriter_FlushWithoutWorker(t *testing.T) {
 	usageWriteQueue = nil
 	if !FlushUsageWrites(50 * time.Millisecond) {
 		t.Fatal("flush waited on a queue that was never created")
+	}
+}
+
+// TestLogUsage_EnforcementCountersSurviveFullQueue pins that the per-key
+// request counter the request cap reads does not travel in the droppable
+// analytics job: with the writer queue full, the usage row may be dropped but
+// the enforcement bump must still land.
+func TestLogUsage_EnforcementCountersSurviveFullQueue(t *testing.T) {
+	asyncModeForTest(t)
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+	h := NewChatHandler(repo)
+
+	const keyID = "k-enforce"
+	const rawKey = "sk-enforce-abcdefghijklmnop"
+	if err := repo.CreateApiKey(keyID, rawKey, "enforce", "m"); err != nil {
+		t.Fatalf("CreateApiKey: %v", err)
+	}
+
+	// Park the worker and fill the queue behind it, so the analytics enqueue
+	// from LogUsage is dropped exactly as under overload.
+	release := make(chan struct{})
+	blocked := make(chan struct{})
+	enqueueUsageWrite(func() {
+		close(blocked)
+		<-release
+	})
+	<-blocked
+	for {
+		select {
+		case usageWriteQueue <- func() {}:
+			continue
+		default:
+		}
+		break
+	}
+	defer func() {
+		close(release)
+		FlushUsageWrites(2 * time.Second)
+	}()
+
+	ctx := context.WithValue(context.Background(), middleware.ApiKeyContextKey, &models.APIKey{ID: keyID, Key: rawKey})
+	info := &UsageLogInfo{Provider: "test-provider", Model: "test-model", ConnectionID: "conn-enforce"}
+	h.LogUsage(ctx, info, &translator.OpenAIUsage{PromptTokens: 10, CompletionTokens: 5}, 100, []byte(`{"messages":[]}`), nil)
+
+	fresh, err := repo.GetApiKeyByID(keyID)
+	if err != nil {
+		t.Fatalf("GetApiKeyByID: %v", err)
+	}
+	if fresh.UsedRequests != 1 {
+		t.Fatalf("UsedRequests = %d, want 1: the request counter was lost with the dropped usage job", fresh.UsedRequests)
 	}
 }

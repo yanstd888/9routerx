@@ -136,15 +136,18 @@ func notrackCompletion(raw []byte, id, model string, created int64) ([]byte, err
 		finish = "tool_calls"
 	}
 	completionTokens := notrackEstimateTokens(content)
-	promptTokens := notrackEstimateTokens(id)
+	// The prompt is not known from the response: id is the gateway's own
+	// chatcmpl id, and a non-zero prompt_tokens here would suppress logUsage's
+	// request-body fallback, billing a large prompt as the few tokens of the id.
+	// Report zero so the caller's prompt is counted instead.
 	completion := map[string]any{
 		"id": id, "object": "chat.completion", "created": created, "model": model,
 		"choices": []any{map[string]any{
 			"index": 0, "message": message, "finish_reason": finish,
 		}},
 		"usage": map[string]any{
-			"prompt_tokens": promptTokens, "completion_tokens": completionTokens,
-			"total_tokens": promptTokens + completionTokens,
+			"prompt_tokens": 0, "completion_tokens": completionTokens,
+			"total_tokens": completionTokens,
 		},
 	}
 	encoded, err := json.Marshal(completion)

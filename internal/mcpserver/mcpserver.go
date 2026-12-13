@@ -23,6 +23,7 @@ import (
 	"strings"
 	"sync"
 
+	"9routerx/proxy/internal/auth"
 	"9routerx/proxy/internal/db"
 	"9routerx/proxy/internal/log"
 )
@@ -177,10 +178,19 @@ func (s *MCPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if token == "" {
 		token = r.Header.Get("X-MCP-Token")
 	}
+	// The bearer token is a shared secret with no session behind it, so failed
+	// attempts share the dashboard login bucket: without it the token could be
+	// guessed without limit while /api/auth/login stops after five failures.
+	ip := auth.LoginClientIP(r)
+	if locked, _ := auth.ReserveLoginAttempt(ip); locked {
+		http.Error(w, "Too many failed attempts", http.StatusTooManyRequests)
+		return
+	}
 	if !s.authorize(token) {
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return
 	}
+	auth.RecordLoginSuccess(ip)
 
 	body, err := io.ReadAll(io.LimitReader(r.Body, 4*1024*1024))
 	if err != nil {

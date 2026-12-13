@@ -30,6 +30,7 @@ import (
 	"sync"
 	"time"
 
+	"9routerx/proxy/internal/auth"
 	"9routerx/proxy/internal/db"
 )
 
@@ -275,7 +276,18 @@ func (s *Server) authorized(r *http.Request) bool {
 	if s.token == "" {
 		return !Enabled()
 	}
-	return subtle.ConstantTimeCompare([]byte(requestToken(r)), []byte(s.token)) == 1
+	// The token is a shared secret with no session behind it, so failed
+	// comparisons share the dashboard login bucket: without it the token could
+	// be guessed without limit while /api/auth/login stops after five failures.
+	ip := auth.LoginClientIP(r)
+	if locked, _ := auth.ReserveLoginAttempt(ip); locked {
+		return false
+	}
+	if subtle.ConstantTimeCompare([]byte(requestToken(r)), []byte(s.token)) != 1 {
+		return false
+	}
+	auth.RecordLoginSuccess(ip)
+	return true
 }
 
 // requestToken reads the presented token from Authorization: Bearer <token>

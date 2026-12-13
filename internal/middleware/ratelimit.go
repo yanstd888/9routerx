@@ -745,12 +745,28 @@ func RequireRateLimit(rl *RateLimiter, defaults Defaults, usage TokenUsageReader
 				r = withRateLimiter(r, rl)
 			}
 
+			// Size the request once: the lifetime quota reservation and the TPM
+			// charge are both decided from the same prompt estimate, and the
+			// body is only buffered when one of them is actually armed.
+			pendingTokens := 0
+			if limits.TPM > 0 || limits.TokenQuota > 0 {
+				pendingTokens = promptTokensForRequest(r)
+			}
+
 			// Lifetime token quota: a hard budget, refused with 403 the same way
 			// a not-yet-ported plan-tier cap would be. It is checked before
 			// RPM/TPM because an exhausted key must not consume a slot or a
 			// request stamp on its way to being told no.
-			if quotaCheck(w, r, apiKey, limits, usage) {
+			hold, refused := quotaCheck(w, r, apiKey, limits, usage, pendingTokens)
+			if refused {
 				return
+			}
+			if hold != nil {
+				// The hold travels on the context so the usage meter can settle it,
+				// and is released here if the request ends without recording any
+				// usage: a later refusal, a read-only route, or an upstream failure.
+				defer hold.releaseIfUnsettled()
+				r = r.WithContext(withQuotaHold(r.Context(), hold))
 			}
 			// Per-period budget (F-2): a spend ceiling over daily/weekly/
 			// monthly/total. It runs after the lifetime quota for the same
@@ -768,7 +784,7 @@ func RequireRateLimit(rl *RateLimiter, defaults Defaults, usage TokenUsageReader
 			// an oversized prompt is refused without waiting at all.
 			pendingTPM := 0
 			if limits.TPM > 0 {
-				pendingTPM = promptTokensForRequest(r)
+				pendingTPM = pendingTokens
 				if allowed, retryAfter, scope := rl.checkTPMOnly(apiKey.ID, limits.TPM, pendingTPM); !allowed {
 					rejectRateLimited(w, apiKey.ID, limits, retryAfter, scope)
 					return
@@ -1003,15 +1019,16 @@ func queueScope(limits Limits) string {
 }
 
 // quotaCheck refuses a key whose lifetime token budget is spent. It returns
-// true when the request was written a 403 and the handler must stop.
+// the hold it reserved (nil when no quota applied) and true when the request
+// was written a 403 and the handler must stop.
 //
 // A failed quota read allows the request: a storage blip must not lock a key
 // out of a service it has always been able to call, which mirrors how a failed
 // allowlist read degrades to "allow all". The quota is a spend ceiling, not an
 // access grant, so failing open costs at most a delayed enforcement.
-func quotaCheck(w http.ResponseWriter, r *http.Request, apiKey *models.APIKey, limits Limits, usage TokenUsageReader) bool {
+func quotaCheck(w http.ResponseWriter, r *http.Request, apiKey *models.APIKey, limits Limits, usage TokenUsageReader, tokens int) (*quotaHold, bool) {
 	if limits.TokenQuota <= 0 || usage == nil || apiKey == nil || apiKey.ID == "" {
-		return false
+		return nil, false
 	}
 	// Short-TTL cache keyed by keyID+reset-mark (BP-4): the quota SUM used to
 	// scan a key's whole usage history on every request. The ledger drops the
@@ -1021,20 +1038,22 @@ func quotaCheck(w http.ResponseWriter, r *http.Request, apiKey *models.APIKey, l
 	used, err := tokenUsageCache.lookup(r.Context(), usage, apiKey.ID)
 	if err != nil {
 		log.Warn("rate limit", "token quota read failed, allowing", "key", apiKey.ID, "error", err)
-		return false
+		return nil, false
 	}
-	// F-R1: reserve one token atomically on admission so two concurrent requests
-	// cannot both observe `used < quota` and both be admitted (over-admission
-	// past the key's lifetime token budget). The reservation is a process-local
-	// counter keyed by the API key; it is the atomic half of the check that the
-	// cached spend read cannot provide on its own.
-	if !reserveQuotaToken(apiKey.ID, limits.TokenQuota, used) {
+	// F-R1: reserve the request's token cost atomically on admission so two
+	// concurrent requests cannot both observe `used < quota` and both be
+	// admitted (over-admission past the key's lifetime token budget), and so one
+	// oversized request cannot slip in on a one-token hold.
+	if tokens < 1 {
+		tokens = 1
+	}
+	if !reserveQuotaToken(apiKey.ID, limits.TokenQuota, used, tokens) {
 		log.Warn("rate limit", "token quota exhausted", "key", apiKey.ID, "used", used, "quota", limits.TokenQuota)
 		observ.IncRateLimitReject("token_quota", apiKey.ID)
 		rejectQuotaExhausted(w, used, limits.TokenQuota)
-		return true
+		return nil, true
 	}
-	return false
+	return &quotaHold{keyID: apiKey.ID, reserved: tokens}, false
 }
 
 // queueRetryAfter is the Retry-After for a request that timed out waiting for a
@@ -1172,6 +1191,15 @@ type reservedCtxKey struct{}
 
 type tokenSettlerKey struct{}
 
+// quotaHoldCtxKey carries the lifetime-quota hold this request reserved, so the
+// metering path can settle it against real usage.
+type quotaHoldCtxKey struct{}
+
+// withQuotaHold records the quota reservation on the request context.
+func withQuotaHold(ctx context.Context, h *quotaHold) context.Context {
+	return context.WithValue(ctx, quotaHoldCtxKey{}, h)
+}
+
 // withReservedTokens records the TPM reservation on the context so the metering
 // path can settle it.
 func withReservedTokens(ctx context.Context, reserved int) context.Context {
@@ -1197,12 +1225,16 @@ func WithTokenSettler(ctx context.Context, settle func(actual int)) context.Cont
 	return context.WithValue(ctx, tokenSettlerKey{}, settle)
 }
 
-// SettleTokenUsageFromContext reconciles the reservation against actual usage,
-// if this request had one. A request that was never charged, or whose handler
-// never reached the meter, simply has nothing to settle.
+// SettleTokenUsageFromContext reconciles the reservations against actual usage,
+// if this request had any: the lifetime-quota hold first, then the TPM charge.
+// A request that was never charged, or whose handler never reached the meter,
+// simply has nothing to settle.
 func SettleTokenUsageFromContext(ctx context.Context, actual int) {
 	if ctx == nil {
 		return
+	}
+	if hold, ok := ctx.Value(quotaHoldCtxKey{}).(*quotaHold); ok {
+		hold.settle(actual)
 	}
 	if settle, ok := ctx.Value(tokenSettlerKey{}).(func(int)); ok {
 		settle(actual)

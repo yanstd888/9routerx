@@ -113,3 +113,45 @@ func assertStoredInt(t *testing.T, stored map[string]any, key string, want int) 
 		t.Errorf("stored[%q] = %d, want %d", key, int(got), want)
 	}
 }
+
+// TestLogUsageClampsNegativeUpstreamTokens pins that an upstream's negative
+// counters never reach the cost formula or the ledger: the response body is
+// untrusted, and a negative completion count subtracts from the turn's cost and
+// from the key's totals.
+func TestLogUsageClampsNegativeUpstreamTokens(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	h := NewChatHandler(db.NewRepo(database))
+
+	usage := translator.OpenAIUsage{
+		PromptTokens:             -10,
+		CompletionTokens:         -5,
+		CacheCreationInputTokens: -7,
+		CompletionTokensDetails:  &translator.CompletionTokensDetails{ReasoningTokens: -3},
+	}
+	info := &UsageLogInfo{Provider: "test-provider", Model: "test-model", ConnectionID: "conn-negative"}
+	h.LogUsage(context.Background(), info, &usage, 120, []byte(`{"messages":[{"role":"user","content":"test"}]}`), nil)
+
+	var tokensJSON string
+	if err := database.QueryRow(`
+		SELECT tokens FROM usageHistory
+		WHERE connectionId = 'conn-negative'
+		ORDER BY rowid DESC LIMIT 1
+	`).Scan(&tokensJSON); err != nil {
+		t.Fatalf("query usageHistory: %v", err)
+	}
+
+	var stored map[string]any
+	if err := json.Unmarshal([]byte(tokensJSON), &stored); err != nil {
+		t.Fatalf("unmarshal stored tokens: %v (got %q)", err, tokensJSON)
+	}
+	for _, key := range []string{
+		"prompt_tokens", "completion_tokens", "total_tokens",
+		"cached_tokens", "cache_creation_input_tokens", "reasoning_tokens",
+	} {
+		v, _ := stored[key].(float64)
+		if v < 0 {
+			t.Errorf("stored %s = %v, want >= 0", key, v)
+		}
+	}
+}

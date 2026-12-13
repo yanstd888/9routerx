@@ -531,9 +531,20 @@ func (h *DashboardHandler) exportAuthorized(r *http.Request) bool {
 // the step-up accepted the default password from anywhere, the one credential
 // the login route already refuses remotely.
 func (h *DashboardHandler) stepUpPasswordAccepted(r *http.Request, password string) bool {
+	if password == "" {
+		return false
+	}
+	// The step-up checks the same secret as /api/auth/login, so it shares that
+	// route's per-client lockout: otherwise the login route stops guessing
+	// after five failures while this one verifies bcrypt without limit.
+	ip := auth.LoginClientIP(r)
+	if locked, _ := auth.ReserveLoginAttempt(ip); locked {
+		return false
+	}
 	if !h.verifyDashboardPassword(password) {
 		return false
 	}
+	auth.RecordLoginSuccess(ip)
 	raw := settingsOrEmpty(h)
 	return !auth.TunnelLoginBlocked(r, raw) && !mustChangeDefaultPassword(r, raw)
 }

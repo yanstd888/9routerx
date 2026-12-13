@@ -62,8 +62,8 @@ func TestConnectionOAuthLockUntil_FailsOpen(t *testing.T) {
 }
 
 // The selector asks one question, so the two account-scoped parks have to be
-// answered together — earliest wins, and a half-readable blob still reads.
-func TestConnectionBlockedUntil_TakesTheEarliestPark(t *testing.T) {
+// answered together — latest wins, and a half-readable blob still reads.
+func TestConnectionBlockedUntil_TakesTheLatestPark(t *testing.T) {
 	tests := []struct {
 		name string
 		raw  string
@@ -84,14 +84,14 @@ func TestConnectionBlockedUntil_TakesTheEarliestPark(t *testing.T) {
 			want: "2030-01-01T00:00:00Z",
 		},
 		{
-			name: "oauth park comes back first",
+			name: "oauth park still active after the quota cooldown",
 			raw:  `{"rateLimitedUntil":"2030-01-02T00:00:00Z","oauthLockedUntil":"2030-01-01T00:00:00Z"}`,
-			want: "2030-01-01T00:00:00Z",
+			want: "2030-01-02T00:00:00Z",
 		},
 		{
-			name: "quota cooldown comes back first",
+			name: "quota cooldown still active after the oauth park",
 			raw:  `{"rateLimitedUntil":"2030-01-01T00:00:00Z","oauthLockedUntil":"2030-01-02T00:00:00Z"}`,
-			want: "2030-01-01T00:00:00Z",
+			want: "2030-01-02T00:00:00Z",
 		},
 		{
 			name: "unreadable park does not hide a readable one",
@@ -113,9 +113,24 @@ func TestConnectionBlockedUntil_TakesTheEarliestPark(t *testing.T) {
 				return
 			}
 			if got := until.UTC().Format(time.RFC3339); got != tt.want {
-				t.Errorf("earliest park = %s, want %s", got, tt.want)
+				t.Errorf("blocked until = %s, want %s", got, tt.want)
 			}
 		})
+	}
+}
+
+// An account is selectable only when every park has expired, so a still-active
+// park must win over one that already ran out, whichever field it is.
+func TestConnectionBlockedUntil_KeepsTheStillActivePark(t *testing.T) {
+	later := time.Date(2030, 1, 2, 0, 0, 0, 0, time.UTC)
+	for _, raw := range []string{
+		`{"rateLimitedUntil":"2030-01-01T00:00:00Z","oauthLockedUntil":"2030-01-02T00:00:00Z"}`,
+		`{"rateLimitedUntil":"2030-01-02T00:00:00Z","oauthLockedUntil":"2030-01-01T00:00:00Z"}`,
+	} {
+		until, ok := ConnectionBlockedUntil(raw)
+		if !ok || !until.Equal(later) {
+			t.Fatalf("ConnectionBlockedUntil(%s) = %v (ok=%v), want %v", raw, until, ok, later)
+		}
 	}
 }
 
