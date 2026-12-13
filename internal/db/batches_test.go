@@ -13,12 +13,12 @@ func TestListBatchesClampsThePageSize(t *testing.T) {
 	repo := retentionTestRepo(t)
 	ctx := context.Background()
 	for i := range 150 {
-		if _, err := repo.CreateBatch(ctx, "file", "/v1/chat/completions", "24h", nil); err != nil {
+		if _, err := repo.CreateBatch(ctx, "file", "/v1/chat/completions", "24h", nil, "key-a"); err != nil {
 			t.Fatalf("CreateBatch %d: %v", i, err)
 		}
 	}
 
-	batches, err := repo.ListBatches(ctx, BatchFilter{Limit: 1 << 30})
+	batches, err := repo.ListBatches(ctx, BatchFilter{Limit: 1 << 30, APIKeyID: "key-a"})
 	if err != nil {
 		t.Fatalf("ListBatches: %v", err)
 	}

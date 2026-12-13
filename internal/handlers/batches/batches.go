@@ -52,7 +52,7 @@ func (h *BatchHandler) HandleCreateBatch(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	batch, err := h.repo.CreateBatch(ctx, req.InputFileID, req.Endpoint, req.CompletionWindow, req.Metadata)
+	batch, err := h.repo.CreateBatch(ctx, req.InputFileID, req.Endpoint, req.CompletionWindow, req.Metadata, requestKeyID(r))
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "Failed to create batch: "+err.Error())
 		return
@@ -77,9 +77,10 @@ func (h *BatchHandler) HandleListBatches(w http.ResponseWriter, r *http.Request)
 	status := r.URL.Query().Get("status")
 
 	filter := db.BatchFilter{
-		Limit:  limit,
-		After:  after,
-		Status: status,
+		Limit:    limit,
+		After:    after,
+		Status:   status,
+		APIKeyID: requestKeyID(r),
 	}
 
 	batches, err := h.repo.ListBatches(ctx, filter)
@@ -114,7 +115,7 @@ func (h *BatchHandler) HandleGetBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	batch, err := h.repo.GetBatch(ctx, batchID)
+	batch, err := h.repo.GetBatch(ctx, batchID, requestKeyID(r))
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "Failed to get batch: "+err.Error())
 		return
@@ -141,7 +142,7 @@ func (h *BatchHandler) HandleCancelBatch(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	err := h.repo.CancelBatch(ctx, batchID)
+	err := h.repo.CancelBatch(ctx, batchID, requestKeyID(r))
 	if err != nil {
 		if err.Error() == "CancelBatch: batch not found or not cancellable" {
 			handlerutil.WriteJSONError(w, http.StatusNotFound, "Batch not found or not cancellable")
@@ -152,7 +153,7 @@ func (h *BatchHandler) HandleCancelBatch(w http.ResponseWriter, r *http.Request)
 	}
 
 	// Return the updated batch
-	batch, err := h.repo.GetBatch(ctx, batchID)
+	batch, err := h.repo.GetBatch(ctx, batchID, requestKeyID(r))
 	if err != nil || batch == nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "Failed to get batch after cancellation")
 		return

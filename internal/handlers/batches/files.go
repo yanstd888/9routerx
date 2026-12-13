@@ -11,7 +11,19 @@ import (
 
 	"9routerx/proxy/internal/db"
 	"9routerx/proxy/internal/handlerutil"
+	"9routerx/proxy/internal/middleware"
 )
+
+// requestKeyID is the authenticated gateway key's id, or "" when the handler
+// runs without one. The API routes sit behind RequireApiKey, so a real request
+// always carries a key; the empty id is what test routers and internal callers
+// get, and it only ever matches rows stored without an owner.
+func requestKeyID(r *http.Request) string {
+	if key := middleware.GetAuthenticatedApiKey(r); key != nil {
+		return key.ID
+	}
+	return ""
+}
 
 // FileHandler handles file-related API endpoints for batch processing.
 type FileHandler struct {
@@ -66,6 +78,7 @@ func (h *FileHandler) HandleCreateFile(w http.ResponseWriter, r *http.Request) {
 		Purpose:   purpose,
 		CreatedAt: now,
 		Content:   content,
+		APIKeyID:  requestKeyID(r),
 	}
 
 	if err := h.repo.SaveFile(ctx, f); err != nil {
@@ -91,7 +104,7 @@ func (h *FileHandler) HandleListFiles(w http.ResponseWriter, r *http.Request) {
 
 	purpose := r.URL.Query().Get("purpose")
 
-	files, err := h.repo.ListFiles(ctx, purpose)
+	files, err := h.repo.ListFiles(ctx, purpose, requestKeyID(r))
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "Failed to list files: "+err.Error())
 		return
@@ -130,7 +143,7 @@ func (h *FileHandler) HandleGetFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	f, err := h.repo.GetFile(ctx, fileID)
+	f, err := h.repo.GetFile(ctx, fileID, requestKeyID(r))
 	if err != nil {
 		if errors.Is(err, db.ErrFileNotFound) {
 			handlerutil.WriteJSONError(w, http.StatusNotFound, "File not found")
@@ -165,7 +178,7 @@ func (h *FileHandler) HandleGetFileContent(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	content, err := h.repo.GetFileContent(ctx, fileID)
+	content, err := h.repo.GetFileContent(ctx, fileID, requestKeyID(r))
 	if err != nil {
 		if errors.Is(err, db.ErrFileNotFound) {
 			handlerutil.WriteJSONError(w, http.StatusNotFound, "File not found")
@@ -192,7 +205,7 @@ func (h *FileHandler) HandleDeleteFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err := h.repo.DeleteFile(ctx, fileID)
+	err := h.repo.DeleteFile(ctx, fileID, requestKeyID(r))
 	if err != nil {
 		if errors.Is(err, db.ErrFileNotFound) {
 			handlerutil.WriteJSONError(w, http.StatusNotFound, "File not found")

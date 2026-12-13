@@ -477,6 +477,13 @@ var goOnlyColumns = [][3]string{
 	// not exist. The global hide list lives in the settings blob
 	// (hiddenModels), not in a column.
 	{"apiKeys", "hiddenModels", "TEXT DEFAULT ''"},
+	// Batch/file API ownership: the gateway key that uploaded a file or
+	// created a batch. Every list, read and delete is scoped to it, so one API
+	// key can no longer reach another key's uploads. Rows written before the
+	// column existed keep '' and are therefore reachable only by a caller
+	// without a key id (the API routes always have one).
+	{"files", "api_key_id", "TEXT DEFAULT ''"},
+	{"batches", "api_key_id", "TEXT DEFAULT ''"},
 }
 
 // keiRouterTables are Go-only tables for KeiRouter port features.

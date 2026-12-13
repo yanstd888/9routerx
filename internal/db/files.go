@@ -17,6 +17,10 @@ type File struct {
 	Purpose   string `json:"purpose"`
 	CreatedAt int64  `json:"created_at"`
 	Content   []byte `json:"-"`
+	// APIKeyID is the gateway key that uploaded the file. It is the owner
+	// every read, list and delete is scoped to; it is never returned to the
+	// caller.
+	APIKeyID string `json:"-"`
 }
 
 var (
@@ -26,16 +30,16 @@ var (
 
 func (r *Repo) SaveFile(ctx context.Context, f *File) error {
 	const q = `
-		INSERT INTO files (id, filename, bytes, purpose, created_at, content)
-		VALUES (?, ?, ?, ?, ?, ?)
+		INSERT INTO files (id, filename, bytes, purpose, created_at, content, api_key_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
 	`
-	_, err := r.db.ExecContext(ctx, q, f.ID, f.Filename, f.Bytes, f.Purpose, f.CreatedAt, f.Content)
+	_, err := r.db.ExecContext(ctx, q, f.ID, f.Filename, f.Bytes, f.Purpose, f.CreatedAt, f.Content, f.APIKeyID)
 	return err
 }
 
-func (r *Repo) GetFile(ctx context.Context, id string) (*File, error) {
-	const q = `SELECT id, filename, bytes, purpose, created_at FROM files WHERE id = ?`
-	row := r.db.QueryRowContext(ctx, q, id)
+func (r *Repo) GetFile(ctx context.Context, id, apiKeyID string) (*File, error) {
+	const q = `SELECT id, filename, bytes, purpose, created_at FROM files WHERE id = ? AND api_key_id = ?`
+	row := r.db.QueryRowContext(ctx, q, id, apiKeyID)
 	var f File
 	err := row.Scan(&f.ID, &f.Filename, &f.Bytes, &f.Purpose, &f.CreatedAt)
 	if err == sql.ErrNoRows {
@@ -44,25 +48,24 @@ func (r *Repo) GetFile(ctx context.Context, id string) (*File, error) {
 	return &f, err
 }
 
-func (r *Repo) GetFileContent(ctx context.Context, id string) ([]byte, error) {
-	const q = `SELECT content FROM files WHERE id = ?`
+func (r *Repo) GetFileContent(ctx context.Context, id, apiKeyID string) ([]byte, error) {
+	const q = `SELECT content FROM files WHERE id = ? AND api_key_id = ?`
 	var content []byte
-	err := r.db.QueryRowContext(ctx, q, id).Scan(&content)
+	err := r.db.QueryRowContext(ctx, q, id, apiKeyID).Scan(&content)
 	if err == sql.ErrNoRows {
 		return nil, ErrFileNotFound
 	}
 	return content, err
 }
 
-func (r *Repo) ListFiles(ctx context.Context, purpose string) ([]*File, error) {
-	var q string
-	var args []any
+func (r *Repo) ListFiles(ctx context.Context, purpose, apiKeyID string) ([]*File, error) {
+	q := `SELECT id, filename, bytes, purpose, created_at FROM files WHERE api_key_id = ?`
+	args := []any{apiKeyID}
 	if purpose != "" {
-		q = `SELECT id, filename, bytes, purpose, created_at FROM files WHERE purpose = ? ORDER BY created_at DESC`
+		q += ` AND purpose = ?`
 		args = append(args, purpose)
-	} else {
-		q = `SELECT id, filename, bytes, purpose, created_at FROM files ORDER BY created_at DESC`
 	}
+	q += ` ORDER BY created_at DESC`
 	rows, err := r.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
@@ -80,9 +83,9 @@ func (r *Repo) ListFiles(ctx context.Context, purpose string) ([]*File, error) {
 	return files, rows.Err()
 }
 
-func (r *Repo) DeleteFile(ctx context.Context, id string) error {
-	const q = `DELETE FROM files WHERE id = ?`
-	res, err := r.db.ExecContext(ctx, q, id)
+func (r *Repo) DeleteFile(ctx context.Context, id, apiKeyID string) error {
+	const q = `DELETE FROM files WHERE id = ? AND api_key_id = ?`
+	res, err := r.db.ExecContext(ctx, q, id, apiKeyID)
 	if err != nil {
 		return err
 	}

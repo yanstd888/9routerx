@@ -55,6 +55,11 @@ func (h *MediaHandler) HandleAudioSoundGeneration(w http.ResponseWriter, r *http
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing required field: text")
 		return
 	}
+	// The body's model picks the provider below, so it must pass the calling
+	// key's allowlist before any connection is selected.
+	if !h.ChatH.EnforceModelAccess(w, r, req.Model) {
+		return
+	}
 
 	provider := "elevenlabs"
 	if req.Model != "" {

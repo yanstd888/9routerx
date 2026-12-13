@@ -41,7 +41,8 @@ func setupTestDB(t *testing.T) (*db.Repo, func()) {
 			bytes INTEGER NOT NULL,
 			purpose TEXT NOT NULL,
 			created_at INTEGER NOT NULL,
-			content BLOB NOT NULL
+			content BLOB NOT NULL,
+			api_key_id TEXT DEFAULT ''
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_files_purpose ON files(purpose);`,
 		`CREATE INDEX IF NOT EXISTS idx_files_created ON files(created_at DESC);`,
@@ -56,7 +57,8 @@ func setupTestDB(t *testing.T) (*db.Repo, func()) {
 			created_at INTEGER NOT NULL,
 			completed_at INTEGER,
 			cancelled_at INTEGER,
-			metadata TEXT
+			metadata TEXT,
+			api_key_id TEXT DEFAULT ''
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_batches_status ON batches(status);`,
 		`CREATE INDEX IF NOT EXISTS idx_batches_created ON batches(created_at DESC);`,
