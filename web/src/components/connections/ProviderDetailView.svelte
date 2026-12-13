@@ -874,7 +874,7 @@
       showOAuthModal = true
 
       if (typeof window !== 'undefined' && init.loginUrl) {
-        window.open(init.loginUrl, '_blank')
+        window.open(init.loginUrl, '_blank', 'noopener')
       }
 
       if (freebuffPollTimer) clearInterval(freebuffPollTimer)
@@ -1576,7 +1576,7 @@
       }
       showOAuthModal = true
       if (typeof window !== 'undefined' && oauthAuthUrl) {
-        window.open(oauthAuthUrl, '_blank', 'width=600,height=700')
+        window.open(oauthAuthUrl, '_blank', 'width=600,height=700,noopener')
       }
     } catch (err) {
       notifications.error(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
@@ -1629,7 +1629,7 @@
       })
       showOAuthModal = true
       if (typeof window !== 'undefined' && oauthAuthUrl) {
-        window.open(oauthAuthUrl, '_blank', 'width=600,height=700')
+        window.open(oauthAuthUrl, '_blank', 'width=600,height=700,noopener')
       }
     } catch (err) {
       notifications.error(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
@@ -1712,7 +1712,7 @@
       } else {
         oauthError = 'Port 59653 is unavailable. After signing in, paste the full callback URL here.'
       }
-      window.open(oauthAuthUrl, '_blank', 'width=600,height=700')
+      window.open(oauthAuthUrl, '_blank', 'width=600,height=700,noopener')
     } catch (err) { oauthError = err instanceof Error ? err.message : String(err) }
   }
 
@@ -1759,7 +1759,7 @@
       rememberPending({ state: pkceState, redirectUri: pkceRedirectUri, extra: { state: pkceState } })
       showOAuthModal = true
       if (typeof window !== 'undefined' && oauthAuthUrl) {
-        window.open(oauthAuthUrl, '_blank', 'width=600,height=700')
+        window.open(oauthAuthUrl, '_blank', 'width=600,height=700,noopener')
       }
     } catch (err) {
       notifications.error(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
@@ -1785,7 +1785,7 @@
       })
       showOAuthModal = true
       if (typeof window !== 'undefined' && oauthAuthUrl) {
-        window.open(oauthAuthUrl, '_blank', 'width=600,height=700')
+        window.open(oauthAuthUrl, '_blank', 'width=600,height=700,noopener')
       }
     } catch (err) {
       notifications.error(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
@@ -1830,7 +1830,7 @@
       deviceSession = res.session || {}
       deviceInterval = res.interval && res.interval > 0 ? res.interval : 5
       if (typeof window !== 'undefined' && oauthAuthUrl) {
-        window.open(oauthAuthUrl, '_blank')
+        window.open(oauthAuthUrl, '_blank', 'noopener')
       }
       pollDeviceOnce()
       devicePollTimer = setInterval(pollDeviceOnce, deviceInterval * 1000)
@@ -1924,7 +1924,7 @@
       const res = await api.kiroSocialAuthorize(provider)
       kiroSocialAuthUrl = res.authUrl || res.url || ''
       if (typeof window !== 'undefined' && kiroSocialAuthUrl) {
-        window.open(kiroSocialAuthUrl, '_blank', 'width=600,height=700')
+        window.open(kiroSocialAuthUrl, '_blank', 'width=600,height=700,noopener')
       }
     } catch (err) {
       oauthError = err instanceof Error ? err.message : String(err)
@@ -2005,7 +2005,7 @@
       deviceInterval = res.interval && res.interval > 0 ? res.interval : 5
       showOAuthModal = true
       if (typeof window !== 'undefined' && oauthAuthUrl) {
-        window.open(oauthAuthUrl, '_blank')
+        window.open(oauthAuthUrl, '_blank', 'noopener')
       }
       devicePollTimer = setInterval(pollDeviceOnce, deviceInterval * 1000)
     } catch (err) {
@@ -2082,7 +2082,7 @@
       })
       showOAuthModal = true
       if (typeof window !== 'undefined' && oauthAuthUrl) {
-        window.open(oauthAuthUrl, '_blank')
+        window.open(oauthAuthUrl, '_blank', 'noopener')
       }
     } catch (err) {
       oauthError = err instanceof Error ? err.message : String(err)
@@ -2137,7 +2137,7 @@
       rememberPending({ state: res.state || '', verifier: clineCodeVerifier, redirectUri: clineRedirectUri })
       showOAuthModal = true
       if (typeof window !== 'undefined' && oauthAuthUrl) {
-        window.open(oauthAuthUrl, '_blank', 'width=600,height=700')
+        window.open(oauthAuthUrl, '_blank', 'width=600,height=700,noopener')
       }
     } catch (err) {
       notifications.error(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
@@ -5093,7 +5093,7 @@
             <p class="text-xs text-text-muted">{t('Open this URL, log in, then paste the callback URL (kiro://…) below:')}</p>
             <div class="flex gap-2">
               <input readonly value={kiroSocialAuthUrl} class="flex-1 px-2.5 py-1.5 text-xs border border-border rounded-md bg-background text-text-muted select-all font-mono" />
-              <button type="button" onclick={() => window.open(kiroSocialAuthUrl, '_blank')} class="px-3 py-1.5 text-xs font-semibold rounded-md border border-border bg-surface-2 hover:bg-surface-3 cursor-pointer">{t('Open')}</button>
+              <button type="button" onclick={() => window.open(kiroSocialAuthUrl, '_blank', 'noopener')} class="px-3 py-1.5 text-xs font-semibold rounded-md border border-border bg-surface-2 hover:bg-surface-3 cursor-pointer">{t('Open')}</button>
             </div>
           {/if}
           <input bind:value={kiroSocialCallback} placeholder={t('kiro://kiro.kiroAgent/authenticate-success?code=…')} class="w-full px-2.5 py-1.5 text-xs border border-border rounded-md bg-background focus:outline-none focus:border-primary font-mono" />
@@ -5196,7 +5196,7 @@
             />
             <button
               type="button"
-              onclick={() => window.open(oauthAuthUrl, '_blank')}
+              onclick={() => window.open(oauthAuthUrl, '_blank', 'noopener')}
               class="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-md border border-border bg-surface-2 hover:bg-surface-3 text-text-main cursor-pointer"
             >
               <span class="material-symbols-outlined text-sm">open_in_new</span>{t('Open')}</button>

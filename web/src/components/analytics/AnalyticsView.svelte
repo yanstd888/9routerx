@@ -348,7 +348,6 @@
     let controller: AbortController | null = null
     let reconnectTimeout: ReturnType<typeof setTimeout> | null = null
 
-    const token = typeof localStorage !== 'undefined' ? localStorage.getItem('9routerx_key') || '' : ''
     let streamInitialized = false
 
     const connectStream = async () => {
@@ -356,7 +355,7 @@
       controller = new AbortController()
 
       try {
-        const streamUrl = token ? `/api/usage/stream?key=${encodeURIComponent(token)}` : '/api/usage/stream'
+        const streamUrl = '/api/usage/stream'
         const res = await fetch(streamUrl, {
           headers: getAuthHeaders(),
           signal: controller.signal,

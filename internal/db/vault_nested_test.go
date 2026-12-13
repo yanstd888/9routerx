@@ -192,6 +192,149 @@ func TestVaultNestedMigrationPreservesTopLevelAndSealsNested(t *testing.T) {
 	}
 }
 
+// TestUpdateProviderConnectionSealsTheHydratedCredential proves a full-row
+// update does not write the hydrated apiKey back into `data` in clear
+// (F-8dae05560e).
+//
+// The dashboard reads a connection hydrated (the sealed apiKey re-injected),
+// edits it, and sends the whole payload back through UpdateProviderConnection.
+// With the vault enabled that payload must be sealed again before the UPDATE,
+// as UpdateConnectionData already does.
+func TestUpdateProviderConnectionSealsTheHydratedCredential(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data.sqlite")
+	database, cleanup := setupTestDBAt(t, path)
+	defer cleanup()
+
+	v, err := vault.New([]byte("01234567890123456789012345678901"))
+	if err != nil {
+		t.Fatalf("build vault: %v", err)
+	}
+	repo := NewRepo(database)
+	repo.SetVault(v)
+
+	const connID = "conn-update-seal"
+	now := time.Now().UTC().Format(time.RFC3339)
+	if _, err := repo.RawDB().Exec(
+		`INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt)
+		 VALUES (?, 'openai', 'apikey', 'test', 1, '{"apiKey":"sk-live-credential"}', ?, ?)`,
+		connID, now, now,
+	); err != nil {
+		t.Fatalf("insert connection: %v", err)
+	}
+	if _, err := repo.MigratePlaintextCredentials(context.Background(), path); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	conn, err := repo.GetProviderConnectionByID(connID)
+	if err != nil || conn == nil {
+		t.Fatalf("get connection: %v", err)
+	}
+	if !strings.Contains(conn.Data, "sk-live-credential") {
+		t.Fatalf("hydrated data missing the credential: %s", conn.Data)
+	}
+
+	if err := repo.UpdateProviderConnection(connID, "renamed", nil, true, conn.Data); err != nil {
+		t.Fatalf("UpdateProviderConnection: %v", err)
+	}
+	if raw := rawConnectionData(t, repo, connID); strings.Contains(raw, "sk-live-credential") {
+		t.Errorf("data column holds the credential in clear after the update: %s", raw)
+	}
+}
+
+// TestVaultNestedWriteRefusesUnopenableSlot proves a nested-only write never
+// replaces a SlotSecret it could not open (X-eca20aac2f).
+//
+// A failed rotation can leave a slot whose DEK does not unwrap under the
+// current key. Sealing only the nested fields and storing them over that
+// ciphertext destroys the row's top-level credentials, so restoring the
+// previous key no longer recovers them.
+func TestVaultNestedWriteRefusesUnopenableSlot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data.sqlite")
+	database, cleanup := setupTestDBAt(t, path)
+	defer cleanup()
+
+	v, err := vault.New([]byte("01234567890123456789012345678901"))
+	if err != nil {
+		t.Fatalf("build vault: %v", err)
+	}
+	repo := NewRepo(database)
+	repo.SetVault(v)
+
+	const connID = "conn-unopenable-write"
+	now := time.Now().UTC().Format(time.RFC3339)
+	if _, err := repo.RawDB().Exec(
+		`INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt)
+		 VALUES (?, 'openai', 'apikey', 'test', 1, '{"apiKey":"sk-top-level-original"}', ?, ?)`,
+		connID, now, now,
+	); err != nil {
+		t.Fatalf("insert connection: %v", err)
+	}
+	if _, err := repo.MigratePlaintextCredentials(context.Background(), path); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	// A DEK that does not unwrap under the current master key, as a failed
+	// rotation leaves it.
+	if _, err := repo.RawDB().Exec(
+		`UPDATE providerConnections SET secretWrappedDEK = 'invalid-wrapped-dek' WHERE id = ?`, connID,
+	); err != nil {
+		t.Fatalf("corrupt wrapped dek: %v", err)
+	}
+	wrappedBefore, ciphertextBefore, ok, err := repo.GetConnectionSealed(connID, SlotSecret)
+	if err != nil || !ok {
+		t.Fatalf("read sealed slot: ok=%v err=%v", ok, err)
+	}
+
+	err = repo.UpdateConnectionData(connID, `{"providerSpecificData":{"usageCookie":"cookie-new-nested"}}`)
+	if err == nil {
+		t.Fatal("nested-only write over an unopenable slot succeeded, want an error")
+	}
+	wrappedAfter, ciphertextAfter, _, err := repo.GetConnectionSealed(connID, SlotSecret)
+	if err != nil {
+		t.Fatalf("read sealed slot after: %v", err)
+	}
+	if wrappedAfter != wrappedBefore || ciphertextAfter != ciphertextBefore {
+		t.Errorf("unopenable slot was overwritten: before %q/%q, after %q/%q",
+			wrappedBefore, ciphertextBefore, wrappedAfter, ciphertextAfter)
+	}
+}
+
+// TestVaultCountsReportsPlaintextSessions proves the vault status counts
+// browser sessions stored before the vault was enabled (X-9a631ab9cf).
+//
+// sessionvault passes a plaintext row through when the vault is disabled, and
+// enabling the vault later does not reseal it. Counting only
+// providerConnections would tell the operator everything is encrypted while
+// those cookies sit readable at rest.
+func TestVaultCountsReportsPlaintextSessions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data.sqlite")
+	database, cleanup := setupTestDBAt(t, path)
+	defer cleanup()
+
+	v, err := vault.New([]byte("01234567890123456789012345678901"))
+	if err != nil {
+		t.Fatalf("build vault: %v", err)
+	}
+	repo := NewRepo(database)
+	repo.SetVault(v)
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	if _, err := repo.RawDB().Exec(
+		`INSERT INTO webexecSessions (provider, accountID, sessionData, createdAt, lastValidated)
+		 VALUES ('deepseek-web', 'acct-1', 'cookie=plaintext', ?, '')`, now,
+	); err != nil {
+		t.Fatalf("insert session: %v", err)
+	}
+
+	_, plaintext, err := repo.VaultCounts(context.Background())
+	if err != nil {
+		t.Fatalf("vault counts: %v", err)
+	}
+	if plaintext < 1 {
+		t.Errorf("plaintext count = %d, want the unsealed session counted", plaintext)
+	}
+}
+
 // TestVaultNestedUnopenableSlot verifies that if an existing SlotSecret ciphertext
 // cannot be opened (e.g. wrong master key or corrupted slot), sealing new nested
 // secrets does not overwrite or destroy the existing top-level sealed credential.

@@ -160,6 +160,12 @@ func (h *DashboardHandler) upsertPassthroughRows(conn *models.ProviderConnection
 		if !ok || modelID == "" || !live[depKey] {
 			continue
 		}
+		// The upstream controls this id. An id the dashboard's own save paths
+		// would reject (a "|" that breaks the key split, whitespace, reserved
+		// characters, over-length) must not be persisted here either.
+		if invalidModelIDReason(modelID) != "" {
+			continue
+		}
 		modelType := "llm"
 		key := customModelKey(alias, modelID, modelType)
 		if _, exists := existing[key]; exists {

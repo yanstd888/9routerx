@@ -204,6 +204,16 @@ func (h *HeadroomHandler) HandleHeadroomExtras(w http.ResponseWriter, r *http.Re
 	}
 }
 
+// headroomDashboardCSP confines the proxied dashboard HTML to an opaque
+// origin. The HTML is upstream-controlled (headroomUrl is operator/ dashboard
+// writable), so without the sandbox its scripts inherit the gateway origin and
+// the dashboard's session; connect-src and form-action keep that origin from
+// being reached or mutated even by an inline script.
+const headroomDashboardCSP = "sandbox allow-scripts; default-src 'none'; " +
+	"script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+	"img-src data: blob:; font-src data:; connect-src 'none'; " +
+	"form-action 'none'; base-uri 'none'"
+
 // HandleHeadroomProxy reverse-proxies the Headroom dashboard (all methods).
 func (h *HeadroomHandler) HandleHeadroomProxy(w http.ResponseWriter, r *http.Request) {
 	target, err := url.Parse(h.headroomURL())
@@ -258,6 +268,9 @@ func (h *HeadroomHandler) HandleHeadroomProxy(w http.ResponseWriter, r *http.Req
 		}
 		resp.Header.Del("Content-Length")
 		copyProxyResponseHeaders(w, resp.Header)
+		// Replace the gateway-wide policy: it allows script-src 'self', which
+		// is exactly the same-origin execution this branch must not permit.
+		w.Header().Set("Content-Security-Policy", headroomDashboardCSP)
 		w.WriteHeader(resp.StatusCode)
 		w.Write([]byte(headroom.RewriteDashboardHTML(string(html))))
 		return

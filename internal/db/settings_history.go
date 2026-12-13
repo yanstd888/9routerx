@@ -29,7 +29,9 @@ var maskedSettingKeys = []string{"password", "dashboardPasswordHash", "oidcClien
 func isMaskedSettingKey(key string) bool {
 	lower := strings.ToLower(key)
 	for _, masked := range maskedSettingKeys {
-		if strings.Contains(lower, masked) {
+		// Both sides are lowercased: the list is camelCase, the key is not, and
+		// a case mismatch would store the credential in clear (F-0c7eb1a552).
+		if strings.Contains(lower, strings.ToLower(masked)) {
 			return true
 		}
 	}

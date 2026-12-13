@@ -298,3 +298,23 @@ func TestDispatchTimeout(t *testing.T) {
 		t.Errorf("error = %v, want a deadline/timeout failure", err)
 	}
 }
+
+// TestDispatchTransportErrorHidesToken proves a failed send does not put the
+// bot token in the error the dispatcher logs (F-afa40fa7ca).
+//
+// The token is a path segment of the request URL, and net/http wraps a failed
+// request in a *url.Error whose text is that URL.
+func TestDispatchTransportErrorHidesToken(t *testing.T) {
+	srv, _ := countingServer(t, http.StatusOK, `{"ok":true}`)
+	srv.Close() // a dead port: the dial fails and the URL is in the error
+	pointAtTestServer(t, srv)
+
+	cfg := Config{BotToken: testToken, ChatID: "42", SubscribedEvents: []string{"*"}}
+	err := Dispatch(context.Background(), srv.Client(), cfg, Event{Type: EventTestPing, Title: "Ping"})
+	if err == nil {
+		t.Fatal("Dispatch against a dead server = nil, want an error")
+	}
+	if strings.Contains(err.Error(), testToken) {
+		t.Errorf("error carries the bot token: %v", err)
+	}
+}

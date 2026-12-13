@@ -1513,3 +1513,34 @@ func TestEnableRejectsConcurrentStart(t *testing.T) {
 		t.Fatal("Enable() during an in-flight start = nil error, want a rejection")
 	}
 }
+
+// TestSpawnCloudflaredDoesNotLogTheToken proves the connector token never
+// reaches the log (F-1a262a3e1f).
+//
+// The token is a credential that authenticates a connector for the operator's
+// tunnel, and the args line is captured into the dashboard console as well.
+// A shell stands in for cloudflared: the log line is written right after the
+// child starts, so a process that exits at once is enough.
+func TestSpawnCloudflaredDoesNotLogTheToken(t *testing.T) {
+	isolateDataDir(t)
+	log.ClearConsoleLogs()
+
+	bin := "sh"
+	if runtime.GOOS == "windows" {
+		bin = "cmd.exe"
+	}
+	// Long enough and in the connector alphabet, so extractConnectorToken
+	// keeps it as the token.
+	const token = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ"
+	res, err := spawnCloudflared(bin, SpawnOptions{Token: token})
+	if err != nil {
+		t.Fatalf("spawnCloudflared: %v", err)
+	}
+	t.Cleanup(func() { _ = ClearPID(res.Cmd.Process.Pid) })
+
+	for _, entry := range log.ConsoleEntries() {
+		if strings.Contains(entry.Line, token) {
+			t.Errorf("log line carries the connector token: %q", entry.Line)
+		}
+	}
+}

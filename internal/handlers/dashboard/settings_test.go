@@ -116,6 +116,43 @@ func TestHandleUpdateSettings_RejectsANonNumericQuota(t *testing.T) {
 	}
 }
 
+// GET /api/settings is readable by a read-scoped token, which the RBAC design
+// keeps away from secret material; the TOTP enrollment carries the 2FA shared
+// secret and the backup-code hashes, so only its non-secret state may leave.
+func TestHandleGetSettings_StripsTOTPSecret(t *testing.T) {
+	repo, cleanup := setupSettingsTestDB(t)
+	defer cleanup()
+	router := setupTestRouter(repo)
+	if err := repo.UpdateSettingsRaw(map[string]any{
+		"totp": map[string]any{
+			"enabled":     true,
+			"secret":      "JBSWY3DPEHPK3PXP",
+			"backupCodes": []any{"$2a$10$backuphash"},
+			"enrolledAt":  "2026-01-01T00:00:00Z",
+		},
+	}); err != nil {
+		t.Fatalf("seed settings: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/settings", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "JBSWY3DPEHPK3PXP") || strings.Contains(rec.Body.String(), "backuphash") {
+		t.Fatalf("GET /api/settings returned the TOTP secret material: %s", rec.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	totp, _ := body["totp"].(map[string]any)
+	if totp["enabled"] != true {
+		t.Errorf("non-secret TOTP state was lost: %v", body["totp"])
+	}
+}
+
 func TestHandleUpdateSettings_PasswordChange(t *testing.T) {
 	repo, cleanup := setupSettingsTestDB(t)
 	defer cleanup()

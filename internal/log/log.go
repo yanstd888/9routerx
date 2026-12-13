@@ -411,13 +411,27 @@ func output(l Level, tag, msg string, kv ...any) {
 		}
 		for i := 0; i < len(kv); i += 2 {
 			b.WriteString(" ")
-			b.WriteString(fmt.Sprint(kv[i]))
+			b.WriteString(textField(kv[i]))
 			b.WriteString("=")
-			b.WriteString(fmt.Sprint(kv[i+1]))
+			b.WriteString(textField(kv[i+1]))
 		}
 	}
 
 	line := b.String()
 	captureConsole(l, line)
 	log.Println(line)
+}
+
+// textField renders one key or value for the text format. A string carrying
+// control bytes is quoted, so a client-supplied value cannot forge a log line
+// or inject a terminal escape into stdout and the dashboard console
+// (F-4458c008a4). Ordinary values stay unquoted.
+func textField(v any) string {
+	s := fmt.Sprint(v)
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return strconv.Quote(s)
+		}
+	}
+	return s
 }

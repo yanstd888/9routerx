@@ -325,6 +325,9 @@ func (h *DashboardHandler) HandleRotateApiKey(w http.ResponseWriter, r *http.Req
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// Write-ahead audit, like create/update/toggle/delete: the new secret is
+	// never logged, only that this key's credential was replaced.
+	h.recordAudit(r, AuditActionRotateKey, id, apiKeyAuditState(existing), map[string]any{"id": id, "rotated": true})
 	if err := h.Repo.RotateApiKeySecret(id, verifier, keikey.LookupHash(plaintext), handlerutil.MaskAPIKey(plaintext)); err != nil {
 		log.Error("apikeys", "rotate: store secret failed", "error", err)
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
@@ -367,6 +370,10 @@ func (h *DashboardHandler) HandleResetApiKeyQuota(w http.ResponseWriter, r *http
 		return
 	}
 
+	// A reset reopens an exhausted key, so it must not look like ordinary
+	// spend in the audit chain.
+	h.recordAudit(r, AuditActionResetKeyQuota, id,
+		map[string]any{"tokenQuota": intOrZero(existing.TokenQuota)}, map[string]any{"id": id, "quotaReset": true})
 	mark, err := h.Repo.ResetApiKeyQuota(r.Context(), id)
 	if err != nil {
 		log.Error("apikeys", "quota reset failed", "error", err, "apiKeyId", id)

@@ -50,6 +50,38 @@ func RedactRequestDetail(payload string, preset RedactionPreset) string {
 	}
 }
 
+// Patterns for credential material an upstream may echo in an error body.
+var (
+	// redactURLUserInfo drops user:password from a URL, keeping scheme and host.
+	redactURLUserInfo = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@"]+@`)
+	// redactAuthHeader masks an Authorization/Basic credential.
+	redactAuthHeader = regexp.MustCompile(`(?i)\b(Bearer|Basic)(\s+)[A-Za-z0-9._~+/=-]{8,}`)
+	// redactCredentialField masks the value of a credential-named JSON or query
+	// field, quoted or bare. Authorization is handled above, where the scheme
+	// word stays visible.
+	redactCredentialField = regexp.MustCompile(`(?i)\b((?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|cookie|password|secret|token)"?\s*[:=]\s*"?)([^"\s,;&}]+)`)
+	// redactKnownToken masks a value carrying a well-known key prefix.
+	redactKnownToken = regexp.MustCompile(`\b(?:sk-|gsk_|xai-|hf_|r8_|tok_|gh[pousr]_|xox[baprs]-|AIza|ya29\.)[A-Za-z0-9._-]{6,}\b`)
+)
+
+// RedactUpstreamErrorBody scrubs credential material from an upstream error
+// body before it is relayed to a /v1 client. secrets are values the gateway
+// already knows are credentials (the connection's key); the patterns catch
+// keys the upstream echoes back in a recognizable shape.
+func RedactUpstreamErrorBody(body []byte, secrets ...string) []byte {
+	s := string(body)
+	for _, secret := range secrets {
+		if len(secret) >= 6 {
+			s = strings.ReplaceAll(s, secret, redactMask)
+		}
+	}
+	s = redactURLUserInfo.ReplaceAllString(s, "$1")
+	s = redactAuthHeader.ReplaceAllString(s, "${1}${2}"+redactMask)
+	s = redactCredentialField.ReplaceAllString(s, "${1}"+redactMask)
+	s = redactKnownToken.ReplaceAllString(s, redactMask)
+	return []byte(s)
+}
+
 // redactionPresetFromEnv reads the operator's redaction preset from
 // 9ROUTERX_REQUEST_REDACTION (the same env convention as
 // 9ROUTERX_SEMANTIC_CACHE_MAX_BYTES). Empty keeps the payload complete.

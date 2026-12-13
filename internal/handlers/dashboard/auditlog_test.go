@@ -373,6 +373,97 @@ func TestRecordAuditWritesChainedEntry(t *testing.T) {
 	}
 }
 
+// TestRotateApiKeyLeavesAuditTrail: replacing a key's secret is a credential
+// mutation, so it must be attributable like create/update/toggle/delete.
+func TestRotateApiKeyLeavesAuditTrail(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	router := setupTestRouter(repo)
+
+	create := httptest.NewRequest(http.MethodPost, "/api/keys", strings.NewReader(`{"id":"rotate-audit","name":"rot"}`))
+	createRec := httptest.NewRecorder()
+	router.ServeHTTP(createRec, create)
+	if createRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/keys = %d: %s", createRec.Code, createRec.Body.String())
+	}
+	// Let the asynchronous create audit land first: its write transaction
+	// would otherwise race this handler's own SQLite write.
+	waitForAudit(t, repo, func(entries []db.AuditLogEntry) bool {
+		for _, e := range entries {
+			if e.Action == AuditActionCreateKey && e.Target == "rotate-audit" {
+				return true
+			}
+		}
+		return false
+	})
+	rotate := httptest.NewRequest(http.MethodPost, "/api/keys/rotate-audit/rotate", nil)
+	rotateRec := httptest.NewRecorder()
+	router.ServeHTTP(rotateRec, rotate)
+	if rotateRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/keys/{id}/rotate = %d: %s", rotateRec.Code, rotateRec.Body.String())
+	}
+
+	entries := waitForAudit(t, repo, func(entries []db.AuditLogEntry) bool {
+		for _, e := range entries {
+			if e.Action == AuditActionRotateKey && e.Target == "rotate-audit" {
+				return true
+			}
+		}
+		return false
+	})
+	for _, e := range entries {
+		if e.Action != AuditActionRotateKey {
+			continue
+		}
+		if strings.Contains(e.BeforeJSON+e.AfterJSON, "sk-") {
+			t.Errorf("rotate audit payload carries a secret: %+v", e)
+		}
+	}
+}
+
+// TestResetApiKeyQuotaLeavesAuditTrail: a quota reset reopens an exhausted
+// key, so it must be distinguishable from ordinary spend in the audit log.
+func TestResetApiKeyQuotaLeavesAuditTrail(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	h := NewDashboardHandler(repo)
+	router := chi.NewRouter()
+	router.Post("/api/keys", h.HandleCreateApiKey)
+	router.Post("/api/keys/{id}/reset-quota", h.HandleResetApiKeyQuota)
+
+	create := httptest.NewRequest(http.MethodPost, "/api/keys", strings.NewReader(`{"id":"reset-audit","name":"rst"}`))
+	createRec := httptest.NewRecorder()
+	router.ServeHTTP(createRec, create)
+	if createRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/keys = %d: %s", createRec.Code, createRec.Body.String())
+	}
+	// Let the asynchronous create audit land first: its write transaction
+	// would otherwise race this handler's own SQLite write.
+	waitForAudit(t, repo, func(entries []db.AuditLogEntry) bool {
+		for _, e := range entries {
+			if e.Action == AuditActionCreateKey && e.Target == "reset-audit" {
+				return true
+			}
+		}
+		return false
+	})
+	reset := httptest.NewRequest(http.MethodPost, "/api/keys/reset-audit/reset-quota", nil)
+	resetRec := httptest.NewRecorder()
+	router.ServeHTTP(resetRec, reset)
+	if resetRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/keys/{id}/reset-quota = %d: %s", resetRec.Code, resetRec.Body.String())
+	}
+
+	waitForAudit(t, repo, func(entries []db.AuditLogEntry) bool {
+		for _, e := range entries {
+			if e.Action == AuditActionResetKeyQuota && e.Target == "reset-audit" {
+				return true
+			}
+		}
+		return false
+	})
+}
+
 func TestHandleVerifyAuditChain(t *testing.T) {
 	repo, cleanup := setupTestDB(t)
 	defer cleanup()

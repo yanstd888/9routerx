@@ -19,6 +19,8 @@ func TestHandleConnectClientDryRunNoWrite(t *testing.T) {
 	router := setupTestRouter(database)
 
 	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	target := filepath.Join(home, ".claude", "settings.json")
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		t.Fatal(err)
@@ -32,8 +34,7 @@ func TestHandleConnectClientDryRunNoWrite(t *testing.T) {
 		`"client":"claude-code",` +
 		`"baseUrl":"http://127.0.0.1:20128",` +
 		`"apiKey":"sk-connect-test-key",` +
-		`"dryRun":true,` +
-		`"home":"` + strings.ReplaceAll(home, "\\", "\\\\") + `"}`
+		`"dryRun":true}`
 
 	req := httptest.NewRequest("POST", "/api/cli-tools/connect", strings.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
@@ -55,6 +56,36 @@ func TestHandleConnectClientDryRunNoWrite(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), "sk-connect-test-key") {
 		t.Errorf("dry run response leaks the credential: %s", rec.Body.String())
+	}
+}
+
+// TestHandleConnectClientIgnoresRequestHome pins that the dashboard caller
+// cannot redirect the adapter's config root: home comes from the server's own
+// environment, never from the JSON body.
+func TestHandleConnectClientIgnoresRequestHome(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	router := setupTestRouter(database)
+
+	realHome := t.TempDir()
+	t.Setenv("HOME", realHome)
+	t.Setenv("USERPROFILE", realHome)
+	attackerHome := strings.ReplaceAll(t.TempDir(), "\\", "\\\\")
+
+	payload := `{"client":"claude-code","baseUrl":"http://127.0.0.1:20128","apiKey":"sk-x","dryRun":true,"home":"` + attackerHome + `"}`
+	req := httptest.NewRequest("POST", "/api/cli-tools/connect", strings.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), attackerHome) {
+		t.Fatalf("request-controlled home was used: %s", rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), strings.ReplaceAll(realHome, "\\", "\\\\")) {
+		t.Errorf("expected the server home in the resolved paths, got %s", rec.Body.String())
 	}
 }
 
@@ -84,8 +115,10 @@ func TestHandleConnectClientOpenCodeRequiresModel(t *testing.T) {
 	defer cleanup()
 	router := setupTestRouter(database)
 
-	home := strings.ReplaceAll(t.TempDir(), "\\", "\\\\")
-	payload := `{"client":"opencode","baseUrl":"http://127.0.0.1:20128","apiKey":"sk-x","dryRun":true,"home":"` + home + `"}`
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	payload := `{"client":"opencode","baseUrl":"http://127.0.0.1:20128","apiKey":"sk-x","dryRun":true}`
 	req := httptest.NewRequest(http.MethodPost, "/api/cli-tools/connect", strings.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -104,8 +137,10 @@ func TestHandleConnectClientOpenCodeWithModelShowsEdits(t *testing.T) {
 	defer cleanup()
 	router := setupTestRouter(database)
 
-	home := strings.ReplaceAll(t.TempDir(), "\\", "\\\\")
-	payload := `{"client":"opencode","baseUrl":"http://127.0.0.1:20128","apiKey":"sk-x","model":"claude-opus-4-5","dryRun":true,"home":"` + home + `"}`
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	payload := `{"client":"opencode","baseUrl":"http://127.0.0.1:20128","apiKey":"sk-x","model":"claude-opus-4-5","dryRun":true}`
 	req := httptest.NewRequest(http.MethodPost, "/api/cli-tools/connect", strings.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()

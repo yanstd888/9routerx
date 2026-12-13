@@ -632,10 +632,31 @@ func sanitizeSettings(raw map[string]any) map[string]any {
 	for _, key := range secretSettingKeys {
 		delete(out, key)
 	}
+	sanitizeTOTPSetting(out)
 	sanitizeNavVisibility(out)
 	sanitizeDisplayCurrency(out)
 	out["hasPassword"] = hasPassword
 	return out
+}
+
+// sanitizeTOTPSetting keeps the enrollment state (enabled/enrolledAt) the
+// dashboard may show but drops the shared secret and the backup-code hashes:
+// GET /api/settings is admitted for a read-scoped token, and that blob is the
+// second factor itself.
+func sanitizeTOTPSetting(out map[string]any) {
+	blob, ok := out["totp"].(map[string]any)
+	if !ok {
+		return
+	}
+	kept := make(map[string]any, len(blob))
+	for k, v := range blob {
+		switch k {
+		case "secret", "backupCodes", "lastUsedStep":
+			continue
+		}
+		kept[k] = v
+	}
+	out["totp"] = kept
 }
 
 // stripSecretSettings copies settings and drops every secret key, reusing

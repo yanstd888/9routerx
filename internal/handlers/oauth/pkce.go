@@ -516,24 +516,14 @@ func (h *OAuthHandler) persistConnection(connID, provider, connName string, data
 	if err != nil {
 		return fmt.Errorf("marshal connection data: %w", err)
 	}
-	now := currentTimestamp()
 	var existing string
 	if err := h.Repo.RawDB().QueryRow("SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing); err == nil && existing != "" {
-		_, err = h.Repo.RawDB().Exec(
-			"UPDATE providerConnections SET name = ?, data = ?, updatedAt = ? WHERE id = ?",
-			connName, string(dataBytes), now, connID,
-		)
-	} else {
-		priority := 1
-		if h.Repo != nil {
-			priority = h.Repo.ResolveDefaultPriority(provider)
-		}
-		_, err = h.Repo.RawDB().Exec(
-			"INSERT INTO providerConnections (id, provider, authType, name, priority, isActive, data, createdAt, updatedAt) VALUES (?, ?, 'oauth', ?, ?, 1, ?, ?, ?)",
-			connID, provider, connName, priority, string(dataBytes), now, now,
-		)
+		// Through the repo: it seals the credential fields before the write,
+		// which a raw UPDATE bypasses.
+		return h.Repo.UpdateConnectionData(connID, string(dataBytes))
 	}
-	return err
+	priority := h.Repo.ResolveDefaultPriority(provider)
+	return h.Repo.CreateProviderConnectionFull(connID, provider, "oauth", connName, &priority, string(dataBytes))
 }
 
 // HandlePKCEExchange exchanges the authorization code and stores the connection.

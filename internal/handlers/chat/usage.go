@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -27,6 +28,17 @@ import (
 	"9routerx/proxy/internal/translator"
 	"9routerx/proxy/internal/usagetracker"
 )
+
+// requestDetailSeq disambiguates ids minted within one millisecond.
+var requestDetailSeq atomic.Uint64
+
+// requestDetailID names one requestDetails row. The millisecond timestamp and
+// model repeat under concurrent traffic, and InsertRequestDetail is INSERT OR
+// IGNORE against id TEXT PRIMARY KEY, so a collision would silently drop the
+// later audit row; the monotonic suffix keeps every request distinct.
+func requestDetailID(model string, now time.Time) string {
+	return fmt.Sprintf("%d-%s-%d", now.UnixMilli(), model, requestDetailSeq.Add(1))
+}
 
 // shouldLogRequestDetail checks if request detail logging is enabled by settings.
 func shouldLogRequestDetail(repo *db.Repo, isError bool) bool {
@@ -73,7 +85,7 @@ func (h *ChatHandler) LogFailure(
 		usage = &translator.OpenAIUsage{}
 	}
 	now := time.Now().UTC()
-	reqID := fmt.Sprintf("%d-%s", now.UnixMilli(), info.Model)
+	reqID := requestDetailID(info.Model, now)
 	tokens := map[string]int{
 		"prompt_tokens":               usage.PromptTokens,
 		"completion_tokens":           usage.CompletionTokens,
@@ -423,7 +435,7 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	)
 
 	now := time.Now().UTC()
-	reqID := fmt.Sprintf("%d-%s", now.UnixMilli(), info.Model)
+	reqID := requestDetailID(info.Model, now)
 
 	if h.Repo != nil && (info.SavedTokens > 0 || info.OriginalInputTokens > 0) {
 		mode := resolveCompressionMode(h.TokenSaver, info.SavedTokens)

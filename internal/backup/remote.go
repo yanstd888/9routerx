@@ -6,10 +6,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -110,15 +112,23 @@ func pushTelegram(ctx context.Context, r db.AutoBackupRemote, name string, paylo
 	if err := form.Close(); err != nil {
 		return err
 	}
-	url := tgAPIBase + "/bot" + r.TelegramToken + "/sendDocument"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, body)
+	endpoint := tgAPIBase + "/bot" + r.TelegramToken + "/sendDocument"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, body)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", form.FormDataContentType())
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		// The token is a path segment of the request URL, and net/http wraps a
+		// failed request in a *url.Error whose text is that URL. The error is
+		// logged and stored on the status row, so only the underlying cause
+		// may leave here.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
+		return fmt.Errorf("telegram sendDocument failed: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

@@ -8,9 +8,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -165,6 +167,14 @@ func Dispatch(ctx context.Context, client *http.Client, cfg Config, event Event)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
+		// net/http wraps a failed request in a *url.Error whose text is the
+		// request URL, and the bot token is a path segment of it. The error is
+		// logged by the dispatcher, so only the underlying cause leaves here
+		// (F-afa40fa7ca).
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
 		return fmt.Errorf("telegram: sendMessage: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()

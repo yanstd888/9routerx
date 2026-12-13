@@ -16,9 +16,13 @@ const modelLockPrefix = "modelLock_"
 // providerConnections.data blob. Matches Next.js flat field key format
 // so dashboard can read modelLock_* fields across shared DB.
 func modelLockDataKey(model string) string {
-	// Quote the path segment so a model containing '.', '"', '[', ']' etc.
-	// is treated as a literal key name, not JSON path syntax.
-	return "$.\"" + modelLockPrefix + model + "\""
+	// Quote the path segment so a model containing '.', '[', ']' etc. is
+	// treated as a literal key name, not JSON path syntax. Inside the quoted
+	// label a backslash starts an escape and a double quote ends the label, so
+	// both are escaped before it is built (F-66be66b31a).
+	segment := strings.ReplaceAll(model, `\`, `\\`)
+	segment = strings.ReplaceAll(segment, `"`, `\"`)
+	return "$.\"" + modelLockPrefix + segment + "\""
 }
 
 // LockConnectionModel stores a per-connection model lock in the

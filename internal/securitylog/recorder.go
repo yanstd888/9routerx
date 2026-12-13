@@ -126,7 +126,11 @@ func NewRecorder(repo *db.Repo, retention int) *Recorder {
 	return r
 }
 
-// Record queues an event non-blocking. If the buffer is full, the oldest event is dropped.
+// Record queues an event non-blocking. If the buffer is full, the incoming
+// event is dropped, never the queued ones: dropping the oldest let a request
+// flood erase unpersisted evidence of the events before it (F-6a3675df29). A
+// critical event is the exception — it is persisted synchronously so audit
+// evidence of the last resort survives saturation.
 func (r *Recorder) Record(e Entry) {
 	if r == nil {
 		return
@@ -134,19 +138,14 @@ func (r *Recorder) Record(e Entry) {
 	e = e.Normalize()
 	select {
 	case r.ch <- e:
+		return
 	default:
-		// Drop oldest item to guarantee non-blocking execution under heavy load
-		select {
-		case <-r.ch:
-			r.dropped.Add(1)
-		default:
-		}
-		select {
-		case r.ch <- e:
-		default:
-			r.dropped.Add(1)
-		}
 	}
+	if e.Severity == "critical" && r.repo != nil {
+		r.persist(e)
+		return
+	}
+	r.dropped.Add(1)
 }
 
 // Record emits an event to the default recorder, if configured.

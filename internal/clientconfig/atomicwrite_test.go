@@ -55,6 +55,38 @@ func TestWriteFileAtomic_WriteFailsMidway(t *testing.T) {
 	noTempLeft(t, base)
 }
 
+// TestBackupAndWrite_TightensModeForCredentialContent proves the adapter write
+// path does not let a credential inherit a group/other-readable mode
+// (F-95997c191a).
+//
+// The client config is filled with the gateway API key, so a pre-existing
+// 0644/0640 file must not stay readable by every local user after the write.
+// The chmod seam observes the mode that would be applied to the temp file,
+// which is the mode the rename puts on the target.
+func TestBackupAndWrite_TightensModeForCredentialContent(t *testing.T) {
+	base, _ := newBase(t)
+	target := filepath.Join(base, "settings.json")
+	if err := os.WriteFile(target, []byte("original"), 0o644); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if err := os.Chmod(target, 0o644); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+	g := mustResolve(t, base, "settings.json")
+
+	var got os.FileMode
+	h := hooks{chmod: func(_ *os.File, mode os.FileMode) error {
+		got = mode
+		return nil
+	}}
+	if _, err := BackupAndWrite(g, []byte("original"), []byte(`{"key":"secret"}`), nil, h); err != nil {
+		t.Fatalf("BackupAndWrite: %v", err)
+	}
+	if got&0o077 != 0 {
+		t.Errorf("mode = %o, want the group/other bits cleared", got)
+	}
+}
+
 // C2: a failed sync must not be followed by a rename.
 func TestWriteFileAtomic_SyncFails(t *testing.T) {
 	base, _ := newBase(t)

@@ -27,6 +27,11 @@ func newAPITestHandler(t *testing.T) (chi.Router, *db.Repo) {
 	if err := db.EnsureKeiRouterTables(conn); err != nil {
 		t.Fatalf("EnsureKeiRouterTables: %v", err)
 	}
+	// auth.RequireLogin reads the settings blob; without the table every
+	// request would look like a login-required install for the wrong reason.
+	if _, err := conn.Exec(`CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL)`); err != nil {
+		t.Fatalf("create settings table: %v", err)
+	}
 	repo := db.NewRepo(conn)
 	r := chi.NewRouter()
 	NewHandler(repo).Register(r)
@@ -267,4 +272,53 @@ func TestWebhookAPITestReportsDeliveryError(t *testing.T) {
 func toString(v any) string {
 	s, _ := v.(string)
 	return s
+}
+
+// TestWebhookAPIListMasksURLForUnprivilegedCaller proves a caller that is not
+// the operator does not receive the webhook URLs (F-d6602c021f).
+//
+// A Discord/Slack/Telegram webhook URL is a posting credential, and a
+// read-scoped dashboard token is a lesser principal that may GET this list.
+// The operator's own session (here: the no-login local dashboard) keeps the
+// clear value so the UI can still show and edit the destination.
+func TestWebhookAPIListMasksURLForUnprivilegedCaller(t *testing.T) {
+	r, repo := newAPITestHandler(t)
+	ctx := context.Background()
+
+	const secretURL = "https://discord.com/api/webhooks/123456/secret-posting-token"
+	if err := repo.SaveWebhookTarget(ctx, db.WebhookTarget{
+		ID: "wh_mask", Type: TargetDiscord, URL: secretURL, Enabled: true, FilterEvents: "*",
+	}); err != nil {
+		t.Fatalf("seed target: %v", err)
+	}
+
+	list := func() []db.WebhookTarget {
+		t.Helper()
+		rec := doJSON(t, r, http.MethodGet, "/api/webhooks", nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /api/webhooks = %d", rec.Code)
+		}
+		var out []db.WebhookTarget
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode list: %v", err)
+		}
+		return out
+	}
+
+	// No session and login required: the shape of a delegated access token.
+	got := list()
+	if len(got) != 1 {
+		t.Fatalf("list = %+v, want one target", got)
+	}
+	if strings.Contains(got[0].URL, "secret-posting-token") {
+		t.Errorf("unprivileged caller received the webhook URL: %q", got[0].URL)
+	}
+
+	// The operator's own local dashboard (login disabled) keeps the value.
+	if err := repo.UpdateSettingsRaw(map[string]any{"requireLogin": false}); err != nil {
+		t.Fatalf("disable login: %v", err)
+	}
+	if got := list(); len(got) != 1 || got[0].URL != secretURL {
+		t.Errorf("privileged caller got %+v, want the clear URL", got)
+	}
 }

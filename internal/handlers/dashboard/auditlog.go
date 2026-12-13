@@ -26,6 +26,8 @@ const (
 	AuditActionDeleteKey        = "api_key.delete"
 	AuditActionUpdateKey        = "api_key.update"
 	AuditActionToggleKey        = "api_key.toggle"
+	AuditActionRotateKey        = "api_key.rotate"
+	AuditActionResetKeyQuota    = "api_key.reset_quota"
 	AuditActionCreateConnection = "connection.create"
 	AuditActionDeleteConnection = "connection.delete"
 	AuditActionUpdateConnection = "connection.update"

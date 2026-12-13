@@ -225,7 +225,21 @@ func Stop() (StopResult, error) {
 // a TerminateProcess. It reports whether the request was accepted; a refusal
 // means the caller falls back to the force path.
 func requestGracefulStop() bool {
-	url := strings.TrimSuffix(daemonLocalURL(), "/") + shutdownAPI
+	pid := RunningPID()
+	if pid == 0 {
+		return false
+	}
+	base := daemonLocalURL()
+	// The port comes from configuration, not from the process RunningPID
+	// verified, so it can be stale or belong to a stranger's listener. Send
+	// the CLI token only when the process owning that port is the daemon
+	// itself; otherwise the stop falls back to the force path on the verified
+	// PID (F-1fdeb079d9).
+	conflict := DescribePortConflict(base)
+	if !conflict.Busy || conflict.Process.PID != pid {
+		return false
+	}
+	url := strings.TrimSuffix(base, "/") + shutdownAPI
 	// The endpoint is always-protected, so a bare POST is refused with 401 and
 	// would send every stop down the force-kill path. The CLI token is this
 	// machine's own credential and is the one non-session caller it accepts.

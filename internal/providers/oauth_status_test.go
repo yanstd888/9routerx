@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -143,5 +144,33 @@ func TestOAuthConnectionData_IsExpired(t *testing.T) {
 				t.Errorf("IsExpired() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestRefreshTokenRedactsEchoedSecrets proves a token endpoint that echoes the
+// submitted form cannot put the refresh token or client secret into the error
+// text (X-c3c0952f7c).
+//
+// The error is logged by the background refresher and persisted as the
+// connection's lastError, so it widens the credential's exposure beyond the
+// vault and the database.
+func TestRefreshTokenRedactsEchoedSecrets(t *testing.T) {
+	const refresh = "rt-secret-value"
+	const clientSecret = "cs-secret-value"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"invalid_grant","refresh_token":"` + refresh + `","client_secret":"` + clientSecret + `"}`))
+	}))
+	defer server.Close()
+
+	_, err := RefreshToken(OAuthClientConfig{ClientID: "cid", ClientSecret: clientSecret, TokenURL: server.URL}, refresh)
+	if err == nil {
+		t.Fatal("expected a rejection error")
+	}
+	if strings.Contains(err.Error(), refresh) || strings.Contains(err.Error(), clientSecret) {
+		t.Errorf("error carries a submitted secret: %v", err)
+	}
+	if !strings.Contains(err.Error(), "invalid_grant") {
+		t.Errorf("error lost the endpoint's own reason: %v", err)
 	}
 }

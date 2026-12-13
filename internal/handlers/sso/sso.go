@@ -87,6 +87,16 @@ func (h *Handler) HandleOidcTest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Client ID is required")
 		return
 	}
+	// The stored secret belongs to the issuer the operator configured. A
+	// caller-chosen issuer is an arbitrary host, and the probe would post the
+	// secret to whatever token endpoint its discovery document names, so a
+	// different issuer must bring its own secret.
+	if body.ClientSecret == "" && clientSecret != "" &&
+		!sameURLOrigin(issuerURL, handlerutil.GetString(settings, "oidcIssuerUrl")) {
+		writeError(w, http.StatusBadRequest,
+			"The stored client secret belongs to the configured issuer; enter the client secret to test a different issuer")
+		return
+	}
 
 	discovery, err := fetchDiscovery(issuerURL)
 	if err != nil {
@@ -286,6 +296,17 @@ func assertOIDCURLAllowed(ctx context.Context, rawURL string) error {
 	return nil
 }
 
+// sameURLOrigin reports whether two URLs share scheme and host (port
+// included), so a stored setting can be compared with a request value.
+func sameURLOrigin(a, b string) bool {
+	ua, errA := url.Parse(strings.TrimSpace(a))
+	ub, errB := url.Parse(strings.TrimSpace(b))
+	if errA != nil || errB != nil || ua.Host == "" || ub.Host == "" {
+		return false
+	}
+	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
+}
+
 var (
 	clientInvalidRe = regexp.MustCompile(`(?i)client.*(invalid|failed|mismatch)`)
 	grantCodeRe     = regexp.MustCompile(`(?i)grant|code`)
@@ -326,8 +347,12 @@ func probeClientSecret(tokenEndpoint, clientID, clientSecret, redirectURI string
 			message: "Token endpoint is not an allowed URL.",
 		}, nil
 	}
-
 	client := guardedOIDCClient(15 * time.Second)
+	// The probe carries the client secret: a redirect would replay the form
+	// body to whatever host the endpoint names next.
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
 	resp, err := client.PostForm(tokenEndpoint, form)
 	if err != nil {
 		return nil, err

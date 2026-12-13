@@ -413,8 +413,9 @@ func (h *ChatHandler) refreshOAuthLocked(connectionID, currentToken string) (oau
 	if err != nil {
 		log.Error("oauth", "marshal connection data failed", "conn", connectionID, "error", err)
 	} else {
-		_, _ = db.ExecContext(context.Background(), "UPDATE providerConnections SET data = ?, updatedAt = ? WHERE id = ?",
-			string(mergedJSON), time.Now().UTC().Format(time.RFC3339), connectionID)
+		// Through the repo, not a raw UPDATE: sealOnWrite is what keeps the
+		// refreshed access/refresh tokens out of cleartext when the vault is on.
+		_ = h.Repo.UpdateConnectionData(connectionID, string(mergedJSON))
 	}
 	newPID := projectID
 	if refreshResult.ProjectID != "" {
@@ -502,8 +503,7 @@ func (h *ChatHandler) forceRefreshLocked(connectionID string) (oauthTokenResult,
 		if err != nil {
 			log.Error("oauth", "marshal conn data failed", "conn", connectionID, "error", err)
 		} else {
-			_, _ = db.ExecContext(context.Background(), "UPDATE providerConnections SET data = ?, updatedAt = ? WHERE id = ?",
-				string(mergedJSON), time.Now().UTC().Format(time.RFC3339), connectionID)
+			_ = h.Repo.UpdateConnectionData(connectionID, string(mergedJSON))
 		}
 		newPID := oauthData.ProjectID
 		if result.ProjectID != "" {
@@ -547,8 +547,7 @@ func (h *ChatHandler) forceRefreshLocked(connectionID string) (oauthTokenResult,
 	if err != nil {
 		log.Error("oauth", "marshal conn data failed", "conn", connectionID, "error", err)
 	} else {
-		_, _ = db.ExecContext(context.Background(), "UPDATE providerConnections SET data = ?, updatedAt = ? WHERE id = ?",
-			string(mergedJSON), time.Now().UTC().Format(time.RFC3339), connectionID)
+		_ = h.Repo.UpdateConnectionData(connectionID, string(mergedJSON))
 	}
 
 	h.clearOAuthAccountPark(connectionID)

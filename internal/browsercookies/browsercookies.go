@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -279,6 +280,11 @@ func browserFromDBPath(dbPath string) string {
 	return ""
 }
 
+// maxCookieDBFileBytes bounds one copied file. A cookie database is small;
+// the bound keeps a path hint from making the process copy an arbitrarily
+// large file (F-3b1f247d4a).
+const maxCookieDBFileBytes int64 = 64 << 20
+
 // copyFile copies a file, creating the destination if it is not there.
 func copyFile(src, dst string) error {
 	in, err := os.Open(src)
@@ -291,8 +297,14 @@ func copyFile(src, dst string) error {
 		return err
 	}
 	defer func() { _ = out.Close() }()
-	_, err = ioCopy(out, in)
-	return err
+	n, err := ioCopy(out, io.LimitReader(in, maxCookieDBFileBytes+1))
+	if err != nil {
+		return err
+	}
+	if n > maxCookieDBFileBytes {
+		return fmt.Errorf("file is larger than %d bytes", maxCookieDBFileBytes)
+	}
+	return nil
 }
 
 // DetectProfileLock reports a browser lock in the profile a database is in.

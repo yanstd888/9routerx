@@ -48,6 +48,13 @@ func setupTestDBAt(t *testing.T, path string) (*sql.DB, func()) {
 		cleanup()
 		t.Fatalf("create providerConnections: %v", err)
 	}
+	if _, err := database.Exec(`CREATE TABLE IF NOT EXISTS webexecSessions (
+		provider TEXT NOT NULL, accountID TEXT NOT NULL, sessionData TEXT NOT NULL,
+		createdAt TEXT NOT NULL, lastValidated TEXT,
+		PRIMARY KEY (provider, accountID))`); err != nil {
+		cleanup()
+		t.Fatalf("create webexecSessions: %v", err)
+	}
 	if err := EnsureAdditiveColumns(database); err != nil {
 		cleanup()
 		t.Fatalf("additive columns: %v", err)

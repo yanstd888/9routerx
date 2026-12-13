@@ -418,7 +418,7 @@ func spawnCloudflared(bin string, opts SpawnOptions) (*SpawnResult, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("tunnel.spawnCloudflared: start %s: %w", bin, err)
 	}
-	log.Info("tunnel", "cloudflared started", "pid", cmd.Process.Pid, "args", strings.Join(args, " "))
+	log.Info("tunnel", "cloudflared started", "pid", cmd.Process.Pid, "args", strings.Join(loggableArgs(args), " "))
 	if err := SavePID(cmd.Process.Pid); err != nil {
 		// A tunnel that is up but unrecorded cannot be found again, so the
 		// spawn is treated as failed rather than left to leak.
@@ -626,6 +626,20 @@ func isConnectorToken(s string) bool {
 		}
 	}
 	return true
+}
+
+// loggableArgs copies args with every --token value masked. The token is a
+// credential that authenticates a connector for the operator's tunnel, and
+// this line is written to stdout and the dashboard console alike
+// (F-1a262a3e1f).
+func loggableArgs(args []string) []string {
+	out := append([]string(nil), args...)
+	for i := 1; i < len(out); i++ {
+		if out[i-1] == "--token" {
+			out[i] = log.MaskSecret(out[i])
+		}
+	}
+	return out
 }
 
 // buildArgs assembles the cloudflared command line.

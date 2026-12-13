@@ -22,6 +22,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -110,6 +111,13 @@ func Tokenize(sessionID string, body []byte) ([]byte, bool) {
 	if len(findings) == 0 {
 		return body, false
 	}
+	// Findings come grouped by detector, not in text order. The rewrite below
+	// walks the body with one cursor, so an unsorted list would copy a later
+	// span raw and then discard an earlier one as overlapping
+	// (F-abb5c87024).
+	slices.SortStableFunc(findings, func(a, b guardrails.Finding) int {
+		return a.Start - b.Start
+	})
 
 	now := clock()
 	sessionsMu.Lock()
@@ -122,7 +130,7 @@ func Tokenize(sessionID string, body []byte) ([]byte, bool) {
 	out := make([]byte, 0, len(body)+len(findings)*8)
 	last := 0
 	for _, f := range findings {
-		if f.Start < last || f.End > len(body) {
+		if f.Start < last || f.End > len(body) || f.Start >= f.End {
 			continue
 		}
 		value := string(body[f.Start:f.End])

@@ -6,8 +6,10 @@ import (
 	json "encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"9routerx/proxy/internal/models"
 	"9routerx/proxy/internal/providers"
 )
 
@@ -71,6 +73,42 @@ func TestSyncSkipsProviderWithoutCatalogue(t *testing.T) {
 	}
 	if len(resp.SkippedProviders) != 1 || resp.SkippedProviders[0] != "meta-web" {
 		t.Errorf("skippedProviders = %v, want [meta-web]", resp.SkippedProviders)
+	}
+}
+
+// TestSyncPassthroughSkipsInvalidModelIDs: the upstream catalogue is
+// provider-controlled, and a stored custom-model id carrying the "|" key
+// separator (or spaces, reserved chars, unbounded length) cannot be split back
+// and skips the name-collision guard, so sync applies the same id rules as the
+// dashboard save paths.
+func TestSyncPassthroughSkipsInvalidModelIDs(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	t.Cleanup(cleanup)
+	h := NewDashboardHandler(repo)
+	conn := &models.ProviderConnection{ID: "conn-dahl", Provider: "dahl"}
+	live := map[string]bool{
+		providers.DeprecationKey("dahl", "good-model"):             true,
+		providers.DeprecationKey("dahl", "bad|model"):              true,
+		providers.DeprecationKey("dahl", "with space"):             true,
+		providers.DeprecationKey("dahl", strings.Repeat("x", 201)): true,
+	}
+
+	added, err := h.upsertPassthroughRows(conn, live)
+	if err != nil {
+		t.Fatalf("upsertPassthroughRows: %v", err)
+	}
+	if added != 1 {
+		t.Fatalf("added = %d, want 1 (only the valid id)", added)
+	}
+	entries, err := repo.GetKVScope("customModels")
+	if err != nil {
+		t.Fatalf("read customModels: %v", err)
+	}
+	if _, ok := entries[customModelKey("dahl", "good-model", "llm")]; !ok {
+		t.Errorf("valid id was not stored: %v", entries)
+	}
+	if len(entries) != 1 {
+		t.Errorf("invalid ids were persisted: %v", entries)
 	}
 }
 

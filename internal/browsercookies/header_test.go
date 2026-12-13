@@ -66,14 +66,26 @@ func TestBuildHeaderSkipsAnEmptyValue(t *testing.T) {
 	}
 }
 
+// chromeUserDataDir points the browser discovery at a temp directory and
+// returns Chrome's user-data directory inside it, so a path test does not
+// depend on what is installed on the machine running it.
+func chromeUserDataDir(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("USERPROFILE", root)
+	t.Setenv("LOCALAPPDATA", filepath.Join(root, "AppData", "Local"))
+	return filepath.Join(root, "AppData", "Local", "Google", "Chrome", "User Data")
+}
+
 // TestFindCookieDBFindsAProfilePath proves a path is looked at.
 //
 // An operator who knows which database holds the session should be able to
 // name it, rather than hoping the guess about which browser is on the
 // machine is the right one.
 func TestFindCookieDBFindsAProfilePath(t *testing.T) {
-	dir := t.TempDir()
-	profile := filepath.Join(dir, "Default", "Network")
+	userData := chromeUserDataDir(t)
+	profile := filepath.Join(userData, "Default", "Network")
 	if err := os.MkdirAll(profile, 0o755); err != nil {
 		t.Fatalf("make the profile: %v", err)
 	}
@@ -88,6 +100,50 @@ func TestFindCookieDBFindsAProfilePath(t *testing.T) {
 	}
 	if got != dbPath {
 		t.Errorf("FindCookieDB() = %q, want %q", got, dbPath)
+	}
+}
+
+// TestFindCookieDBRefusesAPathOutsideBrowserDirs proves a path hint is
+// confined to the browser profiles this package discovers
+// (F-3b1f247d4a).
+//
+// The hint comes from a dashboard caller, and a write-scoped token is not
+// meant to receive secrets. An arbitrary path would let it read the cookie
+// rows of any SQLite database the process can open, such as another OS
+// user's browser profile.
+func TestFindCookieDBRefusesAPathOutsideBrowserDirs(t *testing.T) {
+	chromeUserDataDir(t) // deterministic browser dirs, none of them under the path below
+	outside := filepath.Join(t.TempDir(), "Default", "Network")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatalf("make the directory: %v", err)
+	}
+	dbPath := filepath.Join(outside, "Cookies")
+	if err := os.WriteFile(dbPath, []byte("sqlite"), 0o600); err != nil {
+		t.Fatalf("write the database: %v", err)
+	}
+
+	if got, err := FindCookieDB(dbPath); err == nil {
+		t.Errorf("FindCookieDB(%q) = %q, want the path refused", dbPath, got)
+	}
+}
+
+// TestCopyFileRefusesAnOversizedDatabase proves the copy is bounded
+// (F-3b1f247d4a): a hint that passes the directory check must still not make
+// the process copy an arbitrarily large file.
+func TestCopyFileRefusesAnOversizedDatabase(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "Cookies")
+	f, err := os.Create(src)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := f.Truncate(64<<20 + 1); err != nil {
+		_ = f.Close()
+		t.Fatalf("truncate: %v", err)
+	}
+	_ = f.Close()
+
+	if err := copyFile(src, filepath.Join(t.TempDir(), "copy")); err == nil {
+		t.Errorf("copyFile copied a file larger than %d bytes", 64<<20)
 	}
 }
 

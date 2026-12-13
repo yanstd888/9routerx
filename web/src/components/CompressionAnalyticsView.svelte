@@ -15,6 +15,7 @@
   import { costIn, currentCurrency } from '../lib/currency.svelte'
   import { convertFromUsd } from '../lib/currency'
   import { isPanelVisible } from '../lib/usagePanel.svelte'
+  import { csvRow } from '../lib/csv'
 
   interface Props {
     /**
@@ -67,26 +68,26 @@
   // adds the operator's display-currency conversion, Currency names its code.
   function exportCSV() {
     if (!stats) return
-    const lines = ['Category,Key,Requests,TokensSaved,AvgSavingsPct']
+    const lines = [csvRow(['Category', 'Key', 'Requests', 'TokensSaved', 'AvgSavingsPct'])]
     for (const m of modeList) {
-      lines.push(`Mode,${m.mode},${m.count},${m.tokensSaved},${m.avgSavingsPct}%`)
+      lines.push(csvRow(['Mode', m.mode, m.count, m.tokensSaved, `${m.avgSavingsPct}%`]))
     }
     for (const p of providerList) {
-      lines.push(`Provider,${p.provider},${p.count},${p.tokensSaved},0%`)
+      lines.push(csvRow(['Provider', p.provider, p.count, p.tokensSaved, '0%']))
     }
     for (const m of modelList) {
-      lines.push(`Model,${m.model},${m.count},${m.tokensSaved},${m.avgSavingsPct}%`)
+      lines.push(csvRow(['Model', m.model, m.count, m.tokensSaved, `${m.avgSavingsPct}%`]))
     }
     if (stats.topSavers && stats.topSavers.length > 0) {
       lines.push('')
-      lines.push('TopSavers,RequestID,Timestamp,Provider,Model,Mode,OriginalTokens,CompressedTokens,TokensSaved,SavingsPct,DurationMs,EstUSD,EstLocal,Currency')
+      lines.push(csvRow(['TopSavers', 'RequestID', 'Timestamp', 'Provider', 'Model', 'Mode', 'OriginalTokens', 'CompressedTokens', 'TokensSaved', 'SavingsPct', 'DurationMs', 'EstUSD', 'EstLocal', 'Currency']))
       for (const s of stats.topSavers) {
         const currency = currentCurrency()
         const local = convertFromUsd(s.estimatedUsd ?? 0, currency)
         const estLocal = local === null ? '' : local.toFixed(4)
         // The USD cell is the pre-existing `$`-prefixed number, unchanged here.
         const usdCell = '$' + s.estimatedUsd
-        lines.push(`TopSaver,${s.requestId},${s.timestamp},${s.provider},${s.model},${s.mode},${s.originalTokens},${s.compressedTokens},${s.tokensSaved},${s.savingsPct}%,${s.durationMs}ms,${usdCell},${estLocal},${currency.code}`)
+        lines.push(csvRow(['TopSaver', s.requestId, s.timestamp, s.provider, s.model, s.mode, s.originalTokens, s.compressedTokens, s.tokensSaved, `${s.savingsPct}%`, `${s.durationMs}ms`, usdCell, estLocal, currency.code]))
       }
     }
     const blob = new Blob([lines.join('\n')], { type: 'text/csv' })

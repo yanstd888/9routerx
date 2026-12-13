@@ -5,7 +5,6 @@ import (
 	"context"
 	"net/http"
 	"os"
-	"path/filepath"
 	"time"
 
 	json "encoding/json/v2"
@@ -109,12 +108,17 @@ func (h *DashboardHandler) HandleGetDoctor(w http.ResponseWriter, r *http.Reques
 	cfg, _ := h.Repo.GetAutoBackupConfig(ctx)
 	bm := backup.NewManager(h.Repo)
 	dir := bm.ResolveBackupDir(cfg.Destination)
-	probe := filepath.Join(dir, ".doctor-probe")
-	if err := os.WriteFile(probe, []byte("ok"), 0600); err != nil {
+	// A unique, exclusively created name: a fixed one is a handle a local user
+	// with write access to the directory can point at the database with a
+	// symlink, turning this probe into an overwrite at the gateway's privilege.
+	probe, err := os.CreateTemp(dir, ".doctor-probe*")
+	if err != nil {
 		add("backups", "warn", "backup dir "+dir+" is not writable: "+err.Error(),
 			"point the backup destination somewhere writable in Profile", started)
 	} else {
-		_ = os.Remove(probe)
+		name := probe.Name()
+		probe.Close()
+		_ = os.Remove(name)
 		add("backups", "pass", dir+" writable", "", started)
 	}
 

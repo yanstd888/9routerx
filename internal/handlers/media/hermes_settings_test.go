@@ -69,6 +69,36 @@ func TestHermesGet_MissingNamedProfileIs404(t *testing.T) {
 	}
 }
 
+// GET is readable by a read-scoped token, so a literal api_key stored in the
+// profile's config.yaml must not come back; an ${ENV} reference is not a
+// credential and stays readable.
+func TestHermesGet_RedactsLiteralAPIKey(t *testing.T) {
+	root := hermesTestHome(t)
+	writeProfile(t, root, "work", strings.Join([]string{
+		"model:",
+		`  default: "deepseek/chat"`,
+		`  provider: "custom"`,
+		`  base_url: "http://127.0.0.1:20128/v1"`,
+		`  api_key: "sk-literal-provider-secret"`,
+		"",
+	}, "\n"))
+	h := NewHermesHandler()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/cli-tools/hermes-settings?profile=work", nil)
+	rec := httptest.NewRecorder()
+	h.HandleGet(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "sk-literal-provider-secret") {
+		t.Fatalf("GET returned the literal api_key: %s", rec.Body.String())
+	}
+	model, _ := decodeJSON(t, rec)["settings"].(map[string]any)["model"].(map[string]any)
+	if masked, _ := model["api_key"].(string); masked == "" {
+		t.Errorf("expected a redacted api_key marker, got %v", model)
+	}
+}
+
 func TestHermesPost_ApplyIsScopedToOneProfile(t *testing.T) {
 	root := hermesTestHome(t)
 	workDir := writeProfile(t, root, "work", "")

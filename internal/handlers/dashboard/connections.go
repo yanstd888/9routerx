@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
@@ -291,6 +292,18 @@ func connectionSecretHint(data map[string]any) string {
 	return ""
 }
 
+// maskURLUserInfo replaces embedded user:password with a marker, keeping the
+// scheme, host and port the dashboard renders. The read scope is refused
+// secret material, and a proxy URL's userinfo is exactly that.
+func maskURLUserInfo(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.User == nil {
+		return raw
+	}
+	u.User = url.User("***")
+	return u.String()
+}
+
 // sanitizeProviderConnection mirrors upstream sanitize(): only safe fields,
 // secrets in data JSON never leave the server.
 func sanitizeProviderConnection(c *models.ProviderConnection) map[string]any {
@@ -377,6 +390,12 @@ func sanitizeProviderConnection(c *models.ProviderConnection) map[string]any {
 			"profileArn", "accessKeyId", "profile",
 		} {
 			if v, ok := psd[f]; ok && v != nil {
+				if f == "connectionProxyUrl" {
+					if s, isStr := v.(string); isStr {
+						out[f] = maskURLUserInfo(s)
+						continue
+					}
+				}
 				out[f] = v
 			}
 		}
@@ -996,7 +1015,16 @@ func (h *DashboardHandler) HandleReorderConnection(w http.ResponseWriter, r *htt
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": id, "connections": conns})
+	// Same sanitized shape as every other connection read: Data carries
+	// apiKey/accessToken/refreshToken and must not leave the server here.
+	safe := make([]map[string]any, 0, len(conns))
+	for _, c := range conns {
+		if c == nil {
+			continue
+		}
+		safe = append(safe, sanitizeProviderConnection(c))
+	}
+	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": id, "connections": safe})
 }
 
 func mergeMapField(target map[string]any, key string, source map[string]any) {

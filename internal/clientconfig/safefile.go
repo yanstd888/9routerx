@@ -55,6 +55,7 @@ type guard struct {
 	baseResolved string // EvalSymlinks(baseAbs) — the single comparison anchor
 	rel          string // relative path with native separators, containment checked
 	existed      bool   // the target existed before this operation
+	ownerOnly    bool   // the write carries a credential: drop group/other bits
 }
 
 // reservedNames are the DOS device names Windows refuses or redirects,

@@ -55,7 +55,19 @@ var browserCookiesReadDomain = browsercookies.ReadDomain
 //
 // It is a variable so a test can stand in for the search, the way the other
 // outbound calls in this package are.
-var browserCookiesFindDB = browsercookies.FindCookieDB
+var browserCookiesFindDB = findDashboardCookieDB
+
+// findDashboardCookieDB resolves a dashboard-supplied profile hint. The hint
+// may name a browser or one of its profiles, never a filesystem path: the
+// endpoint returns the decrypted cookies, so a path would turn a dashboard
+// credential into a reader of any cookie database on the host. The CLI keeps
+// the path form for the operator's own terminal.
+func findDashboardCookieDB(hint string) (string, error) {
+	if strings.ContainsAny(strings.TrimSpace(hint), `/\`) {
+		return "", errors.New("profile must be a browser or profile name, not a path")
+	}
+	return browsercookies.FindCookieDB(hint)
+}
 
 // importChromeRequest is what the caller may ask for.
 type importChromeRequest struct {

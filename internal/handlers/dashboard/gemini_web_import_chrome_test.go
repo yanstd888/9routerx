@@ -38,6 +38,26 @@ func stubBrowserCookiesFindDB(t *testing.T, path string, err error) {
 	}
 }
 
+// TestBrowserCookiesFindDBRejectsPathHints: the profile hint is request data.
+// It may name a browser or profile, but a filesystem path would let a dashboard
+// caller select (and the endpoint decrypt) any cookie database on the host.
+func TestBrowserCookiesFindDBRejectsPathHints(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("LOCALAPPDATA", root)
+	t.Setenv("HOME", root)
+	t.Setenv("USERPROFILE", root)
+	dbPath := filepath.Join(root, "Google", "Chrome", "User Data", "Default", "Network", "Cookies")
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dbPath, []byte("db"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := browserCookiesFindDB(dbPath); err == nil {
+		t.Fatalf("path hint was accepted and resolved to %q", got)
+	}
+}
+
 // TestGeminiWebImportChromeAnswersTheSession proves the endpoint hands back
 // the session it read.
 //

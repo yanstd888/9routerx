@@ -28,9 +28,16 @@ func (r *Repo) UpdateProviderConnection(id string, name string, priority *int, i
 	if name != "" {
 		nameVal = name
 	}
-	_, err := r.db.Exec(
+	// The caller's payload is hydrated (the sealed credentials re-injected for
+	// the edit), so it must be sealed again before it lands in `data` — the
+	// same rule UpdateConnectionData follows (F-8dae05560e).
+	sealed, err := r.sealOnWrite(id, data)
+	if err != nil {
+		return err
+	}
+	_, err = r.db.Exec(
 		`UPDATE providerConnections SET name = ?, priority = ?, isActive = ?, data = ?, updatedAt = ? WHERE id = ?`,
-		nameVal, priority, activeInt, data, now, id,
+		nameVal, priority, activeInt, sealed, now, id,
 	)
 	if err != nil {
 		return fmt.Errorf("update provider connection %s: %w", id, err)

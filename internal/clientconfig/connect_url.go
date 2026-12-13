@@ -190,12 +190,18 @@ func ValidateConnectURL(raw string, opts ConnectURLOptions) (ConnectEndpoint, er
 // schemeHint extracts the scheme from the text before "://".
 //
 // The text there is not necessarily a scheme: "admin:secret@host://api" puts a
-// userinfo prefix in front of it. Only the part before the first "/", "?", "#"
-// or "@" can be a scheme, so that is all this keeps — the rest is a password
-// and never reaches an error message (§3.4, §6.1).
+// userinfo prefix in front of it. A scheme is only the RFC 3986 alphabet
+// (letters, digits, "+", "-", "."), so only that prefix is kept and everything
+// after the first other byte — the ":" of a password, an "@", a "/", a space —
+// never reaches an error message (§3.4, §6.1).
 func schemeHint(prefix string) string {
-	if j := strings.IndexAny(prefix, "/?#@"); j >= 0 {
-		return prefix[:j]
+	for i := 0; i < len(prefix); i++ {
+		c := prefix[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+			c == '+' || c == '-' || c == '.' {
+			continue
+		}
+		return prefix[:i]
 	}
 	return prefix
 }

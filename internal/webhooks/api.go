@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -12,6 +13,7 @@ import (
 
 	"9routerx/proxy/internal/db"
 	"9routerx/proxy/internal/handlerutil"
+	"9routerx/proxy/internal/middleware"
 )
 
 // Handler serves the /api/webhooks dashboard API (FASE 10.4): CRUD over the
@@ -49,13 +51,33 @@ type targetRequest struct {
 }
 
 // HandleList handles GET /api/webhooks.
+//
+// A webhook URL is a posting credential, and a read-scoped dashboard token
+// may GET this list. Only the operator's own credential (session, CLI token,
+// or the no-login local dashboard) sees the clear URL; everyone else gets the
+// destination host with the secret path and query masked (F-d6602c021f).
 func (h *Handler) HandleList(w http.ResponseWriter, r *http.Request) {
 	targets, err := h.Repo.ListWebhookTargets(r.Context())
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if !middleware.CallerIsDashboardPrivileged(h.Repo, r) {
+		for i := range targets {
+			targets[i].URL = maskWebhookURL(targets[i].URL)
+		}
+	}
 	handlerutil.WriteJSON(w, http.StatusOK, targets)
+}
+
+// maskWebhookURL keeps the scheme and host so the destination is still
+// recognisable, and drops the path and query that carry the credential.
+func maskWebhookURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "[redacted]"
+	}
+	return u.Scheme + "://" + u.Host + "/..."
 }
 
 // HandleCreate handles POST /api/webhooks.

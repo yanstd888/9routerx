@@ -11,7 +11,21 @@ import (
 
 	"github.com/urfave/cli/v2"
 	"golang.org/x/crypto/bcrypt"
+	"golang.org/x/term"
 )
+
+// readPassword reads the dashboard password without echoing it when stdin is a
+// terminal; piped input (automation) keeps the plain scan.
+func readPassword(in *os.File) (string, error) {
+	if term.IsTerminal(int(in.Fd())) {
+		secret, err := term.ReadPassword(int(in.Fd()))
+		fmt.Println()
+		return string(secret), err
+	}
+	var password string
+	_, err := fmt.Fscanln(in, &password)
+	return password, err
+}
 
 // newReset2FACommand builds the `9routerx reset-2fa` recovery command: it
 // clears the TOTP enrollment after a dashboard-password confirmation, so a
@@ -41,8 +55,8 @@ func newReset2FACommand() *cli.Command {
 				hash = blob
 			}
 			fmt.Print("Dashboard password: ")
-			var password string
-			if _, err := fmt.Scanln(&password); err != nil {
+			password, err := readPassword(os.Stdin)
+			if err != nil {
 				return fmt.Errorf("read password: %w", err)
 			}
 			if hash == "" {

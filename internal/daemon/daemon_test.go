@@ -2,14 +2,19 @@
 package daemon
 
 import (
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"9routerx/proxy/internal/auth"
 	"9routerx/proxy/internal/proc"
 )
 
@@ -238,4 +243,43 @@ func deadPID(t *testing.T) int {
 	}
 	t.Skip("no unused PID found in the probe range")
 	return 0
+}
+
+// TestRequestGracefulStopDoesNotSendTokenToForeignListener proves the CLI
+// token only goes to the daemon that RunningPID verified (F-1fdeb079d9).
+//
+// The shutdown port comes from configuration, so a stale config or a
+// different PORT environment can point it at another local process. That
+// process must not receive x-9r-cli-token, which the real daemon accepts as
+// admin-equivalent dashboard auth.
+func TestRequestGracefulStopDoesNotSendTokenToForeignListener(t *testing.T) {
+	isolate(t)
+	var mu sync.Mutex
+	var gotToken string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		gotToken = r.Header.Get(auth.CLITokenHeader)
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	_, port, err := net.SplitHostPort(strings.TrimPrefix(srv.URL, "http://"))
+	if err != nil {
+		t.Fatalf("split test server address: %v", err)
+	}
+	t.Setenv("PORT", port)
+
+	// A live process that is not the one listening on that port.
+	pid := livePID(t)
+	writePIDFile(t, pidLine(pid, selfExecutable(t)))
+
+	if requestGracefulStop() {
+		t.Error("graceful stop reported success from a foreign listener")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if gotToken != "" {
+		t.Errorf("CLI token sent to a foreign listener: %q", gotToken)
+	}
 }

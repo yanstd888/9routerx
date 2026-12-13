@@ -215,6 +215,19 @@ func (r *Repo) VaultCounts(ctx context.Context) (sealed, plaintext int, err erro
 	if err = rows.Err(); err != nil {
 		return 0, 0, fmt.Errorf("vault counts: %w", err)
 	}
+	// Browser sessions are sealed by sessionvault into one column: "sv1:"
+	// marks the sealed envelope, anything else is a plaintext row written
+	// while the vault was disabled and never resealed. They are part of the
+	// plaintext count, or the status would report an install as fully
+	// encrypted while old session cookies sit readable at rest
+	// (X-9a631ab9cf).
+	var plainSessions int
+	if err = r.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM webexecSessions WHERE sessionData <> '' AND sessionData NOT LIKE 'sv1:%'`,
+	).Scan(&plainSessions); err != nil {
+		return 0, 0, fmt.Errorf("vault counts: sessions: %w", err)
+	}
+	plaintext += plainSessions
 	return sealed, plaintext, nil
 }
 
@@ -283,14 +296,25 @@ func (r *Repo) sealConnectionData(id, data string) (string, error) {
 			}
 		}
 		if len(nestedPayload) > 0 {
-			secretWrapped, secretCt, _, _ := r.GetConnectionSealed(id, SlotSecret)
+			secretWrapped, secretCt, _, err := r.GetConnectionSealed(id, SlotSecret)
+			if err != nil {
+				return data, err
+			}
 			if secretWrapped != "" && secretCt != "" {
-				if plain, err := r.Vault().Open(secretWrapped, secretCt); err == nil {
-					if existingDecoded, ok := decodeObject(plain); ok {
-						for k, v := range existingDecoded {
-							nestedPayload[k] = v
-						}
-					}
+				// Never seal over a slot this key cannot open: a failed
+				// rotation leaves the old ciphertext recoverable with the old
+				// master key, and replacing it would destroy the row's
+				// top-level credentials (X-eca20aac2f).
+				plain, err := r.Vault().Open(secretWrapped, secretCt)
+				if err != nil {
+					return data, fmt.Errorf("seal connection %s/nested: open existing secret: %w", id, err)
+				}
+				existingDecoded, ok := decodeObject(plain)
+				if !ok {
+					return data, fmt.Errorf("seal connection %s/nested: existing secret is not a JSON object", id)
+				}
+				for k, v := range existingDecoded {
+					nestedPayload[k] = v
 				}
 			}
 			encoded, err := json.Marshal(nestedPayload)

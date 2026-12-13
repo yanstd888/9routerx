@@ -134,3 +134,58 @@ func TestRecorderNonBlockingUnderFlood(t *testing.T) {
 	// Dropped count must be non-negative (can be > 0 if buffer saturated)
 	t.Logf("dropped events during flood: %d", rec.DroppedCount())
 }
+
+// TestRecorderOverflowKeepsQueuedEvidence proves a flood cannot erase events
+// already queued (F-6a3675df29).
+//
+// Dropping the oldest entry discards unpersisted evidence of earlier probes or
+// sign-ins; the incoming event is the one a flood supplies, so it is the one
+// that must be dropped.
+func TestRecorderOverflowKeepsQueuedEvidence(t *testing.T) {
+	// No worker: the queue is inspected directly.
+	r := &Recorder{ch: make(chan Entry, 2)}
+	r.ch <- Entry{Type: "first"}
+	r.ch <- Entry{Type: "second"}
+
+	r.Record(Entry{Type: "third"})
+
+	if got := (<-r.ch).Type; got != "first" {
+		t.Errorf("oldest queued event was dropped, got %q first", got)
+	}
+	if got := (<-r.ch).Type; got != "second" {
+		t.Errorf("second queued event = %q, want second", got)
+	}
+	if got := r.DroppedCount(); got != 1 {
+		t.Errorf("dropped = %d, want the incoming event counted", got)
+	}
+}
+
+// TestRecorderPersistsCriticalWhenSaturated proves a critical event is written
+// synchronously rather than lost when the queue is full (F-6a3675df29).
+func TestRecorderPersistsCriticalWhenSaturated(t *testing.T) {
+	repo := openTestRepo(t)
+	// No worker, and a full queue: there is no other way the event is written.
+	r := &Recorder{repo: repo, ch: make(chan Entry, 1)}
+	r.ch <- Entry{Type: "queued"}
+
+	r.Record(Entry{Type: "probe", Severity: "critical", IP: "10.0.0.1", Detail: "must-survive"})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	entries, err := repo.GetSecurityLogs(ctx, 10, "")
+	if err != nil {
+		t.Fatalf("GetSecurityLogs: %v", err)
+	}
+	found := false
+	for _, e := range entries {
+		if e.Detail == "must-survive" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("critical event was dropped instead of persisted")
+	}
+	if got := (<-r.ch).Type; got != "queued" {
+		t.Errorf("queued event = %q, want it untouched", got)
+	}
+}

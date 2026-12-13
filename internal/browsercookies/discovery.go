@@ -167,6 +167,11 @@ func isKnownBrowser(name string) bool {
 }
 
 // resolveCookiePath turns a path into a cookie database, if it is one.
+//
+// The path is a hint from a dashboard caller, so it is confined to the
+// browser user-data directories this package discovers: a hint is a way to
+// name one of the operator's own browser profiles, not a way to read an
+// arbitrary SQLite file the process can open (F-3b1f247d4a).
 func resolveCookiePath(raw string) (string, bool) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -174,11 +179,11 @@ func resolveCookiePath(raw string) (string, bool) {
 	}
 	if info, err := os.Stat(raw); err == nil {
 		if !info.IsDir() {
-			return raw, true
+			return confineCookiePath(raw)
 		}
 		for _, candidate := range cookiePathCandidates(raw, "Default") {
 			if _, err := os.Stat(candidate); err == nil {
-				return candidate, true
+				return confineCookiePath(candidate)
 			}
 		}
 		return "", false
@@ -186,7 +191,35 @@ func resolveCookiePath(raw string) (string, bool) {
 	// A user data directory, with its "Default" profile inside it.
 	for _, candidate := range cookiePathCandidates(raw, "Default") {
 		if _, err := os.Stat(candidate); err == nil {
-			return candidate, true
+			return confineCookiePath(candidate)
+		}
+	}
+	return "", false
+}
+
+// confineCookiePath reports a path only when it sits inside one of the known
+// browsers' user-data directories.
+func confineCookiePath(path string) (string, bool) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", false
+	}
+	for _, browser := range knownBrowsers {
+		for _, dir := range browserUserDataDirs(browser) {
+			if dir == "" {
+				continue
+			}
+			root, err := filepath.Abs(dir)
+			if err != nil {
+				continue
+			}
+			rel, err := filepath.Rel(root, abs)
+			if err != nil {
+				continue
+			}
+			if rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))) {
+				return path, true
+			}
 		}
 	}
 	return "", false

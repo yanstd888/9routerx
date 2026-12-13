@@ -83,6 +83,53 @@ func TestForwardAzureRequest_Stream(t *testing.T) {
 	}
 }
 
+// TestForwardAzureRequest_RejectsModelPathInjection proves the client-chosen
+// model id is one escaped path segment, not URL syntax (F-06bd8f3b71).
+//
+// With AZURE_DEPLOYMENT unset the model is the deployment, and it is
+// interpolated into the URL while the operator's Azure api-key header is
+// attached. A traversal id must be refused, and a '/', '?' or '#' must not
+// become extra segments or an injected query.
+func TestForwardAzureRequest_RejectsModelPathInjection(t *testing.T) {
+	var gotURI string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotURI = r.RequestURI
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{"id":"test","choices":[{"message":{"content":"ok"}}],"usage":{}}`))
+	}))
+	defer srv.Close()
+
+	t.Setenv("AZURE_ENDPOINT", srv.URL)
+	t.Setenv("AZURE_DEPLOYMENT", "")
+	forward := func(model string) error {
+		return executor.ForwardAzure(httptest.NewRecorder(), &executor.Request{
+			Client: srv.Client(),
+			Config: &providers.ProviderConfig{},
+			APIKey: "sk-azure",
+			Body:   []byte(`{"model":"` + model + `","messages":[]}`),
+		})
+	}
+
+	// A bare traversal segment is refused before anything is dialed.
+	err := forward("..")
+	var ue *upstreamError
+	if err == nil || !errors.As(err, &ue) || ue.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("ForwardAzure(model %q) error = %v, want a 422 upstream error", "..", err)
+	}
+
+	// Separators stay inside the segment, so the only query is api-version.
+	gotURI = ""
+	if err := forward("../other/deployment?x=1"); err != nil {
+		t.Fatalf("ForwardAzure(escaped model) error = %v", err)
+	}
+	if !strings.Contains(gotURI, "deployments/..%2Fother%2Fdeployment%3Fx=1/chat/completions") {
+		t.Errorf("deployment was not one escaped segment: %q", gotURI)
+	}
+	if strings.Contains(gotURI, "?x=1") {
+		t.Errorf("model id injected a query: %q", gotURI)
+	}
+}
+
 func TestForwardAzureRequest_UpstreamError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)

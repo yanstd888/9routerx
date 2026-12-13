@@ -146,10 +146,50 @@ func (h *PiHandler) HandleGet(w http.ResponseWriter, r *http.Request) {
 	config := readPiConfig()
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"installed":  true,
-		"config":     config,
+		"config":     redactPiSecrets(config),
 		"has9Router": piHas9RouterConfig(config),
 		"configPath": resolvePiModelsPath(),
 	})
+}
+
+// redactPiSecrets replaces credential-bearing values before a config is
+// returned. apiKey is replaced with piPlaceholderKey rather than deleted:
+// resolveAPIKey already reads that placeholder as "keep the stored key", so a
+// dashboard GET-then-POST round trip cannot overwrite the real credential.
+func redactPiSecrets(v any) any {
+	if v == nil {
+		return nil
+	}
+	switch value := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(value))
+		for k, item := range value {
+			if piSecretField(k) {
+				out[k] = piPlaceholderKey
+				continue
+			}
+			out[k] = redactPiSecrets(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(value))
+		for i, item := range value {
+			out[i] = redactPiSecrets(item)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+// piSecretField reports whether a config key names credential material.
+func piSecretField(key string) bool {
+	switch strings.ToLower(strings.ReplaceAll(key, "_", "")) {
+	case "apikey", "token", "accesstoken", "refreshtoken", "idtoken",
+		"secret", "clientsecret", "password", "authorization", "cookie":
+		return true
+	}
+	return false
 }
 
 // piSettingsRequest is the POST body. models entries arrive as ids or as

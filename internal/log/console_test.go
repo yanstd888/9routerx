@@ -169,3 +169,26 @@ func contains(entries []ConsoleEntry, needle string) bool {
 	}
 	return false
 }
+
+// TestOutputEscapesControlBytes proves a value cannot forge a log line or
+// inject a terminal escape (F-4458c008a4).
+//
+// The text formatter is the default, and values can come from a client (the
+// model id of a rejected request). CR, LF and ESC must be escaped before the
+// line reaches stdout or the dashboard console.
+func TestOutputEscapesControlBytes(t *testing.T) {
+	ClearConsoleLogs()
+
+	Info("test", "line", "model", "evil\r\nINF [fake] forged\x1b[31mred")
+
+	entries := ConsoleEntries()
+	if len(entries) == 0 {
+		t.Fatal("no console entry captured")
+	}
+	line := entries[len(entries)-1].Line
+	for _, bad := range []string{"\r", "\n", "\x1b"} {
+		if strings.Contains(line, bad) {
+			t.Errorf("log line carries raw %q: %q", bad, line)
+		}
+	}
+}

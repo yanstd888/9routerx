@@ -326,6 +326,54 @@ func TestPiSettingsDelete(t *testing.T) {
 	})
 }
 
+// A GET is readable by a read-scoped dashboard token, which is refused the
+// secret-material surfaces; the stored provider keys must not come back with
+// the config.
+func TestPiSettingsGetRedactsStoredKeys(t *testing.T) {
+	piTestHome(t)
+	configPath := piWriteConfig(t, filepath.Join(".pi", "models.json"), `{
+		"providers": {
+			"9router": {"baseUrl":"http://localhost:20128/v1","apiKey":"sk-live-engine-secret"},
+			"openai": {"baseUrl":"https://api.openai.com/v1","apiKey":"sk-provider-secret","headers":{"Authorization":"Bearer header-secret"}}
+		},
+		"keep": "visible"
+	}`)
+	rec := httptest.NewRecorder()
+	NewPiHandler(nil).HandleGet(rec, httptest.NewRequest(http.MethodGet, "/api/cli-tools/pi-settings", nil))
+
+	for _, secret := range []string{"sk-live-engine-secret", "sk-provider-secret", "header-secret"} {
+		if strings.Contains(rec.Body.String(), secret) {
+			t.Fatalf("GET returned the stored credential %q: %s", secret, rec.Body.String())
+		}
+	}
+	body := piBody(t, rec)
+	config := body["config"].(map[string]any)
+	providers := config["providers"].(map[string]any)
+	if got := providers["9router"].(map[string]any)["apiKey"]; got != piPlaceholderKey {
+		t.Errorf("9router apiKey = %v, want the placeholder", got)
+	}
+	if config["keep"] != "visible" {
+		t.Errorf("non-secret config lost: %v", config)
+	}
+
+	// Saving the redacted config back must keep the stored key: the placeholder
+	// is the value resolveAPIKey already treats as "not a new key".
+	rec = httptest.NewRecorder()
+	NewPiHandler(nil).HandlePost(rec, httptest.NewRequest(http.MethodPost, "/api/cli-tools/pi-settings",
+		strings.NewReader(`{"baseUrl":"http://localhost:20128","apiKey":"`+piPlaceholderKey+`"}`)))
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("read back: %v", err)
+	}
+	var written map[string]any
+	if err := json.Unmarshal(raw, &written); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if got := written["providers"].(map[string]any)["9router"].(map[string]any)["apiKey"]; got != "sk-live-engine-secret" {
+		t.Errorf("placeholder overwrote the stored key: %v", got)
+	}
+}
+
 // piWrittenPath reads back the file the POST wrote: the agent path is the
 // write target when no config existed yet.
 func piWrittenPath(t *testing.T) string {

@@ -22,10 +22,6 @@ func (h *DashboardHandler) HandleConnectClient(w http.ResponseWriter, r *http.Re
 		APIKey  string `json:"apiKey"`
 		Model   string `json:"model"`
 		DryRun  bool   `json:"dryRun"`
-		// Home overrides the directory the adapter resolves the client config
-		// under — the same seam the CLI's --home flag carries. Production
-		// always sends it empty and gets the server's real home dir.
-		Home string `json:"home,omitempty"`
 	}
 	if err := json.UnmarshalRead(r.Body, &body); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid JSON body")
@@ -42,11 +38,13 @@ func (h *DashboardHandler) HandleConnectClient(w http.ResponseWriter, r *http.Re
 			"model is required for "+adapter.ID()+" — pick a model in the form")
 		return
 	}
-	home := body.Home
-	if home == "" {
-		if v, err := os.UserHomeDir(); err == nil {
-			home = v
-		}
+	// The config root is the server's own home directory. A request-supplied
+	// override would move every adapter write (and its backup) to a directory
+	// the caller names; the CLI's --home seam stays in the CLI.
+	home, err := os.UserHomeDir()
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "cannot resolve the home directory")
+		return
 	}
 	opts := clientconfig.Options{
 		Home:    home,

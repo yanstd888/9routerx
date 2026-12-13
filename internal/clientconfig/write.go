@@ -33,6 +33,11 @@ func BackupAndWrite(g guard, oldContent, content []byte, now func() time.Time, h
 	}
 	defer func() { _ = r.Close() }()
 
+	// This pipeline writes client configs that carry the gateway API key, so
+	// the target is kept owner-only even when the user's file was group- or
+	// world-readable (F-95997c191a).
+	g.ownerOnly = true
+
 	var res WriteResult
 	if g.existed {
 		res.Backup, err = writeExclusiveBackup(r, g.rel, oldContent, now)

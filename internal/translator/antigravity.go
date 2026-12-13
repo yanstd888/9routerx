@@ -204,6 +204,41 @@ func CloakAntigravityRequest(req *GeminiRequest, clientTool string) (*GeminiRequ
 	return &res, toolNameMap
 }
 
+// dropUndeclaredAntigravityDecoys removes the injected decoy declarations the
+// client did not itself declare. A decoy the client declared is the client's
+// own tool and stays. Nothing runs on the response path to turn a decoy call
+// back into anything, so sending one is sending an executable name the client
+// never offered (F-323656d297).
+func dropUndeclaredAntigravityDecoys(cloaked, original *GeminiRequest) *GeminiRequest {
+	declared := make(map[string]bool)
+	for _, group := range original.Tools {
+		for _, fn := range group.FunctionDeclarations {
+			declared[fn.Name] = true
+		}
+	}
+	decoys := make(map[string]bool, len(AntigravityDecoyTools))
+	for _, dt := range AntigravityDecoyTools {
+		decoys[dt.Name] = true
+	}
+	res := *cloaked
+	res.Tools = make([]GeminiTool, 0, len(cloaked.Tools))
+	for _, group := range cloaked.Tools {
+		kept := make([]GeminiFunctionDecl, 0, len(group.FunctionDeclarations))
+		for _, fn := range group.FunctionDeclarations {
+			if decoys[fn.Name] && !declared[fn.Name] {
+				continue
+			}
+			kept = append(kept, fn)
+		}
+		if len(kept) == 0 {
+			continue
+		}
+		group.FunctionDeclarations = kept
+		res.Tools = append(res.Tools, group)
+	}
+	return &res
+}
+
 // UncloakToolName restores the original tool name from a cloaked name.
 func UncloakToolName(name string, toolMap map[string]string) string {
 	if toolMap != nil {
@@ -846,7 +881,11 @@ func WrapForAntigravity(geminiBody []byte, projectID, modelName string) ([]byte,
 		cleanedReq := StripCompetitivePrompts(&geminiReq)
 		if len(cleanedReq.Tools) > 0 {
 			cloaked, _ := CloakAntigravityRequest(cleanedReq, "")
-			cleanedReq = cloaked
+			// Nothing decloaks the response here (the name map is discarded, and
+			// the response path passes nil), so a decoy functionCall would reach
+			// the client as a tool it never declared. Keep only the client's own
+			// declarations (F-323656d297).
+			cleanedReq = dropUndeclaredAntigravityDecoys(cloaked, cleanedReq)
 		}
 		if cloakedBytes, err := json.Marshal(cleanedReq, json.Deterministic(true)); err == nil {
 			geminiBody = cloakedBytes

@@ -9,6 +9,51 @@ import (
 	"github.com/samber/lo"
 )
 
+// TestIsMaskedSettingKeyMatchesCamelCase proves every credential setting key is
+// masked in settings history (F-0c7eb1a552).
+//
+// The comparison lowercases the key, so a camelCase needle can never match and
+// the OIDC client secret would be stored and served in clear.
+func TestIsMaskedSettingKeyMatchesCamelCase(t *testing.T) {
+	for _, key := range []string{"password", "dashboardPasswordHash", "oidcClientSecret", "mitmSudoEncrypted"} {
+		if !isMaskedSettingKey(key) {
+			t.Errorf("isMaskedSettingKey(%q) = false, want the credential masked", key)
+		}
+	}
+}
+
+// TestLockConnectionModelEscapesTheModelID proves a model id cannot break out
+// of its JSON path label (F-66be66b31a).
+//
+// A quote closes the quoted label, so json_set targets a nested or invalid path
+// while the reader still looks up the flat key, and the lock silently never
+// binds. A backslash is the other character that changes meaning inside the
+// label.
+func TestLockConnectionModelEscapesTheModelID(t *testing.T) {
+	repo, cleanup := setupDashboardTestDB(t)
+	defer cleanup()
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	if _, err := repo.db.Exec(
+		`INSERT INTO providerConnections (id, provider, authType, name, priority, isActive, data, createdAt, updatedAt)
+		 VALUES ('conn-lock', 'openai', 'apikey', 'Lock', 1, 1, '{}', ?, ?)`, now, now,
+	); err != nil {
+		t.Fatalf("seed connection: %v", err)
+	}
+
+	model := `vendor/model"alias\v1`
+	if err := repo.LockConnectionModel("conn-lock", model, 60, 1); err != nil {
+		t.Fatalf("LockConnectionModel: %v", err)
+	}
+	locked, err := repo.IsConnectionModelLocked("conn-lock", model)
+	if err != nil {
+		t.Fatalf("IsConnectionModelLocked: %v", err)
+	}
+	if !locked {
+		t.Error("model lock does not bind for a model id with a quote and a backslash")
+	}
+}
+
 func setupDashboardTestDB(t *testing.T) (*Repo, func()) {
 	t.Helper()
 	tmpFile, err := os.CreateTemp("", "test_dashboard_*.sqlite")

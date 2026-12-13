@@ -22,6 +22,7 @@ import (
 type hooks struct {
 	write  func(f *os.File, p []byte) error
 	sync   func(f *os.File) error
+	chmod  func(f *os.File, mode os.FileMode) error
 	rename func(r rootFS, oldRel, newRel string) error
 	// openRoot opens the base directory for one operation. It is the seam a
 	// dry-run uses to put a counting root in the write path (§5.2): without it
@@ -32,6 +33,7 @@ type hooks struct {
 var defaultHooks = hooks{
 	write:  func(f *os.File, p []byte) error { _, err := f.Write(p); return err },
 	sync:   func(f *os.File) error { return f.Sync() },
+	chmod:  func(f *os.File, mode os.FileMode) error { return f.Chmod(mode) },
 	rename: func(r rootFS, oldRel, newRel string) error { return r.Rename(oldRel, newRel) },
 	openRoot: func(baseResolved string) (rootFS, error) {
 		r, err := os.OpenRoot(baseResolved)
@@ -48,6 +50,9 @@ func (h hooks) withDefaults() hooks {
 	}
 	if h.sync == nil {
 		h.sync = defaultHooks.sync
+	}
+	if h.chmod == nil {
+		h.chmod = defaultHooks.chmod
 	}
 	if h.rename == nil {
 		h.rename = defaultHooks.rename
@@ -93,12 +98,18 @@ func WriteFileAtomic(g guard, content []byte, h hooks) error {
 
 	perm := os.FileMode(constants.FilePermKey)
 	if g.existed {
-		// Preserve the mode the user already chose; a config that was 0640 for
-		// a group-readable setup should not become private behind their back.
-		// Stat through Root, not on an absolute path.
+		// Start from the mode the user already chose; a config that was 0640 for
+		// a group-readable setup should keep it. Stat through Root, not on an
+		// absolute path.
 		if fi, statErr := r.Stat(g.rel); statErr == nil {
 			perm = fi.Mode().Perm()
 		}
+	}
+	if g.ownerOnly {
+		// The new content carries a credential, so the preserved mode's
+		// group/other bits would hand it to every local user. The user's
+		// owner bits are kept; only the sharing is dropped (F-95997c191a).
+		perm &^= 0o077
 	}
 
 	tempFile, tempRel, err := createTemp(r, g.rel)
@@ -148,7 +159,7 @@ func writeTemp(f *os.File, tempRel string, content []byte, perm os.FileMode, h h
 	}
 	// Chmod on the handle after writing: umask already masked the perm at
 	// creation, and doing it here keeps the file writable while it is written.
-	if err := f.Chmod(perm); err != nil {
+	if err := h.chmod(f, perm); err != nil {
 		_ = f.Close()
 		return fmt.Errorf("%w: chmod temp %s: %w", ErrWriteFailed, tempRel, err)
 	}

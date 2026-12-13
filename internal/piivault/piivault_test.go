@@ -187,3 +187,28 @@ func TestTokenizeBoundsSessionKeysAndValues(t *testing.T) {
 		}
 	}
 }
+
+// TestTokenizeHandlesFindingsOutOfTextOrder proves a detector that matches
+// earlier in the body is not dropped because a later detector is listed first
+// (F-abb5c87024).
+//
+// ScanPIIText returns findings grouped by detector, not sorted by text
+// position. An IBAN at the start and an email later arrive email-first; the
+// unsorted loop copies the IBAN raw while skipping to the email, and then
+// discards the IBAN finding as overlapping.
+func TestTokenizeHandlesFindingsOutOfTextOrder(t *testing.T) {
+	vaultTestSetup(t)
+	const iban = "GB82WEST12345698765432"
+	body := []byte(iban + " then mail bob@corp.io")
+
+	tokenized, changed := Tokenize("sess-order", body)
+	if !changed {
+		t.Fatal("body with PII was not tokenized")
+	}
+	if strings.Contains(string(tokenized), iban) {
+		t.Errorf("the earlier IBAN was left raw: %s", tokenized)
+	}
+	if strings.Contains(string(tokenized), "bob@corp.io") {
+		t.Errorf("the email was left raw: %s", tokenized)
+	}
+}

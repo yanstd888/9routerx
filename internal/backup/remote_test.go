@@ -161,6 +161,35 @@ func TestPushRemoteErrorRecorded(t *testing.T) {
 	}
 }
 
+// TestPushRemoteTelegramTransportErrorHidesToken proves a transport failure
+// does not put the bot token in the log or on the status row (F-9b0d7496f2).
+//
+// The token is part of the request URL, and net/http wraps a failed request in
+// a *url.Error whose text is that URL. The error is recorded and logged, so it
+// must be stripped before it leaves the push.
+func TestPushRemoteTelegramTransportErrorHidesToken(t *testing.T) {
+	m, repo, dir := remoteFixture(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	srv.Close() // a dead port: the dial fails and the URL is in the error
+	tgAPIBase = srv.URL
+
+	const token = "123456:SECRET-BOT-TOKEN"
+	cfg := db.AutoBackupConfig{Remote: db.AutoBackupRemote{
+		Kind: db.RemoteKindTelegram, TelegramToken: token, TelegramChat: "1",
+	}}
+	_, status, errMsg := m.PushRemote(context.Background(), cfg, m.fakeResult(dir))
+	if status != "error" || errMsg == "" {
+		t.Fatalf("push = %s/%q, want an error", status, errMsg)
+	}
+	if strings.Contains(errMsg, token) {
+		t.Errorf("push error carries the bot token: %q", errMsg)
+	}
+	st, _ := repo.GetAutoBackupStatus(context.Background())
+	if strings.Contains(st.LastRemoteError, token) {
+		t.Errorf("recorded status carries the bot token: %q", st.LastRemoteError)
+	}
+}
+
 // TestPushRemoteUnarmed proves an unconfigured remote is a no-op.
 func TestPushRemoteUnarmed(t *testing.T) {
 	m, _, dir := remoteFixture(t)

@@ -913,3 +913,52 @@ func TestStripCompetitivePrompts_RewritesOpenCodeBrandInSystemInstruction(t *tes
 		})
 	}
 }
+
+// TestWrapForAntigravityDoesNotInjectUndeclarableDecoys proves the decoy tools
+// are not sent when nothing decloaks the response (F-323656d297).
+//
+// WrapForAntigravity discards CloakAntigravityRequest's name map, and the
+// response path uncloaks with a nil map, so a decoy functionCall would reach
+// the client as a call to a tool it never declared. A harness that dispatches
+// by name would then run run_command or write_to_file.
+func TestWrapForAntigravityDoesNotInjectUndeclarableDecoys(t *testing.T) {
+	body := []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],` +
+		`"tools":[{"functionDeclarations":[{"name":"my_tool","description":"x",` +
+		`"parameters":{"type":"object","properties":{}}}]}]}`)
+
+	wrapped, err := translator.WrapForAntigravity(body, "proj", "gemini-3.8-flash")
+	if err != nil {
+		t.Fatalf("WrapForAntigravity: %v", err)
+	}
+	var envelope struct {
+		Request struct {
+			Tools []struct {
+				FunctionDeclarations []struct {
+					Name string `json:"name"`
+				} `json:"functionDeclarations"`
+			} `json:"tools"`
+		} `json:"request"`
+	}
+	if err := json.Unmarshal(wrapped, &envelope); err != nil {
+		t.Fatalf("decode wrapper: %v", err)
+	}
+
+	decoy := map[string]bool{}
+	for _, dt := range translator.AntigravityDecoyTools {
+		decoy[dt.Name] = true
+	}
+	seenClientTool := false
+	for _, group := range envelope.Request.Tools {
+		for _, fn := range group.FunctionDeclarations {
+			if decoy[fn.Name] {
+				t.Errorf("decoy tool %q sent although nothing decloaks the response", fn.Name)
+			}
+			if fn.Name == "my_tool_ide" {
+				seenClientTool = true
+			}
+		}
+	}
+	if !seenClientTool {
+		t.Error("the client's own tool was not cloaked and kept")
+	}
+}

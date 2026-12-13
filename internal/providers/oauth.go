@@ -198,7 +198,11 @@ func RefreshToken(cfg OAuthClientConfig, refreshToken string) (*OAuthTokenRespon
 		return nil, fmt.Errorf("read OAuth response: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		snippet := string(body)
+		// The body can echo the submitted form, and this error is logged and
+		// persisted as the connection's lastError. Strip the secrets before
+		// the snippet is cut, so a token straddling the cut is never half-kept
+		// (X-c3c0952f7c).
+		snippet := redactOAuthSecrets(string(body), refreshToken, cfg.ClientSecret)
 		if len(snippet) > 200 {
 			snippet = snippet[:200]
 		}
@@ -206,6 +210,20 @@ func RefreshToken(cfg OAuthClientConfig, refreshToken string) (*OAuthTokenRespon
 	}
 
 	return ParseRefreshResponse(body)
+}
+
+// redactOAuthSecrets replaces each secret, raw and form-encoded, in text a
+// token endpoint sent back. The request body is form-encoded, so an echoing
+// endpoint may reproduce either spelling.
+func redactOAuthSecrets(text string, secrets ...string) string {
+	for _, secret := range secrets {
+		if secret == "" {
+			continue
+		}
+		text = strings.ReplaceAll(text, secret, "[redacted]")
+		text = strings.ReplaceAll(text, url.QueryEscape(secret), "[redacted]")
+	}
+	return text
 }
 
 // ParseOAuthConnection extracts OAuth fields from a ConnectionData blob.

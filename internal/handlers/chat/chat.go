@@ -345,7 +345,7 @@ func (h *ChatHandler) handleSingleModel(ctx context.Context, w http.ResponseWrit
 				cw.Header().Set("Retry-After", ra)
 			}
 			cw.WriteHeader(ue.StatusCode)
-			cw.Write(ue.Body)
+			cw.Write(RedactUpstreamErrorBody(ue.Body))
 			return
 		}
 		handlerutil.WriteJSONError(cw, http.StatusBadGateway, fmt.Sprintf("upstream error: %v", result))
@@ -574,7 +574,7 @@ func (h *ChatHandler) handleMessagesSingleModel(ctx context.Context, w http.Resp
 				cw.Header().Set("Retry-After", ra)
 			}
 			cw.WriteHeader(ue.StatusCode)
-			cw.Write(ue.Body)
+			cw.Write(RedactUpstreamErrorBody(ue.Body))
 			return
 		}
 		handlerutil.WriteJSONError(cw, http.StatusBadGateway, fmt.Sprintf("upstream error: %v", result))

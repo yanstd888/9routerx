@@ -14,6 +14,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -404,14 +405,27 @@ func ForwardAzure(w http.ResponseWriter, req *Request) error {
 	}
 
 	baseURL := strings.TrimRight(endpoint, "/")
-	url := fmt.Sprintf("%s/openai/deployments/%s/chat/completions?api-version=%s",
-		baseURL, deployment, apiVersion)
+	// The deployment can be the client-chosen model id, so it is one escaped
+	// path segment: a '/', '?' or '#' would otherwise shift the request to
+	// another path or query while the operator's Azure key is attached
+	// (F-06bd8f3b71).
+	deploymentSeg, segErr := proxy.ModelURLSegment(deployment)
+	if segErr != nil {
+		return &proxy.UpstreamError{
+			StatusCode: http.StatusUnprocessableEntity,
+			Body:       jsonErrorBody(segErr.Error(), "invalid_request_error", http.StatusUnprocessableEntity),
+		}
+	}
+	query := url.Values{}
+	query.Set("api-version", apiVersion)
+	target := fmt.Sprintf("%s/openai/deployments/%s/chat/completions?%s",
+		baseURL, deploymentSeg, query.Encode())
 
 	ctx := req.Ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	r, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(req.Body))
+	r, err := http.NewRequestWithContext(ctx, "POST", target, bytes.NewReader(req.Body))
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}

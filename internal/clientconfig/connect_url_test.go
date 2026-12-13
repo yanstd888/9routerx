@@ -123,6 +123,22 @@ func TestValidateConnectURL_RejectsAndAccepts(t *testing.T) {
 	}
 }
 
+// TestValidateConnectURL_DoesNotEchoPasswordFromPreSchemeText proves the
+// unsupported-scheme error keeps only a real scheme (F-789566d40b).
+//
+// "admin:secret@host://api" puts a password in front of the scheme marker. The
+// error is printed to the terminal and captured by logs, so it must not carry
+// the text after the ':'.
+func TestValidateConnectURL_DoesNotEchoPasswordFromPreSchemeText(t *testing.T) {
+	_, err := ValidateConnectURL("admin:secret@host://api", ConnectURLOptions{})
+	if !errors.Is(err, ErrUnsupportedScheme) {
+		t.Fatalf("ValidateConnectURL() err = %v, want ErrUnsupportedScheme", err)
+	}
+	if strings.Contains(err.Error(), "secret") {
+		t.Errorf("error carries the password: %q", err)
+	}
+}
+
 // U16 — step 8 runs, and its refusal surfaces as ErrBlockedHost.
 func TestValidateConnectURL_Step8BlocksPublicHost(t *testing.T) {
 	called := 0

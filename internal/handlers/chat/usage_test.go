@@ -5,6 +5,7 @@ import (
 	json "encoding/json/v2"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"9routerx/proxy/internal/constants"
@@ -384,6 +385,18 @@ func TestTruncateDetailText(t *testing.T) {
 				t.Errorf("marshal result: %v", err)
 			}
 		})
+	}
+}
+
+// Two requests for the same model in the same millisecond must not share an
+// id: requestDetails.id is the primary key and the insert is INSERT OR IGNORE,
+// so a collision silently drops the later audit row.
+func TestRequestDetailIDUniqueWithinMillisecond(t *testing.T) {
+	now := time.Date(2026, 7, 18, 12, 0, 0, 123_000_000, time.UTC)
+	first := requestDetailID("deepseek-chat", now)
+	second := requestDetailID("deepseek-chat", now)
+	if first == second {
+		t.Fatalf("same-millisecond ids collide: %q", first)
 	}
 }
 

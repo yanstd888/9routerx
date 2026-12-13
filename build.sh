@@ -10,7 +10,7 @@ cd "$(dirname "$0")"
 
 BUN="${BUN:-$(command -v bun || true)}"
 if [[ -z "${BUN}" ]]; then
-  for candidate in "$HOME/.bun/bin/bun" /tmp/occapture/bun-linux-x64/bun; do
+  for candidate in "$HOME/.bun/bin/bun"; do
     [[ -x "$candidate" ]] && BUN="$candidate" && break
   done
 fi

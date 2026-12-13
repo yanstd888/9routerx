@@ -99,6 +99,7 @@ func (h *HermesHandler) HandleGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	settings := parseHermesSettings(yaml)
+	redactHermesSettings(&settings)
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"installed":  true,
 		"profile":    home,
@@ -354,6 +355,17 @@ func parseHermesSettings(yaml string) hermesSettings {
 		Delegation: parseHermesDelegationBlock(yaml),
 		Auxiliary:  parseHermesAuxRoles(yaml),
 	}
+}
+
+// redactHermesSettings hides a literal api_key before the settings go to the
+// dashboard, which read-scoped tokens may call. An ${ENV} reference names
+// where the secret lives and is not a credential, so it stays readable.
+func redactHermesSettings(s *hermesSettings) {
+	if s.Model == nil || s.Model.APIKey == nil || strings.HasPrefix(strings.TrimSpace(*s.Model.APIKey), "$") {
+		return
+	}
+	masked := handlerutil.MaskAPIKey(*s.Model.APIKey)
+	s.Model.APIKey = &masked
 }
 
 // has9RouterConfig reports whether any block points at a local 9router.

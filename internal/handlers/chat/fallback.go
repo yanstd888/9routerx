@@ -1489,6 +1489,10 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	statusCode := 0
 	if errors.As(fwdErr, &ue) {
 		statusCode = ue.StatusCode
+		// This body is relayed to the /v1 client (chat.go), so the
+		// credential this attempt presented must not ride along if the
+		// upstream echoes it in its error.
+		ue.Body = RedactUpstreamErrorBody(ue.Body, apiKey)
 	} else if errors.As(fwdErr, &zc) {
 		statusCode = http.StatusOK
 	}
