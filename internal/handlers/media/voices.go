@@ -26,6 +26,9 @@ import (
 const (
 	edgeUA         = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36"
 	voicesCacheTTL = 24 * time.Hour
+	// minimaxVoiceCache is keyed on the caller-chosen voice_type, so its size
+	// is capped rather than left to grow with every distinct value.
+	minimaxVoiceCacheMax = 64
 )
 
 // Upstream listing endpoints are vars so tests can stub the upstream (the
@@ -782,9 +785,32 @@ func (h *MediaHandler) fetchMinimaxVoices(ctx context.Context, provider, voiceTy
 		}
 	}
 	voiceCacheMu.Lock()
-	minimaxVoiceCache[cacheKey] = voiceCacheEntry{voices: voices, time: time.Now()}
+	storeMinimaxVoiceLocked(cacheKey, voiceCacheEntry{voices: voices, time: time.Now()})
 	voiceCacheMu.Unlock()
 	return voices, nil
+}
+
+// storeMinimaxVoiceLocked inserts one entry, with voiceCacheMu held. Expired
+// entries are dropped first; if the map is still full the oldest one makes way,
+// so a stream of distinct voice_type values cannot grow it without bound.
+func storeMinimaxVoiceLocked(key string, entry voiceCacheEntry) {
+	now := time.Now()
+	for k, old := range minimaxVoiceCache {
+		if now.Sub(old.time) >= voicesCacheTTL {
+			delete(minimaxVoiceCache, k)
+		}
+	}
+	if _, exists := minimaxVoiceCache[key]; !exists && len(minimaxVoiceCache) >= minimaxVoiceCacheMax {
+		oldestKey := ""
+		var oldest time.Time
+		for k, old := range minimaxVoiceCache {
+			if oldestKey == "" || old.time.Before(oldest) {
+				oldestKey, oldest = k, old.time
+			}
+		}
+		delete(minimaxVoiceCache, oldestKey)
+	}
+	minimaxVoiceCache[key] = entry
 }
 
 func firstNonEmpty(vals ...string) string {

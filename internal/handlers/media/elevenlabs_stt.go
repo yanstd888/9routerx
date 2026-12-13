@@ -23,6 +23,10 @@ import (
 	"9routerx/proxy/internal/usagetracker"
 )
 
+// elevenLabsSTTMaxResponseBytes bounds the Scribe answer, including the
+// additional_formats renders it carries verbatim.
+const elevenLabsSTTMaxResponseBytes = 32 << 20
+
 // ElevenLabs Scribe STT. The generic OpenAI-compatible multipart path is
 // rejected by ElevenLabs: the vendor takes its own field names (model_id,
 // language_code), authenticates with `xi-api-key`, and returns subtitle/caption
@@ -312,9 +316,12 @@ func (h *MediaHandler) tryElevenLabsSTTConn(w http.ResponseWriter, r *http.Reque
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, elevenLabsSTTMaxResponseBytes+1))
 	if err != nil {
 		return fmt.Errorf("read response: %w", err)
+	}
+	if len(respBody) > elevenLabsSTTMaxResponseBytes {
+		return fmt.Errorf("elevenlabs stt response exceeds %d bytes", elevenLabsSTTMaxResponseBytes)
 	}
 	if resp.StatusCode != http.StatusOK {
 		snippet := string(respBody[:min(300, len(respBody))])

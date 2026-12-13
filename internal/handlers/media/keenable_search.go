@@ -34,6 +34,10 @@ const (
 	// the full text goes under content.text, and `snippet` keeps a short lead.
 	keenableSnippetRunes = 500
 	keenableErrBodyLimit = 4 << 10
+	// A search answer or a fetched page is buffered whole before it is mapped:
+	// generous for a long page, but bounded so one upstream cannot exhaust the
+	// gateway.
+	keenableMaxResponseBytes = 32 << 20
 )
 
 // keenableURLAllowed reports whether target points at the exact Keenable host
@@ -241,8 +245,15 @@ func (h *MediaHandler) runKeenable(r *http.Request, endpoint string, payload map
 		return nil, &searchUpstreamError{Status: resp.StatusCode, Message: fmt.Sprintf("Keenable upstream error (status %d): %s", resp.StatusCode, errText), Retryable: classification.ShouldFallback}
 	}
 
+	rawBody, err := io.ReadAll(io.LimitReader(resp.Body, keenableMaxResponseBytes+1))
+	if err != nil {
+		return nil, &searchUpstreamError{Status: http.StatusBadGateway, Message: fmt.Sprintf("read Keenable response: %v", err), Retryable: true}
+	}
+	if len(rawBody) > keenableMaxResponseBytes {
+		return nil, searchError(http.StatusBadGateway, fmt.Sprintf("Keenable response exceeds %d bytes", keenableMaxResponseBytes))
+	}
 	var out map[string]any
-	if err := json.UnmarshalRead(resp.Body, &out); err != nil {
+	if err := json.Unmarshal(rawBody, &out); err != nil {
 		return nil, &searchUpstreamError{Status: http.StatusBadGateway, Message: fmt.Sprintf("decode Keenable response: %v", err), Retryable: true}
 	}
 	if out == nil {

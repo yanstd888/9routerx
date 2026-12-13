@@ -37,6 +37,10 @@ const (
 	geminiLiveTurnTimeout  = 60 * time.Second  // audio streamed → turnComplete
 	geminiLiveMaxTimeout   = 300 * time.Second // clamp ceiling for caller-supplied knobs
 	geminiLiveChunkBytes   = 16 * 1024         // ~0.5s of 16-bit 16kHz mono PCM
+	// One server frame is a small JSON event; the transcript is accumulated
+	// across frames, so it needs its own cap.
+	geminiLiveMaxFrameBytes      = 1 << 20
+	geminiLiveMaxTranscriptBytes = 1 << 20
 	// geminiLiveGoAwayReconnects is how many goAway advisories a single call may
 	// rotate through: the socket is re-dialled, setup replayed, and audio
 	// resumed from the offset already sent.
@@ -139,6 +143,7 @@ func (s *liveSTTSession) run(ctx context.Context) (*liveSTTResult, error) {
 			}
 			return nil, liveErrf(http.StatusBadGateway, "Gemini Live websocket connection failed")
 		}
+		socket.SetReadLimit(geminiLiveMaxFrameBytes)
 
 		done, err := s.converse(ctx, socket, result)
 		socket.Close()
@@ -200,6 +205,9 @@ func (s *liveSTTSession) converse(ctx context.Context, socket *websocket.Conn, r
 		if delta := liveTranscriptionDelta(frame); delta != "" {
 			result.text += delta
 			result.chunks = append(result.chunks, delta)
+			if len(result.text) > geminiLiveMaxTranscriptBytes {
+				return true, liveErrf(http.StatusBadGateway, "Gemini Live transcript exceeds %d bytes", geminiLiveMaxTranscriptBytes)
+			}
 		}
 
 		if frame.ServerContent == nil {

@@ -11,6 +11,12 @@ import (
 	"strings"
 )
 
+// codexImageMaxFrameBytes caps one accumulated SSE frame. The scanner already
+// caps a single line; a frame is many lines, so without this a stream of data:
+// lines could grow the builder without bound. An oversized frame is dropped
+// whole rather than decoded from a truncated payload.
+const codexImageMaxFrameBytes = 8 << 20
+
 // parseCodexImageStream reads the Responses event stream and returns the
 // generated image plus the usage the upstream reported, mirroring parseStream
 // in open-sse/handlers/imageProviders/codex.js. The stream is consumed frame
@@ -23,10 +29,15 @@ func parseCodexImageStream(r io.Reader) (imageB64 string, usage *codexImageUsage
 
 	event := ""
 	data := strings.Builder{}
+	dropped := false
 	flush := func() {
 		name, payload := event, data.String()
 		event = ""
 		data.Reset()
+		if dropped {
+			dropped = false
+			return
+		}
 		if name == "" || strings.TrimSpace(payload) == "" {
 			return
 		}
@@ -54,6 +65,18 @@ func parseCodexImageStream(r io.Reader) (imageB64 string, usage *codexImageUsage
 			event = strings.TrimSpace(line[len("event:"):])
 		case strings.HasPrefix(line, "data:"):
 			trimmed := strings.TrimSpace(line[len("data:"):])
+			if dropped {
+				continue
+			}
+			size := len(trimmed)
+			if data.Len() > 0 {
+				size++
+			}
+			if data.Len()+size > codexImageMaxFrameBytes {
+				data.Reset()
+				dropped = true
+				continue
+			}
 			if data.Len() > 0 {
 				data.WriteByte('\n')
 			}

@@ -19,6 +19,10 @@ import (
 	"9routerx/proxy/internal/providers"
 )
 
+// xquikMaxResponseBytes bounds the search answer. The tweet list is truncated
+// after decoding, so the cap has to sit on the body itself.
+const xquikMaxResponseBytes = 16 << 20
+
 // XquikTweet represents a tweet item returned by Xquik API.
 type XquikTweet struct {
 	ID             string `json:"id"`
@@ -191,8 +195,15 @@ func (h *MediaHandler) tryXquikSearchConn(w http.ResponseWriter, r *http.Request
 		return &searchUpstreamError{Status: resp.StatusCode, Message: fmt.Sprintf("Xquik upstream error (status %d): %s", resp.StatusCode, errText), Retryable: classification.ShouldFallback}
 	}
 
+	rawBody, err := io.ReadAll(io.LimitReader(resp.Body, xquikMaxResponseBytes+1))
+	if err != nil {
+		return &searchUpstreamError{Status: http.StatusBadGateway, Message: fmt.Sprintf("read Xquik response: %v", err), Retryable: true}
+	}
+	if len(rawBody) > xquikMaxResponseBytes {
+		return &searchUpstreamError{Status: http.StatusBadGateway, Message: fmt.Sprintf("Xquik response exceeds %d bytes", xquikMaxResponseBytes)}
+	}
 	var xqResp XquikSearchResponse
-	if err := json.UnmarshalRead(resp.Body, &xqResp); err != nil {
+	if err := json.Unmarshal(rawBody, &xqResp); err != nil {
 		return &searchUpstreamError{Status: http.StatusBadGateway, Message: fmt.Sprintf("decode Xquik response: %v", err), Retryable: true}
 	}
 

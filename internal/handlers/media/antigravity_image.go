@@ -19,6 +19,11 @@ import (
 	"9routerx/proxy/internal/usagetracker"
 )
 
+// antigravityMaxResponseBytes caps every antigravity upstream body (the image,
+// STT and search lanes all read it whole): a generateContent answer carries an
+// image, a transcript or grounding metadata, never more than this.
+const antigravityMaxResponseBytes = 32 << 20
+
 // handleAntigravityImage handles image generation requests for Antigravity,
 // executing via CloudCode's v1internal:generateContent and translating the response to OpenAI image format.
 func (h *MediaHandler) handleAntigravityImage(w http.ResponseWriter, r *http.Request, body []byte, modelInfo *chat.ModelInfo) error {
@@ -180,9 +185,12 @@ func (h *MediaHandler) tryAntigravityImageConn(w http.ResponseWriter, r *http.Re
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, antigravityMaxResponseBytes+1))
 	if err != nil {
 		return fmt.Errorf("read antigravity response: %w", err)
+	}
+	if len(respBody) > antigravityMaxResponseBytes {
+		return fmt.Errorf("antigravity image response exceeds %d bytes", antigravityMaxResponseBytes)
 	}
 
 	if resp.StatusCode != http.StatusOK {

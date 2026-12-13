@@ -35,6 +35,9 @@ const (
 	// web/search refuses max_results above 20.
 	aimlapiMaxSearchResults = 20
 	aimlapiErrBodyLimit     = 4 << 10
+	// A Toolbox answer carries search results or a fetched page: generous for
+	// both, but bounded so one upstream cannot buffer the gateway out of memory.
+	aimlapiResponseBodyLimit = 32 << 20
 )
 
 // aimlapiToolsURLAllowed reports whether the Toolbox URL points at the exact
@@ -218,8 +221,15 @@ func (h *MediaHandler) runAimlapiTool(r *http.Request, tool string, input map[st
 		return nil, &searchUpstreamError{Status: resp.StatusCode, Message: fmt.Sprintf("AI/ML API upstream error (status %d): %s", resp.StatusCode, errText), Retryable: classification.ShouldFallback}
 	}
 
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, aimlapiResponseBodyLimit+1))
+	if err != nil {
+		return nil, &searchUpstreamError{Status: http.StatusBadGateway, Message: fmt.Sprintf("read AI/ML API response: %v", err), Retryable: true}
+	}
+	if len(raw) > aimlapiResponseBodyLimit {
+		return nil, searchError(http.StatusBadGateway, fmt.Sprintf("AI/ML API response exceeds %d bytes", aimlapiResponseBodyLimit))
+	}
 	var tr aimlapiToolsResponse
-	if err := json.UnmarshalRead(resp.Body, &tr); err != nil {
+	if err := json.Unmarshal(raw, &tr); err != nil {
 		return nil, &searchUpstreamError{Status: http.StatusBadGateway, Message: fmt.Sprintf("decode AI/ML API response: %v", err), Retryable: true}
 	}
 	if tr.Error != nil || tr.IsError || (tr.Status != "" && tr.Status != "completed") {

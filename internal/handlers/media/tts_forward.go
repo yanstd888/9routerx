@@ -20,6 +20,11 @@ import (
 	"9routerx/proxy/internal/usagetracker"
 )
 
+// nvidiaTTSMaxResponseBytes bounds the synthesized audio. The request input is
+// already bounded, so an answer beyond this is a hostile or broken provider,
+// not a longer utterance.
+const nvidiaTTSMaxResponseBytes = 32 << 20
+
 func (h *MediaHandler) forwardTTSRequest(w http.ResponseWriter, r *http.Request, body []byte) {
 	var req struct {
 		Model          string `json:"model"`
@@ -230,9 +235,12 @@ func (h *MediaHandler) tryNvidiaTTSConn(w http.ResponseWriter, r *http.Request, 
 		return resp.StatusCode, errText, false
 	}
 
-	audioBytes, err := io.ReadAll(resp.Body)
+	audioBytes, err := io.ReadAll(io.LimitReader(resp.Body, nvidiaTTSMaxResponseBytes+1))
 	if err != nil {
 		return http.StatusBadGateway, "failed to read nvidia audio response", true
+	}
+	if len(audioBytes) > nvidiaTTSMaxResponseBytes {
+		return http.StatusBadGateway, fmt.Sprintf("nvidia tts response exceeds %d bytes", nvidiaTTSMaxResponseBytes), true
 	}
 
 	if h.Repo != nil {

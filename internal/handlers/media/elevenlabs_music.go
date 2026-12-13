@@ -18,6 +18,10 @@ import (
 	"9routerx/proxy/internal/usagetracker"
 )
 
+// elevenLabsMusicMaxResponseBytes bounds the generated audio, matching the
+// other audio lanes' caps.
+const elevenLabsMusicMaxResponseBytes = 50 << 20
+
 // MusicGenerationRequest is the request body for ElevenLabs music generation.
 // https://elevenlabs.io/docs/api-reference/music/create-music
 type MusicGenerationRequest struct {
@@ -127,9 +131,13 @@ func (h *MediaHandler) HandleAudioMusic(w http.ResponseWriter, r *http.Request) 
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, elevenLabsMusicMaxResponseBytes+1))
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, "read response: "+err.Error())
+		return
+	}
+	if len(respBody) > elevenLabsMusicMaxResponseBytes {
+		handlerutil.WriteJSONError(w, http.StatusBadGateway, fmt.Sprintf("elevenlabs music response exceeds %d bytes", elevenLabsMusicMaxResponseBytes))
 		return
 	}
 
