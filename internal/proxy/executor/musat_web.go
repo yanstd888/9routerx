@@ -25,12 +25,9 @@ import (
 // auth cookie, and short-lived Set-Cookie rotation from /api/session.
 //
 // This file ports the HTTP half faithfully (cookie parsing, session rotation,
-// VM wake). The browser half (driving the chat UI over CDP and reading its
-// snapshot deltas) is NOT mapped here: muse2api's own HTTP driver is 501 and the
-// DOM selectors are only knowable from a live page, which this build cannot
-// reach. The task's own rule for that case is to answer 501 rather than fake it,
-// so ForwardMusatWeb does exactly that in browser mode until the protocol is
-// mapped. The session-mode endpoints below are real and testable offline.
+// VM wake). The browser half lives in musat_web_browser.go: it drives the chat
+// UI over CDP, polls the DOM with the upstream constants, and downloads
+// generated media as base64. Both halves are double-gated and default OFF.
 const (
 	musatSite        = "https://muse.ai"
 	musatSessionAPI  = "https://muse.ai/api/session"
@@ -301,13 +298,10 @@ func ForwardMusatWeb(w http.ResponseWriter, req *Request) error {
 		return nil
 	}
 
-	// Browser mode: driving the Muse chat UI over CDP and reading its snapshot
-	// deltas needs live DOM selectors that cannot be verified from this build.
-	// Answer honestly instead of faking a chat.
-	handlerutil.WriteJSONErrorCode(w, http.StatusNotImplemented, "feature_not_implemented",
-		"musat-web browser mode is not mapped yet; use mode=session to validate the cookie")
-	return &proxy.UpstreamError{StatusCode: http.StatusNotImplemented,
-		Body: []byte(`{"error":{"code":"feature_not_implemented","message":"musat-web browser mode not mapped","type":"not_implemented"}}`)}
+	// Browser mode: drive the Muse chat UI over CDP (musat_web_browser.go),
+	// polling the DOM with the upstream constants and downloading generated
+	// media as base64. Gates have already passed above.
+	return forwardMusatBrowser(w, req, ctx, client, cookie, liveCookie, "")
 }
 
 // musatCredential resolves the cookie from the connection data or API key.
