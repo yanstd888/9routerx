@@ -56,12 +56,12 @@ func buildCacheKey(ownerID, sessionID string, req *translator.OpenAIRequest) str
 // then the value. Without the length a value containing the separator reads the
 // same as two fields.
 func writeFramed(h io.Writer, label, value string) {
-	h.Write([]byte(label))
-	h.Write([]byte(":"))
-	h.Write([]byte(fmt.Sprintf("%d", len(value))))
-	h.Write([]byte(":"))
-	h.Write([]byte(value))
-	h.Write([]byte("\n"))
+	_, _ = h.Write([]byte(label))
+	_, _ = h.Write([]byte(":"))
+	_, _ = h.Write([]byte(fmt.Sprintf("%d", len(value))))
+	_, _ = h.Write([]byte(":"))
+	_, _ = h.Write([]byte(value))
+	_, _ = h.Write([]byte("\n"))
 }
 
 // ExtractPromptText extracts a normalized text representation of the prompt.

@@ -173,7 +173,7 @@ func TestMetaAIContinuationCacheKeyBindsConversationAndClient(t *testing.T) {
 	if conversationKey(victim, history) == conversationKey(victim, otherHistory) {
 		t.Error("two different histories share a continuation key")
 	}
-	if conversationKey(victim, history) != conversationKey(victim, history) {
+	if first, second := conversationKey(victim, history), conversationKey(victim, history); first != second {
 		t.Error("the continuation key is not stable for one conversation")
 	}
 }

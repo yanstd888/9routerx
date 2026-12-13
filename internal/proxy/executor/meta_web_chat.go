@@ -325,9 +325,9 @@ func metaAIContinuationCacheKey(req *Request, model, historyPrefix string, lastA
 // writeMetaAIKeyField writes one length-delimited field so a separator inside a
 // value cannot imitate the boundary between fields.
 func writeMetaAIKeyField(h io.Writer, label, value string) {
-	fmt.Fprintf(h, "%s:%d:", label, len(value))
-	io.WriteString(h, value)
-	h.Write([]byte{'\n'})
+	_, _ = fmt.Fprintf(h, "%s:%d:", label, len(value))
+	_, _ = io.WriteString(h, value)
+	_, _ = h.Write([]byte{'\n'})
 }
 
 func metaAILookupConversation(key string) *metaAIConversation {
