@@ -595,6 +595,9 @@
     }
     const pending = matchPending(pendings, providerId, cb.state)
     if (!pending || pending.provider !== providerId) return false
+    // The callback's state must be the pending session's own; an empty state
+    // is only accepted for flows that never echo it.
+    if (cb.state && pending.state !== cb.state) return false
     // Restore session values saved at authorize time.
     if (pending.verifier) {
       if (isClineOAuth) clineCodeVerifier = pending.verifier

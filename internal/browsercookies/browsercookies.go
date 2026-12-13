@@ -67,7 +67,7 @@ var macSafeStorageServices = map[string]string{
 // The database is copied first, because a browser writes to it while it runs
 // and a live read can see a half-written page.
 func Read(ctx context.Context, dbPath string) (*Result, error) {
-	return ReadDomain(ctx, dbPath, "google")
+	return ReadDomain(ctx, dbPath, "google.com")
 }
 
 // ReadDomain reads a browser's cookie database and answers with the cookies
@@ -157,10 +157,10 @@ func ReadDomain(ctx context.Context, dbPath, domain string) (*Result, error) {
 // the process, so only the names the site itself uses are taken.
 func buildDomainHeader(cookies []Cookie, domain string) string {
 	switch domain {
-	case "google":
+	case "google.com":
 		return buildGoogleHeader(cookies)
-	case "deepseek":
-		return buildHeader(cookies, deepSeekSessionCookieSet, deepSeekSessionCookieNames)
+	case "deepseek.com":
+		return buildHeader(cookies, deepSeekSessionCookieSet, deepSeekSessionCookieNames, domain)
 	default:
 		// An unknown site gets every cookie that was read: the caller asked
 		// for that domain's cookies and nothing else was read.
@@ -175,7 +175,7 @@ func buildDomainHeader(cookies []Cookie, domain string) string {
 				order = append(order, cookie.Name)
 			}
 		}
-		return buildHeader(cookies, allowed, order)
+		return buildHeader(cookies, allowed, order, domain)
 	}
 }
 

@@ -231,6 +231,22 @@ func Run(ctx context.Context) (*Result, error) {
 	return RunRecipe(ctx, RecipeGemini)
 }
 
+// debuggerBrowserArgs are the flags for the throwaway login window: its own
+// profile, its own debugging port, and the page to sign in on. No
+// --remote-allow-origins: the Go dialer sends no Origin header, while a web
+// page always does, so the browser's default origin check is what keeps a
+// page from driving the debugger.
+func debuggerBrowserArgs(profile string, port int, loginURL string) []string {
+	return []string{
+		fmt.Sprintf("--user-data-dir=%s", profile),
+		fmt.Sprintf("--remote-debugging-port=%d", port),
+		"--no-first-run",
+		"--no-default-browser-check",
+		"--new-window",
+		loginURL,
+	}
+}
+
 // RunRecipe opens a throwaway browser on the recipe's page, waits for the
 // operator to sign in, and answers with the captured session once every
 // required cookie exists.
@@ -262,15 +278,7 @@ func RunRecipe(ctx context.Context, recipe Recipe) (*Result, error) {
 		return nil, fmt.Errorf("allocate a debugging port: %w", err)
 	}
 
-	command := exec.CommandContext(ctx, binary,
-		fmt.Sprintf("--user-data-dir=%s", profile),
-		fmt.Sprintf("--remote-debugging-port=%d", port),
-		"--remote-allow-origins=*",
-		"--no-first-run",
-		"--no-default-browser-check",
-		"--new-window",
-		recipe.URL,
-	)
+	command := exec.CommandContext(ctx, binary, debuggerBrowserArgs(profile, port, recipe.URL)...)
 	command.Env = displayEnv
 	if err := command.Start(); err != nil {
 		return nil, fmt.Errorf("open the browser: %w", err)

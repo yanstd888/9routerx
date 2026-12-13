@@ -117,15 +117,7 @@ func RunDeepSeek(ctx context.Context) (*DeepSeekResult, error) {
 		return nil, fmt.Errorf("allocate a debugging port: %w", err)
 	}
 
-	command := exec.CommandContext(ctx, binary,
-		fmt.Sprintf("--user-data-dir=%s", profile),
-		fmt.Sprintf("--remote-debugging-port=%d", port),
-		"--remote-allow-origins=*",
-		"--no-first-run",
-		"--no-default-browser-check",
-		"--new-window",
-		DeepSeekAppURL,
-	)
+	command := exec.CommandContext(ctx, binary, debuggerBrowserArgs(profile, port, DeepSeekAppURL)...)
 	command.Env = displayEnv
 	if err := command.Start(); err != nil {
 		return nil, fmt.Errorf("open the browser: %w", err)

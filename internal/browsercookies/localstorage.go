@@ -98,6 +98,13 @@ func findLocalStorageValue(data, origin, key []byte) (string, bool) {
 		start := offset + found
 		offset = start + len(origin)
 
+		// A LevelDB localStorage key is origin, 0x00 separator, key. Requiring
+		// the separator keeps a longer origin that merely starts with the
+		// target (https://chat.deepseek.com.evil.example) from matching.
+		if offset >= len(data) || data[offset] != 0 {
+			continue
+		}
+
 		// The key follows the origin.
 		gap := offset
 		for gap < len(data) && data[gap] != key[0] {
@@ -108,6 +115,12 @@ func findLocalStorageValue(data, origin, key []byte) (string, bool) {
 		}
 		if !bytes.Equal(data[gap:gap+len(key)], key) {
 			offset = gap + 1
+			continue
+		}
+		// The value's encoding byte follows the key: 0x00 for UTF-16, 0x01 for
+		// Latin-1. Anything else means the key was only a prefix of a longer one.
+		if marker := data[gap+len(key)]; marker != 0 && marker != 1 {
+			offset = gap + len(key)
 			continue
 		}
 

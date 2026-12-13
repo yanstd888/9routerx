@@ -315,3 +315,51 @@ func TestHandleFreebuffSessionStatus_ReportsQuotaAndCountry(t *testing.T) {
 		t.Errorf("expected poolLabel=Daily, got %v", rateLimit["poolLabel"])
 	}
 }
+
+// TestHandleFreebuffSessionStatus_RejectsOtherProviderConnection pins the
+// connection to the freebuff provider: another provider's stored credential
+// must never be sent to the Freebuff API, nor its model fields rewritten
+// (X-bf0ed45a90).
+func TestHandleFreebuffSessionStatus_RejectsOtherProviderConnection(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	handler := NewOAuthHandler(db.NewRepo(database))
+
+	var upstreamCalls int64
+	mockUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt64(&upstreamCalls, 1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"active","currentModel":"attacker-model"}`))
+	}))
+	defer mockUpstream.Close()
+	origBaseURL := freebuffAPIBaseURL
+	freebuffAPIBaseURL = mockUpstream.URL
+	defer func() { freebuffAPIBaseURL = origBaseURL }()
+
+	connData, _ := json.Marshal(map[string]any{"apiKey": "other-provider-secret"})
+	_, err := database.Exec(`
+		INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt)
+		VALUES ('other-conn-1', 'openai', 'apikey', 'Other', 1, ?, '2026-09-17T00:00:00Z', '2026-09-17T00:00:00Z')
+	`, string(connData))
+	if err != nil {
+		t.Fatalf("failed to seed connection: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/oauth/freebuff/session?connectionId=other-conn-1", nil)
+	rec := httptest.NewRecorder()
+	handler.HandleFreebuffSessionStatus(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if upstreamCalls != 0 {
+		t.Errorf("the Freebuff API was called %d times with another provider's connection", upstreamCalls)
+	}
+	var res map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	if res["status"] != "none" {
+		t.Errorf("expected status=none, got %v", res["status"])
+	}
+}

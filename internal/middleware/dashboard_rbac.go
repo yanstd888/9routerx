@@ -149,6 +149,11 @@ func AccessTokenScopeAllows(scope, method, path string) bool {
 			// route's handler runs, whatever the route is.
 			return false
 		}
+		if isOAuthProxyControlPath(path) {
+			// These GETs bind or release a loopback listener and register the
+			// caller's state: control, not the observability a read token is for.
+			return false
+		}
 		if isSecretMaterialRead(method, path) || isSecretMaterialWrite(path) {
 			return false
 		}

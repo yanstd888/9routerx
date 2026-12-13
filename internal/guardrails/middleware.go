@@ -48,14 +48,8 @@ func Inbound(store PolicyStore, audit Audit, sw Switch) func(http.Handler) http.
 				return
 			}
 			target := Target{APIKeyID: apiKeyID(r)}
-			// A14: with chaining on, every matching guardrail across the scope
-			// chain runs in order (strictest action wins); off, this resolves to
-			// the single most-specific engine — the historical behaviour.
-			guard, err := ResolveChain(store, target)
-			if err != nil || !guard.Enabled() {
-				next.ServeHTTP(w, r)
-				return
-			}
+			// Nothing to scan without a body, and the policy lookup alone has
+			// nothing to act on.
 			if r.Body == nil || r.ContentLength == 0 {
 				next.ServeHTTP(w, r)
 				return
@@ -91,6 +85,21 @@ func Inbound(store PolicyStore, audit Audit, sw Switch) func(http.Handler) http.
 			if err := json.Unmarshal(body, &payload); err != nil {
 				// Non-JSON body (a proxy relay, a raw upload) has no text
 				// structure to walk; the handler owns it.
+				r.Body = io.NopCloser(bytes.NewReader(body))
+				next.ServeHTTP(w, r)
+				return
+			}
+
+			// The model is only known once the body is parsed; resolving before
+			// that would silently skip model-scoped policies (F-807f41c0bc).
+			if model, ok := payload["model"].(string); ok {
+				target.Model = model
+			}
+			// A14: with chaining on, every matching guardrail across the scope
+			// chain runs in order (strictest action wins); off, this resolves to
+			// the single most-specific engine — the historical behaviour.
+			guard, err := ResolveChain(store, target)
+			if err != nil || !guard.Enabled() {
 				r.Body = io.NopCloser(bytes.NewReader(body))
 				next.ServeHTTP(w, r)
 				return

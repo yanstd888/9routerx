@@ -168,3 +168,24 @@ func TestAccessTokenGateFailClosed(t *testing.T) {
 		t.Errorf("unknown token: %d, want 401", code)
 	}
 }
+
+// TestReadScopeCannotControlOAuthProxy pins the OAuth loopback control GETs to
+// a write scope: start/stop-proxy bind or release a listener and register the
+// caller's state, so they are not observability a read token may perform
+// (X-80b196896f).
+func TestReadScopeCannotControlOAuthProxy(t *testing.T) {
+	paths := []string{
+		"/api/oauth/openference/start-proxy",
+		"/api/oauth/openference/stop-proxy",
+		"/api/oauth/codex/start-proxy",
+		"/api/oauth/codex/stop-proxy",
+	}
+	for _, path := range paths {
+		if AccessTokenScopeAllows("read", http.MethodGet, path) {
+			t.Errorf("read scope may GET %s, which binds or releases a loopback listener", path)
+		}
+		if !AccessTokenScopeAllows("write", http.MethodGet, path) {
+			t.Errorf("write scope may not GET %s", path)
+		}
+	}
+}

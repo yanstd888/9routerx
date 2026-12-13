@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"9routerx/proxy/internal/db"
@@ -171,5 +172,45 @@ func TestHandleFreebuffSessionSwitch_ValidationErrors(t *testing.T) {
 	handler.HandleFreebuffSessionSwitch(rec3, req3)
 	if rec3.Code != http.StatusMethodNotAllowed {
 		t.Errorf("expected 405 for GET, got %d", rec3.Code)
+	}
+}
+
+// TestHandleFreebuffSessionSwitch_RejectsOtherProviderConnection pins the
+// switch to the freebuff provider: it must not use another provider's
+// credential or rewrite that connection's model fields (X-bf0ed45a90).
+func TestHandleFreebuffSessionSwitch_RejectsOtherProviderConnection(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+	_, err := database.Exec(
+		`INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt)
+		 VALUES ('other-conn-2', 'openai', 'apikey', 'Other', 1, '{"apiKey":"other-provider-secret"}', '2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z')`,
+	)
+	if err != nil {
+		t.Fatalf("failed to seed connection: %v", err)
+	}
+
+	var upstreamCalls int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt64(&upstreamCalls, 1)
+		_, _ = w.Write([]byte(`{"status":"active","currentModel":"model-a","instanceId":"i-old"}`))
+	}))
+	defer server.Close()
+	oldURL := freebuffAPIBaseURL
+	freebuffAPIBaseURL = server.URL
+	defer func() { freebuffAPIBaseURL = oldURL }()
+
+	handler := NewOAuthHandler(repo)
+	req := httptest.NewRequest(http.MethodPost, "/api/oauth/freebuff/session/switch",
+		strings.NewReader(`{"connectionId":"other-conn-2","model":"model-b"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.HandleFreebuffSessionSwitch(rec, req)
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if upstreamCalls != 0 {
+		t.Errorf("the Freebuff API was called %d times with another provider's connection", upstreamCalls)
 	}
 }

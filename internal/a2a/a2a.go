@@ -124,6 +124,9 @@ type Server struct {
 	repo  *db.Repo
 	token string
 	tasks *TaskManager
+	// publicURL is the operator-configured origin the card advertises. When it
+	// is empty the origin is rebuilt from the connection, never from headers.
+	publicURL string
 }
 
 // NewServer builds an A2A server over the given repo. The auth token is read
@@ -131,9 +134,10 @@ type Server struct {
 // The task sweeper starts here and stops on Close.
 func NewServer(repo *db.Repo) *Server {
 	return &Server{
-		repo:  repo,
-		token: strings.TrimSpace(os.Getenv("ROUTERX_A2A_TOKEN")),
-		tasks: NewTaskManager(DefaultTaskTTL),
+		repo:      repo,
+		token:     strings.TrimSpace(os.Getenv("ROUTERX_A2A_TOKEN")),
+		publicURL: strings.TrimRight(strings.TrimSpace(os.Getenv("ROUTERX_A2A_PUBLIC_URL")), "/"),
+		tasks:     NewTaskManager(DefaultTaskTTL),
 	}
 }
 
@@ -156,7 +160,7 @@ func (s *Server) ServeAgentCard(w http.ResponseWriter, r *http.Request) {
 		Name:               agentName,
 		Description:        agentDescription,
 		Version:            agentVersion(),
-		URL:                baseURL(r) + "/api/a2a",
+		URL:                s.baseURL(r) + "/api/a2a",
 		ProtocolVersion:    protocolVersion,
 		Capabilities:       map[string]any{"streaming": true, "pushNotifications": false, "stateTransitionHistory": true},
 		Authentication:     map[string]any{"schemes": []string{"bearer"}},
@@ -343,16 +347,18 @@ func writeRPCError(w http.ResponseWriter, status int, id json.RawMessage, code i
 	writeJSON(w, status, rpcResponse{JSONRPC: "2.0", ID: id, Error: &rpcError{Code: code, Message: message}})
 }
 
-// baseURL rebuilds the origin the request arrived on. X-Forwarded-Proto is
-// honoured because a gateway behind TLS termination would otherwise advertise
-// http:// to every discovering agent; it affects only this URL.
-func baseURL(r *http.Request) string {
+// baseURL is the origin the card advertises. The operator-configured public
+// URL wins, because Host and X-Forwarded-Proto are caller-controlled and the
+// card is publicly cacheable: a poisoned copy would point discovering agents at
+// an attacker origin. Without one, only the connection's own TLS state and Host
+// are used, and forwarded headers from an untrusted peer are not believed.
+func (s *Server) baseURL(r *http.Request) string {
+	if s != nil && s.publicURL != "" {
+		return s.publicURL
+	}
 	scheme := "http"
 	if r.TLS != nil {
 		scheme = "https"
-	}
-	if fwd := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); fwd != "" {
-		scheme = fwd
 	}
 	return scheme + "://" + r.Host
 }

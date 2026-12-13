@@ -307,6 +307,10 @@ func TestPasswordRotationRevokesSessions(t *testing.T) {
 
 	oldFloor := auth.RevokedBefore()
 	t.Cleanup(func() { auth.SeedRevokedBefore(oldFloor) })
+	// A floor left in the future by another test would push this login's iat
+	// above the floor that the rotation then stamps, and the stolen cookie
+	// would survive - the test would fail for the wrong reason.
+	auth.SeedRevokedBefore(0)
 
 	login := postLogin(t, h, "old-pass")
 	if login.Code != http.StatusOK {
@@ -359,6 +363,7 @@ func TestLogoutRejectsCrossSiteOrigin(t *testing.T) {
 
 	oldFloor := auth.RevokedBefore()
 	t.Cleanup(func() { auth.SeedRevokedBefore(oldFloor) })
+	auth.SeedRevokedBefore(0)
 
 	login := postLogin(t, h, "s3cret-pass")
 	if login.Code != http.StatusOK {

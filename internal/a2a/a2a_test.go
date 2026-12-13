@@ -510,3 +510,49 @@ func TestCancelNonTerminal(t *testing.T) {
 		t.Errorf("second cancel state = %q, want canceled (idempotent)", again.State)
 	}
 }
+
+// TestAgentCardURLUsesConfiguredPublicURL pins the card's endpoint to the
+// operator-configured origin. Host and X-Forwarded-Proto are caller-controlled,
+// and the card is publicly cacheable, so a poisoned copy could point
+// discovering agents at an attacker origin (F-2a86cfd5f7).
+func TestAgentCardURLUsesConfiguredPublicURL(t *testing.T) {
+	t.Setenv("ROUTERX_A2A_PUBLIC_URL", "https://gw.example.com")
+	s := NewServer(setupA2ATestRepo(t))
+	t.Cleanup(s.Close)
+
+	req := httptest.NewRequest(http.MethodGet, "/.well-known/agent.json", nil)
+	req.Host = "attacker.example"
+	req.Header.Set("X-Forwarded-Proto", "https")
+	rec := httptest.NewRecorder()
+	s.ServeAgentCard(rec, req)
+
+	var card agentCard
+	if err := json.Unmarshal(rec.Body.Bytes(), &card); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if card.URL != "https://gw.example.com/api/a2a" {
+		t.Errorf("url = %q, want the configured public URL", card.URL)
+	}
+}
+
+// TestAgentCardURLIgnoresForwardedProto pins that, with no configured public
+// URL, a forwarded scheme from an untrusted peer is not believed.
+func TestAgentCardURLIgnoresForwardedProto(t *testing.T) {
+	t.Setenv("ROUTERX_A2A_PUBLIC_URL", "")
+	s := NewServer(setupA2ATestRepo(t))
+	t.Cleanup(s.Close)
+
+	req := httptest.NewRequest(http.MethodGet, "/.well-known/agent.json", nil)
+	req.Host = "gw.example.com"
+	req.Header.Set("X-Forwarded-Proto", "https")
+	rec := httptest.NewRecorder()
+	s.ServeAgentCard(rec, req)
+
+	var card agentCard
+	if err := json.Unmarshal(rec.Body.Bytes(), &card); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if card.URL != "http://gw.example.com/api/a2a" {
+		t.Errorf("url = %q, want the connection's own scheme", card.URL)
+	}
+}

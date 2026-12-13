@@ -4,6 +4,7 @@ package auth
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
 	"fmt"
 	"strings"
@@ -32,6 +33,10 @@ type TOTPConfig struct {
 	Secret      string    `json:"secret,omitempty"`
 	BackupCodes []string  `json:"backupCodes,omitempty"` // bcrypt hashes
 	EnrolledAt  time.Time `json:"enrolledAt,omitempty"`
+	// LastUsedStep is the time step of the last accepted code. A code at or
+	// before it is refused, so an observed code cannot be replayed for the
+	// rest of its skew window (X-3d4e4756db).
+	LastUsedStep int64 `json:"lastUsedStep,omitempty"`
 }
 
 // GenerateTOTPSecret creates a new TOTP secret and the otpauth:// URI the
@@ -54,14 +59,34 @@ func GenerateTOTPSecret(accountName, issuer string) (secret, uri string, err err
 // drifted a little is not locked out. 90 seconds is the widest skew that
 // still bounds a code to one-and-a-half windows.
 func VerifyTOTPCode(secret, code string) bool {
-	ok, err := totp.ValidateCustom(strings.TrimSpace(code), secret,
-		time.Now(), totp.ValidateOpts{
-			Period:    30,
-			Skew:      3,
-			Digits:    otp.DigitsSix,
-			Algorithm: otp.AlgorithmSHA1,
-		})
-	return err == nil && ok
+	_, ok := VerifyTOTPCodeStep(secret, code, time.Now())
+	return ok
+}
+
+// VerifyTOTPCodeStep is VerifyTOTPCode that also reports the time step the
+// code matched, so the login gate can record it and refuse a reuse.
+func VerifyTOTPCodeStep(secret, code string, now time.Time) (int64, bool) {
+	code = strings.TrimSpace(code)
+	if code == "" || secret == "" {
+		return 0, false
+	}
+	opts := totp.ValidateOpts{
+		Period:    30,
+		Skew:      3,
+		Digits:    otp.DigitsSix,
+		Algorithm: otp.AlgorithmSHA1,
+	}
+	for skew := -int(opts.Skew); skew <= int(opts.Skew); skew++ {
+		at := now.Add(time.Duration(skew) * time.Duration(opts.Period) * time.Second)
+		want, err := totp.GenerateCodeCustom(secret, at, opts)
+		if err != nil {
+			return 0, false
+		}
+		if subtle.ConstantTimeCompare([]byte(want), []byte(code)) == 1 {
+			return at.Unix() / int64(opts.Period), true
+		}
+	}
+	return 0, false
 }
 
 // GenerateBackupCodes creates ten one-time codes. The plain codes are shown

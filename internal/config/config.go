@@ -207,6 +207,10 @@ func LoadConfigFromViper(v *viper.Viper) *Config {
 	// INITIAL_PASSWORD has no hardcoded default — an empty value forces the
 	// operator to set one explicitly rather than shipping a known password.
 	initialPassword := v.GetString("INITIAL_PASSWORD")
+	if initialPassword == sampleInitialPassword {
+		log.Warn("config", "INITIAL_PASSWORD is the placeholder from .env.example; treating it as unset")
+		initialPassword = ""
+	}
 
 	rtkEnabled := v.GetBool("RTK_ENABLED")
 	cavemanEnabled := v.GetBool("CAVEMAN_ENABLED")
@@ -292,6 +296,14 @@ func ValidateEnvFile(path string) error {
 // while not breaking an operator who deliberately set a longer secret.
 const minJWTSecretBytes = 16
 
+// The placeholder values once shipped in .env.example. An operator who copied
+// the sample unchanged would deploy a published signing key and password, so
+// they are treated as unset (F-e48df6ae07).
+const (
+	sampleJWTSecret       = "change-me-to-a-long-random-secret"
+	sampleInitialPassword = "change-me"
+)
+
 func loadJWTSecret(v *viper.Viper, dataDir string) string {
 	var secret string
 	if v != nil {
@@ -303,10 +315,14 @@ func loadJWTSecret(v *viper.Viper, dataDir string) string {
 	// F-J1: an operator-set secret below the 128-bit floor is rejected, so a weak
 	// value like "secret" or "123456" cannot be used verbatim for token signing.
 	if secret != "" {
-		if len(secret) < minJWTSecretBytes {
+		switch {
+		case secret == sampleJWTSecret:
+			log.Warn("config", "JWT_SECRET is the placeholder from .env.example; ignoring it and generating a strong random secret")
+			// Fall through to generate a strong random secret (and persist it).
+		case len(secret) < minJWTSecretBytes:
 			log.Warn("config", "JWT_SECRET is shorter than the 128-bit minimum; ignoring it and generating a strong random secret", "length", len(secret))
 			// Fall through to generate a strong random secret (and persist it).
-		} else {
+		default:
 			return secret
 		}
 	}

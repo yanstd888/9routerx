@@ -32,8 +32,8 @@ func TestDeepSeekImportChromeAnswersWithTheWholeCredential(t *testing.T) {
 
 	browserCookiesFindDB = func(string) (string, error) { return "/a-profile/Default/Cookies", nil }
 	browserCookiesReadDomain = func(_ context.Context, _ string, domain string) (*browsercookies.Result, error) {
-		if domain != "deepseek" {
-			t.Errorf("read domain = %q, want %q", domain, "deepseek")
+		if domain != "deepseek.com" {
+			t.Errorf("read domain = %q, want %q", domain, "deepseek.com")
 		}
 		return &browsercookies.Result{
 			Header: "ds_session_id=session-value; aws-waf-token=waf-value",

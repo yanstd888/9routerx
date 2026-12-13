@@ -656,3 +656,57 @@ func TestValidateCodexConnectionData(t *testing.T) {
 		t.Errorf("other providers must not be affected, got %v", fail)
 	}
 }
+
+// TestHandleCodexStartProxyRejectsUnissuedState pins the state and verifier to
+// the values this server minted in HandlePKCEAuthorize. Otherwise a cross-site
+// link can register its own pair and plant a login for an account it owns
+// (X-fb59c8c620).
+func TestHandleCodexStartProxyRejectsUnissuedState(t *testing.T) {
+	handler := NewOAuthHandler(nil)
+	prevPort := codexLoopback.port
+	codexLoopback.port = 0
+	t.Cleanup(func() {
+		codexLoopback.stop()
+		codexLoopback.port = prevPort
+	})
+
+	q := url.Values{
+		"app_port":      {"20130"},
+		"state":         {"attacker-state"},
+		"code_verifier": {"attacker-verifier"},
+		"redirect_uri":  {codexRedirectURI},
+	}
+	rec := httptest.NewRecorder()
+	handler.HandleCodexStartProxy(rec, httptest.NewRequest("GET", "/api/oauth/codex/start-proxy?"+q.Encode(), nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 for an unissued state/verifier: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestHandleCodexStartProxyAcceptsIssuedState is the positive half: the pair
+// the authorize handler minted still starts the login.
+func TestHandleCodexStartProxyAcceptsIssuedState(t *testing.T) {
+	handler := NewOAuthHandler(nil)
+	prevPort := codexLoopback.port
+	codexLoopback.port = 0
+	t.Cleanup(func() {
+		codexLoopback.stop()
+		codexLoopback.port = prevPort
+	})
+
+	rememberIssuedPKCE("issued-state", "issued-verifier")
+	q := url.Values{
+		"app_port":      {"20130"},
+		"state":         {"issued-state"},
+		"code_verifier": {"issued-verifier"},
+		"redirect_uri":  {codexRedirectURI},
+	}
+	rec := httptest.NewRecorder()
+	handler.HandleCodexStartProxy(rec, httptest.NewRequest("GET", "/api/oauth/codex/start-proxy?"+q.Encode(), nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if _, ok := codexLoopback.lookup("issued-state"); !ok {
+		t.Error("the issued login was not registered")
+	}
+}

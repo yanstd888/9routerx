@@ -44,7 +44,7 @@ const deepSeekImportTimeout = 60 * time.Second
 var deepSeekLocalStorageRead = browsercookies.ReadLocalStorage
 
 // deepSeekCookieDomain is the domain the credential's cookies belong to.
-const deepSeekCookieDomain = "deepseek"
+const deepSeekCookieDomain = "deepseek.com"
 
 // deepSeekLocalStorageOrigin is the origin the token is stored under.
 const deepSeekLocalStorageOrigin = "https://chat.deepseek.com"

@@ -266,3 +266,28 @@ func TestLogoutRevocationFloor(t *testing.T) {
 		t.Error("seeded floor must keep the pre-logout token invalid after a restart")
 	}
 }
+
+// TestTunnelLoginBlockedCanonicalHost pins the Host comparison to canonical
+// hostnames: a trailing dot or an IDN spelled in punycode names the same host
+// as the configured tunnel URL, so it must not bypass the tunnel gate
+// (F-420e284ca2).
+func TestTunnelLoginBlockedCanonicalHost(t *testing.T) {
+	cases := []struct {
+		name       string
+		configured string
+		host       string
+	}{
+		{"trailing dot", "https://tunnel.example.com", "tunnel.example.com."},
+		{"trailing dot with port", "https://tunnel.example.com", "tunnel.example.com.:443"},
+		{"idn in punycode", "https://bücher.example", "xn--bcher-kva.example"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/auth/login", nil)
+			req.Host = tc.host
+			if !TunnelLoginBlocked(req, map[string]any{"tunnelUrl": tc.configured}) {
+				t.Errorf("host %q must be recognised as the configured tunnel host %q", tc.host, tc.configured)
+			}
+		})
+	}
+}

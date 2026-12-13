@@ -175,3 +175,21 @@ func TestBrowserFromDBPathNamesTheBrowser(t *testing.T) {
 		}
 	}
 }
+
+// TestBuildGoogleHeaderIgnoresLookAlikeHost pins the host to the domain or a
+// subdomain of it. A dot-prefixed look-alike host ties .google.com on score
+// and could win on expiry, putting a page's cookie in the session header
+// (F-8ba23d901a).
+func TestBuildGoogleHeaderIgnoresLookAlikeHost(t *testing.T) {
+	cookies := []Cookie{
+		{Host: ".google.com", Name: "SID", Value: "genuine", ExpiresAt: 10},
+		{Host: ".google.com.evil.example", Name: "SID", Value: "attacker", ExpiresAt: 20},
+	}
+	got := buildGoogleHeader(cookies)
+	if !strings.Contains(got, "SID=genuine") {
+		t.Errorf("buildGoogleHeader() = %q, want the genuine host's cookie", got)
+	}
+	if strings.Contains(got, "attacker") {
+		t.Errorf("buildGoogleHeader() = %q, took a cookie from a look-alike host", got)
+	}
+}

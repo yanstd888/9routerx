@@ -69,7 +69,10 @@ var deepSeekSessionCookieSet = func() map[string]bool {
 //
 // The allow-list is the site's own: a profile holds the cookies of every
 // site the operator uses, and only the ones the site named are the session.
-func buildHeader(cookies []Cookie, allowed map[string]bool, order []string) string {
+// A cookie whose host is neither the domain nor a subdomain of it is skipped:
+// a page can set cookies for a host it controls, and a look-alike host must
+// not stand in for the site's own.
+func buildHeader(cookies []Cookie, allowed map[string]bool, order []string, domain string) string {
 	hostScore := func(host string) int {
 		if strings.HasPrefix(host, ".") {
 			return 3
@@ -83,7 +86,7 @@ func buildHeader(cookies []Cookie, allowed map[string]bool, order []string) stri
 	bestScore := make(map[string]int, len(cookies))
 	bestExpiry := make(map[string]int64, len(cookies))
 	for _, cookie := range cookies {
-		if !allowed[cookie.Name] || cookie.Value == "" {
+		if !allowed[cookie.Name] || cookie.Value == "" || !hostMatchesDomain(cookie.Host, domain) {
 			continue
 		}
 		score := hostScore(cookie.Host)
@@ -106,7 +109,23 @@ func buildHeader(cookies []Cookie, allowed map[string]bool, order []string) stri
 
 // buildGoogleHeader renders the Google session cookies as a Cookie header.
 func buildGoogleHeader(cookies []Cookie) string {
-	return buildHeader(cookies, sessionCookieSet, sessionCookieNames)
+	return buildHeader(cookies, sessionCookieSet, sessionCookieNames, "google.com")
+}
+
+// hostMatchesDomain reports whether host is domain or a subdomain of it.
+// The comparison is on whole labels, so google.com.evil.example is not a
+// subdomain of google.com.
+func hostMatchesDomain(host, domain string) bool {
+	normalize := func(d string) string {
+		d = strings.TrimSpace(d)
+		d = strings.TrimPrefix(d, ".")
+		return strings.ToLower(d)
+	}
+	h, d := normalize(host), normalize(domain)
+	if h == "" || d == "" {
+		return false
+	}
+	return h == d || strings.HasSuffix(h, "."+d)
 }
 
 // ioCopy copies a stream.

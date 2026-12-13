@@ -484,3 +484,19 @@ func TestValidateEnvFileAcceptsValid(t *testing.T) {
 		t.Fatalf("expected a valid .env to pass, got %v", err)
 	}
 }
+
+// The values shipped in .env.example must never work as credentials: an
+// operator who copies the sample unchanged would otherwise deploy with a
+// published JWT signing key and admin password (F-e48df6ae07).
+func TestLoadConfigRejectsSamplePlaceholders(t *testing.T) {
+	t.Setenv("DATA_DIR", t.TempDir())
+	t.Setenv("JWT_SECRET", "change-me-to-a-long-random-secret")
+	t.Setenv("INITIAL_PASSWORD", "change-me")
+	cfg := LoadConfig()
+	if cfg.JWTSecret == "change-me-to-a-long-random-secret" {
+		t.Error("sample JWT_SECRET must not be accepted verbatim")
+	}
+	if cfg.InitialPassword != "" {
+		t.Errorf("sample INITIAL_PASSWORD must be treated as unset, got %q", cfg.InitialPassword)
+	}
+}

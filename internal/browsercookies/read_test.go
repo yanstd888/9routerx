@@ -158,3 +158,34 @@ func sealValue(t *testing.T, key []byte, version, value string) []byte {
 	}
 	return sealed
 }
+
+// TestReadChromiumRowsMatchesWholeHosts pins the row query to the domain or a
+// subdomain of it, so a host that merely contains the domain is not read
+// (F-8ba23d901a).
+func TestReadChromiumRowsMatchesWholeHosts(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "Cookies")
+	writeCookieDatabase(t, dbPath, []cookieRow{
+		{host: ".google.com", name: "SID", plain: []byte("genuine")},
+		{host: "accounts.google.com", name: "SID", plain: []byte("genuine-sub")},
+		{host: ".google.com.evil.example", name: "SID", plain: []byte("attacker")},
+		{host: "notgoogle.com", name: "SID", plain: []byte("attacker-2")},
+	})
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+
+	rows, err := readChromiumRows(t.Context(), db, "google.com")
+	if err != nil {
+		t.Fatalf("readChromiumRows: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Errorf("readChromiumRows returned %d rows, want the 2 google.com hosts", len(rows))
+	}
+	for _, row := range rows {
+		if strings.Contains(row.host, "evil") || strings.Contains(row.host, "notgoogle") {
+			t.Errorf("readChromiumRows returned a look-alike host %q", row.host)
+		}
+	}
+}

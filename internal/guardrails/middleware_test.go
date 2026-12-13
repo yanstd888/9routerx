@@ -299,3 +299,20 @@ func TestSwitchDefaultsOn(t *testing.T) {
 		t.Error("a switch returning false must read as disabled")
 	}
 }
+
+// TestInboundResolvesModelScopedPolicy pins the scope of the inbound lookup to
+// the model the request names. Resolving before the body is read leaves a
+// model-scoped policy unconsulted, so a client can pick a model to skip the
+// filter configured for it (F-807f41c0bc).
+func TestInboundResolvesModelScopedPolicy(t *testing.T) {
+	store := stubStore{byScope: map[string][]policy{
+		"model:claude-sonnet": {{Config: `{"detectors":["pii"],"action":"block"}`}},
+	}}
+	status, seen, audits := runMiddleware(t, store, chatBody("my email is bob@corp.io"))
+	if status != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 for a model-scoped block policy (downstream saw %q)", status, seen)
+	}
+	if audits != 1 {
+		t.Errorf("audits = %d, want 1", audits)
+	}
+}

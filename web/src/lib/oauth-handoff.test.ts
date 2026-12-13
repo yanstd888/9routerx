@@ -143,3 +143,10 @@ describe('storage keys', () => {
     expect(OAUTH_CALLBACK_KEY).toContain('v1')
   })
 })
+
+describe('matchPending state binding', () => {
+  const pendings: OAuthPending[] = [{ provider: 'codex', state: 'real-state', at: 1000 }]
+  test('a non-empty state that matches nothing is not matched to a fresh session', () => {
+    expect(matchPending(pendings, 'codex', 'attacker-state')).toBeNull()
+  })
+})

@@ -212,3 +212,17 @@ func TestResolveDisplayEnvSatisfiesTheLaunchGate(t *testing.T) {
 		t.Fatal("a discovered session socket must satisfy the launch gate")
 	}
 }
+
+// TestDebuggerBrowserArgsDoNotAllowEveryOrigin pins the DevTools origin gate.
+//
+// The DevTools WebSocket is the whole cookie jar of the signed-in window, and
+// the Go dialer sends no Origin header, so the browser's own origin check is
+// the only thing that keeps a web page from driving it. A wildcard turns that
+// check off (F-5f13405a41).
+func TestDebuggerBrowserArgsDoNotAllowEveryOrigin(t *testing.T) {
+	for _, arg := range debuggerBrowserArgs("/tmp/profile", 9222, "https://example.com/") {
+		if strings.HasPrefix(arg, "--remote-allow-origins") {
+			t.Errorf("the login window opens DevTools to every origin: %q", arg)
+		}
+	}
+}

@@ -83,14 +83,15 @@ export function clearPending(store: KVStore, provider: string, state: string): v
 }
 
 /** Find the pending session for an incoming callback: same state wins,
- * otherwise a fresh same-provider session (some flows omit state echo). */
+ * otherwise a fresh same-provider session (some flows omit state echo).
+ * A non-empty state that matches no pending is never matched to a fresh
+ * session: the callback's state must be one this dashboard issued. */
 export function matchPending(pendings: OAuthPending[], provider: string, state: string): OAuthPending | null {
   if (state) {
     const byState = pendings.filter((e) => e.state === state)
-    if (byState.length > 0) {
-      const sameProvider = byState.find((e) => e.provider === provider)
-      return sameProvider || byState[byState.length - 1]
-    }
+    if (byState.length === 0) return null
+    const sameProvider = byState.find((e) => e.provider === provider)
+    return sameProvider || byState[byState.length - 1]
   }
   const fresh = pendings.filter((e) => e.provider === provider)
   return fresh.length > 0 ? fresh[fresh.length - 1] : null

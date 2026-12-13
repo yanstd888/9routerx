@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"9routerx/proxy/internal/handlerutil"
@@ -161,6 +162,9 @@ func (h *OAuthHandler) HandlePKCEAuthorize(w http.ResponseWriter, r *http.Reques
 	}
 	verifier := pkceVerifier()
 	challenge := sha256Base64(verifier)
+	// The loopback proxy start must present this pair back, so it is kept
+	// server-side rather than trusted from the caller (X-fb59c8c620).
+	rememberIssuedPKCE(state, verifier)
 
 	params := url.Values{
 		"response_type":         {"code"},
@@ -614,4 +618,55 @@ func fetchOAuthUserInfo(ctx context.Context, userInfoURL, accessToken string) (m
 		return nil, err
 	}
 	return out, nil
+}
+
+// issuedPKCE records the state->verifier pairs this server minted in
+// HandlePKCEAuthorize. A loopback proxy start must present a pair from here,
+// so a caller cannot register a state and verifier of its own choosing
+// (X-fb59c8c620). An entry is claimed once, like the Devin login sessions.
+var issuedPKCE = struct {
+	sync.Mutex
+	sessions map[string]issuedPKCESession
+}{sessions: make(map[string]issuedPKCESession)}
+
+type issuedPKCESession struct {
+	verifier string
+	created  time.Time
+}
+
+const (
+	issuedPKCETTL = 10 * time.Minute
+	issuedPKECap  = 256
+)
+
+func rememberIssuedPKCE(state, verifier string) {
+	issuedPKCE.Lock()
+	defer issuedPKCE.Unlock()
+	for key, session := range issuedPKCE.sessions {
+		if time.Since(session.created) > issuedPKCETTL {
+			delete(issuedPKCE.sessions, key)
+		}
+	}
+	if len(issuedPKCE.sessions) >= issuedPKECap {
+		var oldestKey string
+		var oldest time.Time
+		for key, session := range issuedPKCE.sessions {
+			if oldestKey == "" || session.created.Before(oldest) {
+				oldestKey, oldest = key, session.created
+			}
+		}
+		delete(issuedPKCE.sessions, oldestKey)
+	}
+	issuedPKCE.sessions[state] = issuedPKCESession{verifier: verifier, created: time.Now()}
+}
+
+func claimIssuedPKCE(state, verifier string) bool {
+	issuedPKCE.Lock()
+	defer issuedPKCE.Unlock()
+	session, ok := issuedPKCE.sessions[state]
+	if !ok || session.verifier != verifier || time.Since(session.created) > issuedPKCETTL {
+		return false
+	}
+	delete(issuedPKCE.sessions, state)
+	return true
 }

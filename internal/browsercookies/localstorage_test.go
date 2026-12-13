@@ -73,3 +73,45 @@ func TestReadLocalStorageSignedOutProfileHasNoCredential(t *testing.T) {
 		t.Errorf("a signed-out profile yielded a bogus credential %q", token)
 	}
 }
+
+// TestReadLocalStorageMatchesWholeRecords pins the origin and key to whole
+// LevelDB records. A page in the same profile can only write entries for its
+// own origin, so a look-alike origin (or key) that merely starts with the
+// target must not be read as the target's credential (F-402332f0f9).
+func TestReadLocalStorageMatchesWholeRecords(t *testing.T) {
+	cases := []struct {
+		name   string
+		record string
+	}{
+		{
+			// The attacker page's origin begins with the target origin.
+			name:   "look-alike origin",
+			record: `https://chat.deepseek.com.evil.example` + "\x00" + `userToken` + "\x01" + `{"value":"ATTACKER-TOKEN","__version":"0"}`,
+		},
+		{
+			// The origin is exact but the key is a longer one.
+			name:   "look-alike key",
+			record: `https://chat.deepseek.com` + "\x00" + `userTokenEvil` + "\x01" + `{"value":"WRONG-KEY","__version":"0"}`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			lsDir := filepath.Join(root, "Local Storage", "leveldb")
+			if err := os.MkdirAll(lsDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(lsDir, "000005.log"), []byte(tc.record), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			token, err := ReadLocalStorage(root, "https://chat.deepseek.com", "userToken")
+			if err == nil {
+				t.Errorf("look-alike record returned a credential %q and no error", token)
+			}
+			if token != "" {
+				t.Errorf("look-alike record yielded %q", token)
+			}
+		})
+	}
+}

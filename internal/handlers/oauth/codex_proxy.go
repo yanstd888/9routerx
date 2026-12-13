@@ -391,7 +391,8 @@ func (h *OAuthHandler) HandleCodexStartProxy(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	state := q.Get("state")
-	if state == "" || q.Get("code_verifier") == "" {
+	verifier := q.Get("code_verifier")
+	if state == "" || verifier == "" {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing state or code_verifier")
 		return
 	}
@@ -401,6 +402,13 @@ func (h *OAuthHandler) HandleCodexStartProxy(w http.ResponseWriter, r *http.Requ
 		// silently honoring something else would produce invalid_authorize_request.
 		handlerutil.WriteJSONError(w, http.StatusBadRequest,
 			"codex redirect_uri must be "+codexRedirectURI)
+		return
+	}
+	// The pair must be one HandlePKCEAuthorize minted: a caller-supplied state
+	// and verifier would let a cross-site link plant a login for an account it
+	// owns (X-fb59c8c620). Claiming it makes the start single-use.
+	if !claimIssuedPKCE(state, verifier) {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "unknown or expired login state; start the login again")
 		return
 	}
 
@@ -430,7 +438,7 @@ func (h *OAuthHandler) HandleCodexStartProxy(w http.ResponseWriter, r *http.Requ
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"success": false, "reason": reason})
 		return
 	}
-	codexLoopback.register(state, q.Get("code_verifier"), redirectURI, q.Get("name"))
+	codexLoopback.register(state, verifier, redirectURI, q.Get("name"))
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"success": true, "serverSide": true, "port": codexProxyPort})
 }
 

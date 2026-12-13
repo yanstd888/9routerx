@@ -100,15 +100,7 @@ func RunProvider(ctx context.Context, providerID string) (*WebLoginResult, error
 		return nil, fmt.Errorf("allocate a debugging port: %w", err)
 	}
 
-	command := exec.CommandContext(ctx, binary,
-		fmt.Sprintf("--user-data-dir=%s", profile),
-		fmt.Sprintf("--remote-debugging-port=%d", port),
-		"--remote-allow-origins=*",
-		"--no-first-run",
-		"--no-default-browser-check",
-		"--new-window",
-		cfg.LoginURL,
-	)
+	command := exec.CommandContext(ctx, binary, debuggerBrowserArgs(profile, port, cfg.LoginURL)...)
 	command.Env = displayEnv
 	if err := command.Start(); err != nil {
 		return nil, fmt.Errorf("open the browser: %w", err)
