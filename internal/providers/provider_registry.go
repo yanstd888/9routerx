@@ -2925,11 +2925,11 @@ var ProviderRegistry = map[string]ProviderMeta{
 		// "none": no user key. The endpoint answers anonymously; the roster
 		// rotates, so the pinned ids are a snapshot and a 404 means refresh from
 		// the live catalog. gpt-6-sol is subscription-locked upstream.
-		ID:           "gptme",
-		Name:         "GPT.me (Luna / Terra, keyless)",
-		Alias:        "gptme",
-		Category:     CategoryFree,
-		AuthType:     "none",
+		ID:       "gptme",
+		Name:     "GPT.me (Luna / Terra, keyless)",
+		Alias:    "gptme",
+		Category: CategoryFree,
+		AuthType: "none",
 		// NoAuth is the flag every auth gate actually reads (catalog, validate
 		// endpoint, connection selection); AuthType alone is display text.
 		NoAuth:       true,

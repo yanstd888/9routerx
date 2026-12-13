@@ -38,6 +38,7 @@ appears:
 | Headroom GCF tabular compression + output styles (terse/less-code) | headroomlabs-ai/headroom — ported via the OmniRoute integration | `internal/compression/gcf/` |
 | Telegram webhook + team/tenant cost centers | OmniRoute webhooks/teams concepts | `internal/webhooks/telegram.go`, `internal/teams/` |
 | Web executors (chatgpt-web, gemini-web DOM capture/browser lease, deepseek-web PoW, muse-web) | serenhope/9router patterns | `internal/proxy/executor/*_web*.go` |
+| muse.ai browser executor + media lanes (musat-web) | decolua/9router `open-sse/executors/muse-web*` + `handlers/imageProviders/muse-web.js` (MIT, execute at pin 1742745) | `internal/proxy/executor/musat_web*.go`, `internal/handlers/media/musat_web.go` |
 | A2A protocol surface | Public A2A spec (Agent-to-Agent protocol) | `internal/a2a/` |
 | Webhooks multi-target (Telegram/Discord/Slack/Generic) | OmniRoute webhooks concept | `internal/webhooks/` |
 | MCP server | Public MCP spec (Anthropic) | `internal/mcpserver/` |
@@ -68,6 +69,7 @@ Major dependencies carried by this distribution, each under its own license:
 |---|---|---|
 | github.com/bogdanfinn/tls-client (+ fhttp, utls) | MIT | TLS-fingerprint (JA3/JA4) stealth transports |
 | github.com/go-chi/chi/v5 | MIT | HTTP routing |
+| github.com/chromedp/chromedp (+ cdproto) | MIT | Headless browser driver (CDP) for the muse.ai web executor |
 | modernc.org/sqlite | MIT (BSD-derived) | Pure-Go SQLite driver |
 | github.com/go-co-op/gocron, spf13/viper, other go.sum entries | see go.sum | utilities |
 | shadcn-svelte (+ bits-ui, layerchart) | MIT | Dashboard component layer: chart, table, tooltip, separator |

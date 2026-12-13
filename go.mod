@@ -11,6 +11,8 @@ require (
 	github.com/bogdanfinn/utls v1.7.8-barnius
 	github.com/charmbracelet/bubbletea v1.3.10
 	github.com/charmbracelet/lipgloss v1.1.0
+	github.com/chromedp/cdproto v0.161.4
+	github.com/chromedp/chromedp v0.24.8
 	github.com/getlantern/systray v1.2.2
 	github.com/go-chi/chi/v5 v5.4.0
 	github.com/godbus/dbus/v5 v5.1.0
@@ -64,8 +66,6 @@ require (
 	github.com/charmbracelet/x/ansi v0.10.1 // indirect
 	github.com/charmbracelet/x/cellbuf v0.0.13-0.20250311204145-2c3ea96c31dd // indirect
 	github.com/charmbracelet/x/term v0.2.1 // indirect
-	github.com/chromedp/cdproto v0.161.4 // indirect
-	github.com/chromedp/chromedp v0.24.8 // indirect
 	github.com/cloudflare/circl v1.6.3 // indirect
 	github.com/cpuguy83/go-md2man/v2 v2.0.7 // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect

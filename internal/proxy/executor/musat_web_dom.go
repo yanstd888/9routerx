@@ -13,14 +13,6 @@ import (
 // structure lives here; when muse.ai ships a UI change this is normally the
 // only file that needs updating. Scripts return JSON-serialisable values and
 // never throw (errors are reported in the payload).
-const (
-	musatDOMInput        = "textarea"
-	musatDOMAgentBubble  = `div[class*="hatch-agent-bubble-bg"]`
-	musatDOMAttachment   = `[data-testid^="hatch-chat-attachment-presentation-"]`
-	musatDOMStopButton   = `button[aria-label*="Stop" i]`
-	musatDOMApprovalCard = `[data-testid="hatch-inline-approval-card"]`
-	musatDOMFileInput    = `input[type="file"]`
-)
 
 // Hint lists the executor matches against the page text.
 var (
