@@ -97,6 +97,14 @@ func (h *ChatHandler) forwardRequest(
 	// goes through, so no lane can quietly bypass them.
 	release, allowed := h.resilienceAdmit(ctx, provider, cfg, apiKey)
 	if !allowed {
+		// Probes skip the breaker. A full queue says nothing about the
+		// provider, even if its production breaker happens to be open.
+		if handlerutil.IsProbeContext(ctx) {
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return context.Canceled
+			}
+			return resilience.ErrSemaphoreCapacity
+		}
 		state := h.Resilience.BreakerStatus(providers.ResolveAlias(provider))
 		reason, detail, retryAfter := "semaphore", "account concurrency limit", int64(0)
 		if state.State == resilience.StateOpen || state.State == resilience.StateHalfOpen {
