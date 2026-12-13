@@ -1358,6 +1358,22 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 		}
 		return
 	}
+	// muse.ai Hatch: the browser executor owns the thread turn and the
+	// attachment download, so both media lanes delegate there (upstream
+	// imageProvider useExecutor: true).
+	if (endpoint == "/v1/images/generations" || endpoint == "/images/generations" ||
+		endpoint == "/v1/images/edits" || endpoint == "/images/edits") && isMusatWebProvider(modelInfo.Provider) {
+		if err := h.handleMusatWebImage(w, r, body, modelInfo); err != nil {
+			writeMusatMediaError(w, err)
+		}
+		return
+	}
+	if (endpoint == "/v1/videos/generations" || endpoint == "/videos/generations") && isMusatWebProvider(modelInfo.Provider) {
+		if err := h.handleMusatWebVideo(w, r, body, modelInfo); err != nil {
+			writeMusatMediaError(w, err)
+		}
+		return
+	}
 	if (endpoint == "/v1/audio/transcriptions" || endpoint == "/audio/transcriptions") && (modelInfo.Provider == "antigravity" || modelInfo.Provider == "ag") {
 		if err := h.handleAntigravitySTT(w, r, body, modelInfo); err != nil {
 			handlerutil.WriteJSONError(w, http.StatusBadGateway, err.Error())

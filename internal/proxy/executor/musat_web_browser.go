@@ -1137,3 +1137,197 @@ func musatSSEHeaders(w http.ResponseWriter) {
 	w.Header().Set("Connection", "keep-alive")
 	w.WriteHeader(http.StatusOK)
 }
+
+// ─── Media lane API ────────────────────────────────────────────────────────
+
+// MusatMediaResult is one finished asset from the muse.ai media lane.
+type MusatMediaResult struct {
+	B64    string
+	Mime   string
+	Width  int
+	Height int
+}
+
+// MusatMediaErrorKind classifies a media-lane failure at the package boundary,
+// so the media handler can map it to an HTTP status without reaching into the
+// executor's internal error types.
+type MusatMediaErrorKind string
+
+const (
+	MusatMediaPolicy   MusatMediaErrorKind = "policy"
+	MusatMediaAuth     MusatMediaErrorKind = "auth"
+	MusatMediaQuota    MusatMediaErrorKind = "quota"
+	MusatMediaTimeout  MusatMediaErrorKind = "timeout"
+	MusatMediaUpstream MusatMediaErrorKind = "upstream"
+)
+
+// MusatMediaError is the media lane's exported error surface. Status and Code
+// mirror the chat lane's mapping (quota 429, auth 401, timeout 504, upstream
+// 502, policy 403).
+type MusatMediaError struct {
+	Kind    MusatMediaErrorKind
+	Message string
+}
+
+func (e *MusatMediaError) Error() string { return e.Message }
+
+// Status is the HTTP status the media handler should answer with.
+func (e *MusatMediaError) Status() int {
+	switch e.Kind {
+	case MusatMediaPolicy:
+		return http.StatusForbidden
+	case MusatMediaAuth:
+		return http.StatusUnauthorized
+	case MusatMediaQuota:
+		return http.StatusTooManyRequests
+	case MusatMediaTimeout:
+		return http.StatusGatewayTimeout
+	default:
+		return http.StatusBadGateway
+	}
+}
+
+// Code is the machine-readable error code for the response body.
+func (e *MusatMediaError) Code() string {
+	switch e.Kind {
+	case MusatMediaPolicy:
+		return "muse_web_disabled"
+	case MusatMediaAuth:
+		return "muse_web_auth"
+	case MusatMediaQuota:
+		return "muse_web_quota"
+	case MusatMediaTimeout:
+		return "muse_web_timeout"
+	default:
+		return "muse_web_upstream"
+	}
+}
+
+// musatMediaErrorFrom folds an internal error into the exported surface.
+func musatMediaErrorFrom(err error) error {
+	var me *musatWebError
+	if errors.As(err, &me) {
+		kind := MusatMediaUpstream
+		switch me.kind {
+		case musatErrAuth:
+			kind = MusatMediaAuth
+		case musatErrQuota:
+			kind = MusatMediaQuota
+		case musatErrTimeout:
+			kind = MusatMediaTimeout
+		}
+		return &MusatMediaError{Kind: kind, Message: me.msg}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return &MusatMediaError{Kind: MusatMediaTimeout, Message: err.Error()}
+	}
+	return &MusatMediaError{Kind: MusatMediaUpstream, Message: err.Error()}
+}
+
+// buildMusatMediaPrompt is upstream buildMediaPrompt: the media request is a
+// normal chat sentence with the verb and the size/duration hints in front.
+func buildMusatMediaPrompt(prompt, kind, size string, seconds float64, hasImage bool) string {
+	var hints []string
+	if size != "" {
+		hints = append(hints, "aspect ratio "+size)
+	}
+	if seconds > 0 {
+		hints = append(hints, fmt.Sprintf("%g seconds long", seconds))
+	}
+	verb := "Generate an image"
+	if kind == "video" {
+		if hasImage {
+			verb = "Animate the attached image into a video"
+		} else {
+			verb = "Generate a video"
+		}
+	}
+	suffix := ""
+	if len(hints) > 0 {
+		suffix = " (" + strings.Join(hints, ", ") + ")"
+	}
+	return verb + suffix + ": " + prompt
+}
+
+// musatInputImageRef turns the video lane's image input into a reference the
+// attach script can resolve: a URL or data URL passes through, bare base64 is
+// wrapped as a PNG data URL.
+func musatInputImageRef(image string) string {
+	trimmed := strings.TrimSpace(image)
+	if trimmed == "" {
+		return ""
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "data:") {
+		return trimmed
+	}
+	return "data:image/png;base64," + trimmed
+}
+
+// GenerateMusatMedia runs the media half of the muse.ai browser executor:
+// one fresh thread per asset, the upstream media prompt, and the generated
+// attachment downloaded in-page as base64. kind is "image" or "video"; image
+// is an optional base64/URL attachment for video; n loops image turns only.
+// Both gates must be ON, exactly like the chat lane.
+func GenerateMusatMedia(ctx context.Context, reference *http.Client, cookieRaw, prompt, kind, size string, seconds float64, image string, n int) ([]MusatMediaResult, error) {
+	if !WebExecutorsEnabled() {
+		return nil, &MusatMediaError{Kind: MusatMediaPolicy,
+			Message: "musat-web is disabled by policy (set ENABLE_WEB_EXECUTORS=true to enable)"}
+	}
+	if !MusatWebEnabled() {
+		return nil, &MusatMediaError{Kind: MusatMediaPolicy,
+			Message: "musat-web is disabled (set MUSE_WEB_ENABLED=true to enable)"}
+	}
+	if kind != "image" && kind != "video" {
+		return nil, &MusatMediaError{Kind: MusatMediaUpstream,
+			Message: "musat-web supports image and video generation only"}
+	}
+	if strings.TrimSpace(prompt) == "" {
+		return nil, &MusatMediaError{Kind: MusatMediaUpstream,
+			Message: "prompt is required for media generation"}
+	}
+	cookie, complete := parseMusatCookie(cookieRaw)
+	if cookie == "" || !complete {
+		return nil, &MusatMediaError{Kind: MusatMediaAuth,
+			Message: "musat-web: paste the hatch_sess cookie value or the full DevTools cookie line from muse.ai"}
+	}
+	if reference == nil {
+		reference = http.DefaultClient
+	}
+	liveCookie := cachedMusatCookie(ctx, reference, cookie)
+	accountKey := sha256Hex(cookie)
+
+	mediaPrompt := buildMusatMediaPrompt(prompt, kind, size, seconds, musatInputImageRef(image) != "")
+	content := any(mediaPrompt)
+	if ref := musatInputImageRef(image); ref != "" {
+		content = []any{
+			map[string]any{"type": "text", "text": mediaPrompt},
+			map[string]any{"type": "image_url", "image_url": map[string]any{"url": ref}},
+		}
+	}
+
+	iterations := 1
+	if kind == "image" {
+		iterations = max(1, n)
+	}
+	results := make([]MusatMediaResult, 0, iterations)
+	for i := 0; i < iterations; i++ {
+		if err := ctx.Err(); err != nil {
+			return nil, musatMediaErrorFrom(err)
+		}
+		turn, err := musatBrowserTurn(ctx, accountKey, liveCookie,
+			[]musatPromptMessage{{Role: "user", Content: content}}, kind, nil, musatCDPBrowser)
+		if err != nil {
+			return nil, musatMediaErrorFrom(err)
+		}
+		if turn.Media == nil {
+			return nil, &MusatMediaError{Kind: MusatMediaUpstream,
+				Message: "muse.ai returned no " + kind + " asset"}
+		}
+		results = append(results, MusatMediaResult{
+			B64: turn.Media.B64, Mime: turn.Media.Mime,
+			Width: turn.Media.Width, Height: turn.Media.Height,
+		})
+	}
+	return results, nil
+}

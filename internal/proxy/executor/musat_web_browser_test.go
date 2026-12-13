@@ -340,3 +340,58 @@ func TestForwardMusatWebGatesOff(t *testing.T) {
 		t.Errorf("status = %d, want 403", rec.Code)
 	}
 }
+
+// TestForwardMusatWebGlobalGateOff pins the master gate's error code before
+// any browser work: ENABLE_WEB_EXECUTORS off means web_executors_disabled,
+// even when the per-provider switch is on.
+func TestForwardMusatWebGlobalGateOff(t *testing.T) {
+	prevGlobal, prevMusat := WebExecutorsEnabled(), MusatWebEnabled()
+	t.Setenv("ENABLE_WEB_EXECUTORS", "false")
+	t.Setenv("MUSE_WEB_ENABLED", "true")
+	SetWebExecutorsEnabled(false)
+	SetMusatWebEnabled(true)
+	t.Cleanup(func() {
+		SetWebExecutorsEnabled(prevGlobal)
+		SetMusatWebEnabled(prevMusat)
+	})
+	rec := httptest.NewRecorder()
+	if err := ForwardMusatWeb(rec, &Request{Ctx: context.Background()}); err == nil {
+		t.Fatal("want an error when the global gate is off")
+	}
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "web_executors_disabled") {
+		t.Errorf("body = %q, want web_executors_disabled", rec.Body.String())
+	}
+}
+
+// TestMusatWebKillSwitchOverridesToggle pins MUSE_WEB_ENABLED=false as the
+// operator kill-switch: it wins over a dashboard toggle that is ON. The
+// mutation check restores the env and proves the toggle takes over again.
+func TestMusatWebKillSwitchOverridesToggle(t *testing.T) {
+	prevGlobal, prevMusat := WebExecutorsEnabled(), MusatWebEnabled()
+	t.Setenv("ENABLE_WEB_EXECUTORS", "true")
+	t.Setenv("MUSE_WEB_ENABLED", "false")
+	SetWebExecutorsEnabled(false)
+	SetMusatWebEnabled(true)
+	t.Cleanup(func() {
+		SetWebExecutorsEnabled(prevGlobal)
+		SetMusatWebEnabled(prevMusat)
+	})
+	if MusatWebEnabled() {
+		t.Fatal("MUSE_WEB_ENABLED=false must override the toggle")
+	}
+	rec := httptest.NewRecorder()
+	if err := ForwardMusatWeb(rec, &Request{Ctx: context.Background()}); err == nil {
+		t.Fatal("want an error when the kill-switch is set")
+	}
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "muse_web_disabled") {
+		t.Fatalf("status/body = %d %q, want 403 muse_web_disabled", rec.Code, rec.Body.String())
+	}
+	// Mutation check: without the env override the toggle is authoritative.
+	t.Setenv("MUSE_WEB_ENABLED", "")
+	if !MusatWebEnabled() {
+		t.Fatal("toggle ON must be honoured once the kill-switch is cleared")
+	}
+}
