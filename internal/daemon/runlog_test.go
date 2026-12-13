@@ -197,6 +197,33 @@ func TestBindFailureSeenReadsOnlyTheTail(t *testing.T) {
 	}
 }
 
+// A daemon appends to the run log for its whole life, so the open-time trim
+// alone bounds nothing: the file has to be trimmed while it is written. The
+// writer the daemon installs on its log output does that, and the newest lines
+// survive it.
+func TestRunLogWriterBoundsTheFileWhileWriting(t *testing.T) {
+	isolate(t)
+	if err := os.MkdirAll(Dir(), 0755); err != nil {
+		t.Fatalf("create run dir: %v", err)
+	}
+	f, err := os.OpenFile(LogPath(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	if err != nil {
+		t.Fatalf("open log: %v", err)
+	}
+	defer f.Close()
+	w := NewRunLogWriter(f)
+
+	line := []byte(strings.Repeat("x", 255) + "\n")
+	for total := int64(0); total < 2*RunLogMaxBytes; total += int64(len(line)) {
+		if _, err := w.Write(line); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+	}
+	if size := mustSize(t); size >= 2*RunLogMaxBytes {
+		t.Fatalf("run log grew to %d bytes while written; the writer must trim it", size)
+	}
+}
+
 // paddedLine is one line of the wide test log: the number left-aligned in a
 // fixed width, so the log has a known size without a random payload.
 func paddedLine(i, width int) string {

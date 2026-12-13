@@ -24,6 +24,39 @@ const RunLogMaxBytes int64 = 16 << 20
 // whole. A line longer than this is truncated from the left.
 const logTailMaxBytes int64 = 256 << 10
 
+// runLogCheckBytes is how much output the writer appends between size checks.
+// One check trims the file back to RunLogMaxBytes, so the file never exceeds
+// the cap by more than this, and the rewrite cost is amortised over it.
+const runLogCheckBytes int64 = RunLogMaxBytes / 2
+
+// RunLogWriter bounds the background run log while the daemon writes to it.
+// The open-time trim alone only bounds the file at the next start, and the
+// daemon holds its descriptor for as long as it lives; writes are serialised by
+// the standard logger, so a trim never interleaves with a half-written line.
+type RunLogWriter struct {
+	out     io.Writer
+	written int64
+}
+
+// NewRunLogWriter wraps out so that every runLogCheckBytes appended it trims
+// the run log back under RunLogMaxBytes.
+func NewRunLogWriter(out io.Writer) *RunLogWriter {
+	return &RunLogWriter{out: out}
+}
+
+// Write appends p, trimming first when enough has been written since the last
+// check. A trim failure does not drop the line: the write still goes through
+// and the next check retries.
+func (w *RunLogWriter) Write(p []byte) (int, error) {
+	if w.written >= runLogCheckBytes {
+		w.written = 0
+		_ = trimIfOversized()
+	}
+	n, err := w.out.Write(p)
+	w.written += int64(n)
+	return n, err
+}
+
 // openRunLog opens the background log for appending, trimming it to
 // RunLogMaxBytes first. Trimming keeps the newest bytes and drops the oldest,
 // so the lines around the failure an operator is looking at survive; the

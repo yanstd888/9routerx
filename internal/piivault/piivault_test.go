@@ -162,3 +162,28 @@ func TestOffModeCostsNothing(t *testing.T) {
 		t.Error("off mode returned a detokenizer")
 	}
 }
+
+// TestTokenizeBoundsSessionKeysAndValues pins the byte bound on what the vault
+// retains. The session and entry counts were capped, but a client-supplied
+// session id and a matched original value had no length limit, so a handful of
+// sessions could hold gigabytes.
+func TestTokenizeBoundsSessionKeysAndValues(t *testing.T) {
+	vaultTestSetup(t)
+	const maxLen = 256
+
+	Tokenize(strings.Repeat("s", 1<<20), []byte("a@b.io"))
+	Tokenize("sess-long", []byte(strings.Repeat("a", 4096)+"@example.com"))
+
+	sessionsMu.Lock()
+	defer sessionsMu.Unlock()
+	for id, sess := range sessions {
+		if len(id) > maxLen {
+			t.Errorf("session key is %d bytes; keys must be capped", len(id))
+		}
+		for tok, value := range sess.entries {
+			if len(value) > maxLen {
+				t.Errorf("stored value for %q is %d bytes; values must be capped", tok, len(value))
+			}
+		}
+	}
+}

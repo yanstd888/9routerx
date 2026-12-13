@@ -4,6 +4,7 @@ package a2a
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"sort"
 	"sync"
 	"time"
 )
@@ -133,11 +134,7 @@ func (m *TaskManager) List(limit int) []Task {
 	m.mu.Unlock()
 
 	// Newest first: the newest tasks are the ones a caller is waiting on.
-	for i := 1; i < len(all); i++ {
-		for j := i; j > 0 && all[j].UpdatedAt.After(all[j-1].UpdatedAt); j-- {
-			all[j], all[j-1] = all[j-1], all[j]
-		}
-	}
+	sort.Slice(all, func(i, j int) bool { return all[i].UpdatedAt.After(all[j].UpdatedAt) })
 	if len(all) > limit {
 		all = all[:limit]
 	}

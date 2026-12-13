@@ -2,7 +2,9 @@
 package a2a
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -429,6 +431,67 @@ func TestTaskManagerSweep(t *testing.T) {
 	}
 	if _, ok := m.Get(working.ID); !ok {
 		t.Error("non-terminal task swept")
+	}
+}
+
+// failingResponseWriter accepts the header but fails the first body write, as
+// a connection closed by the client does.
+type failingResponseWriter struct{ header http.Header }
+
+func (w *failingResponseWriter) Header() http.Header       { return w.header }
+func (w *failingResponseWriter) WriteHeader(int)           {}
+func (w *failingResponseWriter) Write([]byte) (int, error) { return 0, errors.New("client gone") }
+func (w *failingResponseWriter) Flush()                    {}
+
+// TestStreamMessageEarlyExitIsSweepable pins that every early return of
+// streamMessage leaves the task terminal, so the TTL sweep can drop it. A
+// disconnected client used to leave a working task in the map forever.
+func TestStreamMessageEarlyExitIsSweepable(t *testing.T) {
+	s := newTestServer(t, setupA2ATestRepo(t), "audit-test-a2a-token")
+	params := sendParams{Skill: "list-keys", Messages: []a2aMessage{{Role: "user", Content: "hi"}}}
+
+	t.Run("first write fails", func(t *testing.T) {
+		w := &failingResponseWriter{header: http.Header{}}
+		r := httptest.NewRequest(http.MethodPost, "/api/a2a", nil)
+		s.streamMessage(w, r, json.RawMessage(`1`), params)
+	})
+
+	t.Run("context already done", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		r := httptest.NewRequest(http.MethodPost, "/api/a2a", nil).WithContext(ctx)
+		s.streamMessage(httptest.NewRecorder(), r, json.RawMessage(`1`), params)
+	})
+
+	if got := s.tasks.Count(); got != 2 {
+		t.Fatalf("tasks held = %d, want 2 (one per stream)", got)
+	}
+	if dropped := s.tasks.Sweep(time.Now().Add(DefaultTaskTTL + time.Minute)); dropped != 2 {
+		t.Fatalf("swept %d tasks after the TTL, want 2: an abandoned stream left a task in a non-terminal state", dropped)
+	}
+}
+
+// TestTaskManagerListLargeMapScales pins that List stays sub-quadratic on a
+// large map. The insertion sort it used to run copies the whole Task struct per
+// shift, so this many tasks took many seconds; sort.Slice takes milliseconds.
+// The threshold is a generous margin, not a benchmark.
+func TestTaskManagerListLargeMapScales(t *testing.T) {
+	m := NewTaskManager(DefaultTaskTTL)
+	defer m.Close()
+
+	const n = 60000
+	for i := 0; i < n; i++ {
+		m.Create("list-keys")
+	}
+
+	start := time.Now()
+	got := m.List(defaultListLimit)
+	elapsed := time.Since(start)
+	if len(got) != defaultListLimit {
+		t.Fatalf("len(List) = %d, want %d", len(got), defaultListLimit)
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("List over %d tasks took %v; the sort is quadratic", n, elapsed)
 	}
 }
 

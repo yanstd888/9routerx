@@ -51,6 +51,12 @@ export type ShareLinkTier = 'link' | 'split' | 'refuse'
 /** The `set=` caps from spec §5.6. */
 export const SET_CAPS = { maxEntries: 8, maxChars: 4000 } as const
 
+/**
+ * The largest share file or pasted body the dashboard will read. A file is
+ * read whole before it is parsed, so the size has to be refused first.
+ */
+export const SHARE_FILE_MAX_CHARS = 1 << 20
+
 const MODEL_KEYWORDS = ['auto', 'ask', 'none', 'free'] as const
 const MAX_NOTE_CHARS = 200
 
@@ -222,6 +228,13 @@ export function encodeSetPayload(links: ProviderShareLink[]): string {
 }
 
 export function decodeSetPayload(encoded: string): ProviderShareLink[] {
+  // Checked before the decode: the cap is what bounds the work, so it cannot
+  // run after it.
+  if (encoded.length > SET_CAPS.maxChars) {
+    throw new Error(
+      `share link: the set= payload is ${encoded.length} characters, over the ${SET_CAPS.maxChars} limit`
+    )
+  }
   let parsed: unknown
   try {
     parsed = JSON.parse(fromBase64Url(encoded))
@@ -229,18 +242,13 @@ export function decodeSetPayload(encoded: string): ProviderShareLink[] {
     throw new Error('share link: the set= payload is not valid base64url JSON')
   }
   if (!Array.isArray(parsed)) throw new Error('share link: the set= payload is not a list')
-  // The same two caps encodeSetPayload enforces, re-checked here. A link is
+  // The other cap encodeSetPayload enforces, re-checked here. A link is
   // untrusted input: a hand-edited or truncated payload could otherwise carry
   // fifty providers into a modal that renders fifty forms and then writes
   // fifty nodes, and the operator would have no signal that anything was wrong.
   if (parsed.length > SET_CAPS.maxEntries) {
     throw new Error(
       `share link: the set= payload carries ${parsed.length} providers, over the ${SET_CAPS.maxEntries} limit`
-    )
-  }
-  if (encoded.length > SET_CAPS.maxChars) {
-    throw new Error(
-      `share link: the set= payload is ${encoded.length} characters, over the ${SET_CAPS.maxChars} limit`
     )
   }
   return parsed.map((entry) => normalizeLink(entry as Record<string, unknown>))
@@ -420,6 +428,11 @@ export function decodeScheme(token: string): ProviderShareLink[] {
   const trimmed = token.trim()
   const body = trimmed.startsWith(SHARE_SCHEME) ? trimmed.slice(SHARE_SCHEME.length) : trimmed
   if (!body) throw new Error('share link: the 9routerx:// payload is empty')
+  // Checked before the decode: the cap is what bounds the work, so it cannot
+  // run after it.
+  if (body.length > SCHEME_CAPS.maxChars) {
+    throw new Error(`share link: the 9routerx:// payload is ${body.length} characters, over the ${SCHEME_CAPS.maxChars} limit`)
+  }
   let parsed: unknown
   try {
     parsed = JSON.parse(fromBase64Url(body))
@@ -436,9 +449,6 @@ export function decodeScheme(token: string): ProviderShareLink[] {
   if (raw.length > SCHEME_CAPS.maxEntries) {
     throw new Error(`share link: the 9routerx:// payload carries ${raw.length} providers, over the ${SCHEME_CAPS.maxEntries} limit`)
   }
-  if (body.length > SCHEME_CAPS.maxChars) {
-    throw new Error(`share link: the 9routerx:// payload is ${body.length} characters, over the ${SCHEME_CAPS.maxChars} limit`)
-  }
   return raw.map((entry) => normalizeLink(entry as Record<string, unknown>))
 }
 
@@ -450,6 +460,9 @@ export function encodeShareFile(links: ProviderShareLink[]): string {
 
 /** Parses the contents of a `.9routerx.json` file. */
 export function decodeShareFile(text: string): ProviderShareLink[] {
+  if (text.length > SHARE_FILE_MAX_CHARS) {
+    throw new Error(`share file: ${text.length} characters, over the ${SHARE_FILE_MAX_CHARS} limit`)
+  }
   let parsed: unknown
   try {
     parsed = JSON.parse(text)

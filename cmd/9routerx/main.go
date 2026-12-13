@@ -327,6 +327,10 @@ func runServer(cCtx *cli.Context) error {
 		} else {
 			log.Printf("[config] warning: cannot open LOG_FILE=%s, using stderr: %v", logPath, err)
 		}
+	} else if daemon.IsBackgroundProcess() {
+		// stderr is the background run log: bound it while this process writes
+		// to it, not only at the next start.
+		log.SetOutput(daemon.NewRunLogWriter(os.Stderr))
 	}
 
 	// Refuse misconfiguration before anything boots. Inside the fx graph these

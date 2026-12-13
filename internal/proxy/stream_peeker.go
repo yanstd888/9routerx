@@ -218,7 +218,14 @@ func (p *StreamContentPeeker) Write(b []byte) (int, error) {
 	if text, suspect := chunkNeedsBannerCheck(b); suspect {
 		// A complete frame whose whole text is still banner-shaped (or a
 		// prefix of a lead-in): hold so the next frame can either complete
-		// the banner or outgrow it.
+		// the banner or outgrow it. The hold is bounded like every other one:
+		// past the budget the frame is relayed rather than buffered.
+		if p.buf.Len()+len(b) >= bannerHoldLimit {
+			p.sawContent = true
+			p.buf.Write(b)
+			p.commitLocked()
+			return len(b), nil
+		}
 		p.heldContent = true
 		p.bannerText = text
 		p.buf.Write(b)
@@ -291,10 +298,19 @@ func (p *StreamContentPeeker) writeHeld(b []byte) (int, error) {
 	switch {
 	case text != "" && IsBannerSuspect(text):
 		// The complete text is still banner-shaped (or a prefix of a lead-in):
-		// hold the completed frames and wait for the next one.
-		p.heldContent = true
-		p.bannerText = text
+		// hold the completed frames and wait for the next one, within the same
+		// budget the incomplete-frame path uses.
+		if len(chunk) < bannerHoldLimit {
+			p.heldContent = true
+			p.bannerText = text
+			p.buf.Write(chunk)
+			return len(b), nil
+		}
+		// The budget is spent: relay rather than buffer an unbounded stream.
+		p.heldContent = false
+		p.sawContent = true
 		p.buf.Write(chunk)
+		p.commitLocked()
 		return len(b), nil
 	case text == "" && !HasSSEContent(chunk):
 		// Zero-content turn: the held bytes carried no prose and no

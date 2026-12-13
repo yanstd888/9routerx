@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -121,5 +122,29 @@ func TestStreamContentPeeker_ReasoningContentCommits(t *testing.T) {
 				t.Fatalf("expected stream not to commit, but got recorder body: %s", rec.Body.String())
 			}
 		})
+	}
+}
+
+// TestStreamContentPeeker_BannerHoldIsBounded pins the hold budget on the
+// banner-suspect paths: a complete banner-shaped frame was buffered with no
+// limit, so a peer that keeps the text banner-shaped could grow the buffer
+// without bound.
+func TestStreamContentPeeker_BannerHoldIsBounded(t *testing.T) {
+	rec := httptest.NewRecorder()
+	peeker := NewStreamContentPeeker(rec)
+
+	if _, err := peeker.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"quota exceeded\"}}]}\n\n")); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	padded := "data: {\"choices\":[{\"delta\":{\"content\":\" \"}}],\"pad\":\"" + strings.Repeat("x", 32<<10) + "\"}\n\n"
+	peak := 0
+	for i := range 100 {
+		if _, err := peeker.Write([]byte(padded)); err != nil {
+			t.Fatalf("write %d: %v", i, err)
+		}
+		peak = max(peak, peeker.buf.Len())
+	}
+	if peak > bannerHoldLimit {
+		t.Fatalf("held buffer peaked at %d bytes, past the %d budget", peak, bannerHoldLimit)
 	}
 }

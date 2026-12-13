@@ -234,8 +234,8 @@ func fetchDiscovery(issuerURL string) (*discoveryDocument, error) {
 		return nil, fmt.Errorf("Failed to load OIDC discovery document from %s", discoveryURL)
 	}
 	var doc discoveryDocument
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
+	raw := mustRead(resp)
+	if raw == nil {
 		return nil, fmt.Errorf("Failed to read OIDC discovery document from %s", discoveryURL)
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
@@ -420,10 +420,18 @@ func decodeJSONBody(r *http.Request, dst any) {
 	_ = json.Unmarshal(body, dst)
 }
 
-// mustRead returns the raw response body bytes, empty on failure.
+// maxOIDCResponseBytes caps a discovery or token response. Both are small JSON
+// documents, and the client timeout bounds time, not bytes, so a remote
+// endpoint must not be able to make the daemon buffer an unbounded body.
+const maxOIDCResponseBytes = 1 << 20
+
+// mustRead returns the raw response body bytes, or nil on failure or when the
+// body exceeds maxOIDCResponseBytes. The extra byte read is what tells an
+// oversized document apart from one that fits exactly, so it is rejected
+// rather than decoded truncated.
 func mustRead(resp *http.Response) []byte {
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxOIDCResponseBytes+1))
+	if err != nil || int64(len(body)) > maxOIDCResponseBytes {
 		return nil
 	}
 	return body

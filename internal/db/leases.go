@@ -2,6 +2,7 @@
 package db
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"fmt"
@@ -170,6 +171,23 @@ func (r *Repo) ReleaseLease(scope, key, value string) error {
 		return fmt.Errorf("release lease %s/%s: %w", scope, key, err)
 	}
 	return nil
+}
+
+// PruneExpiredLeases deletes lease rows whose expiry has passed. ReadLease
+// already treats them as absent, but nothing removed them: a client-chosen
+// session id left one permanent row each in the gateway database.
+func (r *Repo) PruneExpiredLeases(ctx context.Context) (int64, error) {
+	if r == nil || r.db == nil {
+		return 0, fmt.Errorf("leases: prune: nil repo")
+	}
+	res, err := r.db.ExecContext(ctx,
+		`DELETE FROM upstream_leases WHERE expires_at <= ?`,
+		time.Now().UTC().Format(time.RFC3339),
+	)
+	if err != nil {
+		return 0, fmt.Errorf("prune expired leases: %w", err)
+	}
+	return res.RowsAffected()
 }
 
 // LeaseKey hashes secret-derived identity into a non-sensitive lookup key.

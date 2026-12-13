@@ -115,6 +115,16 @@ func TestServer_ConnectionLimitsAreEnforced(t *testing.T) {
 		t.Errorf("MaxHeaderBytes = %v, want at most 4 MiB", srv.MaxHeaderBytes)
 	}
 
+	// ReadHeaderTimeout only covers the headers, and IdleTimeout does not
+	// apply while a request is in flight: without ReadTimeout a client can
+	// send the body one byte at a time and hold the goroutine and descriptor
+	// forever. It must still leave room for the 128MB media uploads.
+	if srv.ReadTimeout == 0 {
+		t.Error("ReadTimeout is 0: a client can hold a request body open forever")
+	} else if srv.ReadTimeout < time.Minute {
+		t.Errorf("ReadTimeout = %v, want at least 1m for large media uploads", srv.ReadTimeout)
+	}
+
 	// The gateway streams: SSE bodies from internal/proxy/sse_*,
 	// usage_stream, consolelog, and the Gemini Live WebSocket. A write
 	// deadline would sever all of them mid-response, so it must stay unset.

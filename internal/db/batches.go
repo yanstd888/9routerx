@@ -126,10 +126,14 @@ func (r *Repo) ListBatches(ctx context.Context, filter BatchFilter) ([]*Batch, e
 
 	query += " ORDER BY created_at DESC"
 
-	if filter.Limit > 0 {
-		query += " LIMIT ?"
-		args = append(args, filter.Limit)
+	// The page size is a query parameter: clamp it like ListAuditLogs so one
+	// request cannot materialise the whole table in memory.
+	limit := filter.Limit
+	if limit <= 0 || limit > 1000 {
+		limit = 100
 	}
+	query += " LIMIT ?"
+	args = append(args, limit)
 
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {

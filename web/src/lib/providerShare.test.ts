@@ -12,6 +12,8 @@ import {
   parseKeysBlock,
   parseProviderShareHash,
   parseShareInput,
+  SCHEME_CAPS,
+  SET_CAPS,
   SHARE_LINK_TIERS,
   shareLinkTier,
 } from './providerShare'
@@ -371,5 +373,46 @@ describe('parseShareInput — the unified entry point', () => {
 
   it('throws for a malformed scheme token rather than returning null', () => {
     expect(() => parseShareInput('9routerx://garbage!!')).toThrow()
+  })
+})
+
+describe('decode caps run before the decode work', () => {
+  // The caps were checked after base64-decoding and JSON-parsing the whole
+  // payload, so an oversized token still cost the full decode. atob is
+  // counted to pin the order, not the timing.
+  function countAtob(run: () => void): number {
+    const original = globalThis.atob
+    let calls = 0
+    globalThis.atob = (s: string) => {
+      calls++
+      return original(s)
+    }
+    try {
+      run()
+    } finally {
+      globalThis.atob = original
+    }
+    return calls
+  }
+
+  it('rejects an oversized set= payload before base64-decoding it', () => {
+    let calls = 0
+    expect(() => {
+      calls = countAtob(() => decodeSetPayload('A'.repeat(SET_CAPS.maxChars + 4)))
+    }).toThrow(/4000/)
+    expect(calls).toBe(0)
+  })
+
+  it('rejects an oversized scheme token before base64-decoding it', () => {
+    let calls = 0
+    expect(() => {
+      calls = countAtob(() => decodeScheme('9routerx://' + 'A'.repeat(SCHEME_CAPS.maxChars + 4)))
+    }).toThrow(/4000/)
+    expect(calls).toBe(0)
+  })
+
+  it('rejects an oversized file before parsing it', () => {
+    const text = JSON.stringify({ version: 1, links: [baseLink] }).padEnd((1 << 20) + 1, ' ')
+    expect(() => decodeShareFile(text)).toThrow()
   })
 })

@@ -110,6 +110,10 @@ func (s *Server) streamMessage(w http.ResponseWriter, r *http.Request, id json.R
 
 	task := s.tasks.Create(p.Skill)
 	s.tasks.Transition(task.ID, StateWorking)
+	// A client that disconnects mid-stream must not leave the task working
+	// forever: the sweep only drops terminal tasks. Cancel is a no-op once the
+	// task completed or failed.
+	defer s.tasks.Cancel(task.ID)
 	working, _ := s.tasks.Get(task.ID)
 	if !send(map[string]any{
 		"jsonrpc": "2.0",

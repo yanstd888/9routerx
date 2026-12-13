@@ -45,6 +45,21 @@ func getHandler(host string) func(http.ResponseWriter, *http.Request, []byte) {
 // exhaust memory with an unbounded upload.
 const maxBodyBounds = 10 << 20 // 10 MiB
 
+const (
+	// maxConnections bounds in-flight intercepted connections: each one is a
+	// goroutine, a socket and up to maxBodyBounds of body memory, and any local
+	// process can open them.
+	maxConnections = 64
+	// tlsHandshakeTimeout bounds a connection before the TLS handshake has
+	// completed; a peer that connects and sends nothing would otherwise pin
+	// the goroutine and socket forever.
+	tlsHandshakeTimeout = 10 * time.Second
+	// requestReadTimeout bounds reading the request headers and then the body:
+	// IdleTimeout does not apply to an in-flight request, so a peer that
+	// trickles bytes after the handshake would otherwise hold it indefinitely.
+	requestReadTimeout = 30 * time.Second
+)
+
 // Server is the MITM TLS proxy server.
 type Server struct {
 	baseDir  string
@@ -131,6 +146,12 @@ func (s *Server) acceptLoop() {
 		}
 		s.conns.Add(1)
 		s.mu.Lock()
+		if len(s.active) >= maxConnections {
+			s.mu.Unlock()
+			s.conns.Done()
+			_ = conn.Close()
+			continue
+		}
 		s.active[conn] = struct{}{}
 		s.mu.Unlock()
 		go func() {
@@ -159,21 +180,23 @@ func (s *Server) handleConn(conn net.Conn) {
 	if !ok {
 		return
 	}
+	// The handshake is bounded too: a peer that connects and sends nothing
+	// must not pin this goroutine and socket forever.
+	_ = conn.SetDeadline(time.Now().Add(tlsHandshakeTimeout))
 	if err := tlsConn.Handshake(); err != nil {
 		return
 	}
+	// Only reads are bounded from here: a handler may stream its response.
+	_ = conn.SetWriteDeadline(time.Time{})
 
 	// D2-FA-2: set a read deadline to prevent slow-loris-style connection
 	// exhaustion. Without this, a peer that negotiates SNI then sends an
 	// incomplete body holds one goroutine+socket indefinitely.
-	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+	_ = conn.SetReadDeadline(time.Now().Add(requestReadTimeout))
 	req, err := http.ReadRequest(bufio.NewReader(tlsConn))
 	if err != nil {
 		return
 	}
-	// Clear the read deadline once the request headers are parsed.
-	_ = conn.SetReadDeadline(time.Time{})
-
 
 	host := req.Host
 	if host == "" {
@@ -185,6 +208,9 @@ func (s *Server) handleConn(conn net.Conn) {
 		return
 	}
 
+	// The body is read after the headers, so it gets its own budget: clearing
+	// the deadline here is what let a trickling peer hold the connection.
+	_ = conn.SetReadDeadline(time.Now().Add(requestReadTimeout))
 	body, err := io.ReadAll(io.LimitReader(req.Body, maxBodyBounds+1))
 	if err != nil {
 		return

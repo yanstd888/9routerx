@@ -10,7 +10,7 @@
   // is untrusted input, so the review-and-confirm surface must not be skipped.
   import Modal from '../../lib/ui/Modal.svelte'
   import Button from '../../lib/ui/Button.svelte'
-  import { parseShareInput, SHARE_SCHEME, type ProviderShareLink } from '../../lib/providerShare'
+  import { parseShareInput, SHARE_FILE_MAX_CHARS, SHARE_SCHEME, type ProviderShareLink } from '../../lib/providerShare'
 
   interface Props {
     isOpen: boolean
@@ -64,6 +64,12 @@
   async function readFile(file: File) {
     fileError = ''
     parseError = ''
+    if (file.size > SHARE_FILE_MAX_CHARS) {
+      // The file is read whole before it is parsed, so its size is refused
+      // first rather than after the memory has been spent.
+      fileError = `${file.name} is too large to import. A share file is at most ${SHARE_FILE_MAX_CHARS} bytes.`
+      return
+    }
     try {
       const text = await file.text()
       let links: ProviderShareLink[] | null

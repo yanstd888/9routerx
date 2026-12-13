@@ -2,6 +2,7 @@
 package reversiblerecall
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -79,5 +80,60 @@ func TestStore_DeterministicIDsForSameContent(t *testing.T) {
 	id2, _ := s.Store(original)
 	if id1 != id2 {
 		t.Fatalf("same content stored to ids %q and %q, want deterministic ids", id1, id2)
+	}
+}
+
+// TestStore_SweepsExpiredEntries pins that a lapsed payload leaves the map on
+// the next store. Recall is the only other delete, and production never calls
+// it, so without the sweep every parked payload stayed resident until restart.
+func TestStore_SweepsExpiredEntries(t *testing.T) {
+	s := NewStore(10 * time.Millisecond)
+	for i := range 100 {
+		s.Store(strings.Repeat("x", 100) + strconv.Itoa(i))
+	}
+	time.Sleep(30 * time.Millisecond)
+	s.Store("fresh")
+
+	s.mu.RLock()
+	n := len(s.items)
+	s.mu.RUnlock()
+	if n > 1 {
+		t.Fatalf("store kept %d entries after the TTL; expired payloads must be swept", n)
+	}
+}
+
+// TestStore_CapsRetainedEntries pins the entry cap: the TTL alone lets a
+// long-lived process hold every distinct payload until the sweep happens.
+func TestStore_CapsRetainedEntries(t *testing.T) {
+	s := NewStore(time.Hour)
+	for i := range 5000 {
+		s.Store(strconv.Itoa(i) + strings.Repeat("x", 100))
+	}
+
+	s.mu.RLock()
+	n := len(s.items)
+	s.mu.RUnlock()
+	if n > 1024 {
+		t.Fatalf("store kept %d entries; it must cap them", n)
+	}
+}
+
+// TestStore_CapsRetainedBytes pins the byte cap: a count cap alone still lets
+// entries of megabytes each add up.
+func TestStore_CapsRetainedBytes(t *testing.T) {
+	s := NewStore(time.Hour)
+	payload := strings.Repeat("y", 1<<20)
+	for i := range 70 {
+		s.Store(strconv.Itoa(i) + payload)
+	}
+
+	s.mu.RLock()
+	total := 0
+	for _, e := range s.items {
+		total += len(e.body)
+	}
+	s.mu.RUnlock()
+	if total > 64<<20 {
+		t.Fatalf("store retained %d bytes; it must cap them", total)
 	}
 }

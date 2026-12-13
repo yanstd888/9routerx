@@ -486,3 +486,73 @@ func TestHandleFreebuffPoll_UserWithoutToken_StaysPending(t *testing.T) {
 		t.Errorf("expected no connectionId, got %v", res["connectionId"])
 	}
 }
+
+// TestHandleFreebuffInitiate_CapsPendingSessions pins the bound on the pending
+// device-flow map: an initiate that is never polled used to stay forever, so
+// repeated calls grew daemon memory without limit.
+func TestHandleFreebuffInitiate_CapsPendingSessions(t *testing.T) {
+	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer mockServer.Close()
+
+	oldURL := freebuffAuthBaseURL
+	freebuffAuthBaseURL = mockServer.URL
+	defer func() { freebuffAuthBaseURL = oldURL }()
+
+	// Clear sessions left by earlier tests so the cap is measured from zero.
+	clear := func() {
+		freebuffPendingSessions.Range(func(key, _ any) bool {
+			freebuffPendingSessions.Delete(key)
+			return true
+		})
+	}
+	clear()
+	defer clear()
+
+	handler := NewOAuthHandler(nil)
+	initiate := func() int {
+		req := httptest.NewRequest(http.MethodPost, "/api/oauth/freebuff/initiate", strings.NewReader("{}"))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler.HandleFreebuffInitiate(rec, req)
+		return rec.Code
+	}
+
+	for i := range 64 {
+		if code := initiate(); code != http.StatusOK {
+			t.Fatalf("initiate %d: expected 200, got %d", i, code)
+		}
+	}
+	if code := initiate(); code != http.StatusTooManyRequests {
+		t.Fatalf("initiate past the cap: expected 429, got %d", code)
+	}
+}
+
+// TestHandleFreebuffPoll_RejectsOversizedUpstreamBody pins the size bound on
+// the upstream status response: the body is read into memory before anything
+// judges it, and only the endpoint's timeout bounds the read.
+func TestHandleFreebuffPoll_RejectsOversizedUpstreamBody(t *testing.T) {
+	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"pending"}`))
+		_, _ = w.Write([]byte(strings.Repeat(" ", 2<<20)))
+	}))
+	defer mockServer.Close()
+
+	oldURL := freebuffAuthBaseURL
+	freebuffAuthBaseURL = mockServer.URL
+	defer func() { freebuffAuthBaseURL = oldURL }()
+
+	handler := NewOAuthHandler(nil)
+	req := httptest.NewRequest(http.MethodPost, "/api/oauth/freebuff/poll", strings.NewReader(`{"fingerprintId":"fp-1","fingerprintHash":"hash-1"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+
+	handler.HandleFreebuffPoll(rec, req)
+
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502 for an oversized upstream body, got %d: %s", rec.Code, rec.Body.String())
+	}
+}

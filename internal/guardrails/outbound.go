@@ -4,6 +4,7 @@ package guardrails
 import (
 	"bytes"
 	json "encoding/json/v2"
+	"fmt"
 	"net/http"
 	"strings"
 )
@@ -17,6 +18,17 @@ import (
 // longer is not one entity, and keeping more would mean re-scanning an
 // ever-growing buffer on every chunk.
 const scanWindowChars = 512
+
+// maxHeldBytes caps the raw bytes of the held window. The window only needs the
+// last scanWindowChars of model text, so a megabyte is far past anything a real
+// value spans; past it the window is flushed rather than growing with every
+// frame a peer sends.
+const maxHeldBytes = 1 << 20
+
+// maxEventBytes caps one SSE event accumulated before its terminator arrives.
+// It matches the inbound body cap: a streamed delta is far smaller, and a peer
+// that never terminates an event must not grow this buffer without bound.
+const maxEventBytes = maxScanBody
 
 // BlockedMessage is what the client is told when a response is cut by a
 // policy. It names no detector and no matched value: a message that said what
@@ -102,6 +114,9 @@ type Outbound struct {
 	// written as one window, so a value spanning several of them is redacted
 	// once, as a single value.
 	heldFrames []pendingFrame
+	// heldBytes is the raw byte size of heldFrames, so the cap is checked in
+	// constant time on every event instead of walking the window.
+	heldBytes int
 	// frame accumulates raw bytes until a complete event is available.
 	frame bytes.Buffer
 	// blocked latches once a block action fires: the stream is cut and no
@@ -149,6 +164,9 @@ func (o *Outbound) Write(p []byte) (int, error) {
 		if err := o.handleEvent(event); err != nil {
 			return len(p), err
 		}
+	}
+	if o.frame.Len() > maxEventBytes {
+		return len(p), fmt.Errorf("guardrails: partial SSE event exceeds %d bytes", maxEventBytes)
 	}
 	return len(p), nil
 }
@@ -211,7 +229,20 @@ func (o *Outbound) handleEvent(event []byte) error {
 		return o.block(decision)
 	}
 
-	o.heldFrames = append(o.heldFrames, frame)
+	// A zero-text frame is never masked and only has to keep its order, so a
+	// run of them is kept as one entry: a peer cannot grow the window by one
+	// frame per keep-alive.
+	if n := len(o.heldFrames); frame.text == "" && n > 0 && o.heldFrames[n-1].text == "" {
+		o.heldFrames[n-1].raw = append(o.heldFrames[n-1].raw, frame.raw...)
+	} else {
+		o.heldFrames = append(o.heldFrames, frame)
+	}
+	o.heldBytes += len(frame.raw)
+	if o.heldBytes > maxHeldBytes {
+		// Past the cap the window is written out rather than grown further:
+		// the value it exists to catch is hundreds of chars, not a megabyte.
+		return o.release(true)
+	}
 	return o.release(false)
 }
 
@@ -235,6 +266,10 @@ func (o *Outbound) release(final bool) error {
 		return err
 	}
 	o.heldFrames = append([]pendingFrame(nil), o.heldFrames[len(o.heldFrames)-keep:]...)
+	o.heldBytes = 0
+	for _, f := range o.heldFrames {
+		o.heldBytes += len(f.raw)
+	}
 	return nil
 }
 

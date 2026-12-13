@@ -4,6 +4,7 @@ package mitm
 import (
 	"fmt"
 	"net"
+	"os"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -52,17 +53,45 @@ func AddHostsEntries() error {
 	return c.Run()
 }
 
-// RemoveHostsEntries removes /etc/hosts entries added by 9router.
+// RemoveHostsEntries removes the /etc/hosts block AddHostsEntries appended.
+//
+// The block is filtered in Go rather than with a sed pattern: matching the
+// start marker alone deleted only its own line, so every domain redirect
+// survived "mitm disable", and the macOS in-place sed variant differs from
+// GNU's. The file is rewritten whole through tee, the same sudo path Add uses.
 func RemoveHostsEntries() error {
 	if runtime.GOOS == "windows" {
 		return fmt.Errorf("Windows MITM not yet supported")
 	}
-	args := []string{"sed", "-i", "-e", "/# 9router-mitm/d"}
-	if runtime.GOOS == "darwin" {
-		args = []string{"sed", "-i", "", "-e", "/# 9router-mitm/d"}
+	raw, err := os.ReadFile("/etc/hosts")
+	if err != nil {
+		return err
 	}
-	args = append(args, "/etc/hosts")
-	return exec.Command("sudo", args...).Run()
+	c := exec.Command("sudo", "tee", "/etc/hosts")
+	c.Stdin = strings.NewReader(removeHostsBlock(string(raw)))
+	return c.Run()
+}
+
+// removeHostsBlock drops everything from the start marker through the end
+// marker, keeping every other line byte for byte.
+func removeHostsBlock(content string) string {
+	lines := strings.Split(content, "\n")
+	kept := lines[:0]
+	inBlock := false
+	for _, line := range lines {
+		switch strings.TrimSpace(line) {
+		case "# 9router-mitm":
+			inBlock = true
+			continue
+		case "# end 9router-mitm":
+			inBlock = false
+			continue
+		}
+		if !inBlock {
+			kept = append(kept, line)
+		}
+	}
+	return strings.Join(kept, "\n")
 }
 
 // CheckDNSStatus verifies that all domains resolve to 127.0.0.1.

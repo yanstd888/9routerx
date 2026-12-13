@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -203,4 +204,19 @@ func TestFormatCertificate_AcceptsRawBase64(t *testing.T) {
 func toJSONString(s string) string {
 	replacer := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`, "\t", `\t`)
 	return `"` + replacer.Replace(s) + `"`
+}
+
+// TestMustReadCapsTheBody pins the bound on discovery and token responses: a
+// remote endpoint controls these bytes, and the 15s timeout bounds time, not
+// size. An oversized document is rejected, not returned in full.
+func TestMustReadCapsTheBody(t *testing.T) {
+	const cap = 1 << 20
+	resp := &http.Response{Body: io.NopCloser(strings.NewReader(strings.Repeat("x", 2*cap)))}
+	if body := mustRead(resp); len(body) > cap {
+		t.Fatalf("mustRead returned %d bytes for a %d byte response; the body must be capped", len(body), 2*cap)
+	}
+	small := &http.Response{Body: io.NopCloser(strings.NewReader("ok"))}
+	if got := string(mustRead(small)); got != "ok" {
+		t.Fatalf("mustRead() = %q, want the whole small body", got)
+	}
 }

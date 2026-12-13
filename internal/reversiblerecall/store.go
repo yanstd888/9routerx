@@ -31,7 +31,17 @@ type Store struct {
 	mu    sync.RWMutex
 	ttl   time.Duration
 	items map[string]entry
+	bytes int
 }
+
+// maxEntries and maxBytes bound what one store keeps. Entries lapse after the
+// TTL, but a lapsed entry is only removed when something sweeps it, and the
+// gateway's shared store lives as long as the process: without a cap it would
+// hold every parked payload until restart.
+const (
+	maxEntries = 1024
+	maxBytes   = 64 << 20
+)
 
 // NewStore returns a Store whose entries lapse after ttl.
 func NewStore(ttl time.Duration) *Store {
@@ -74,9 +84,44 @@ func (s *Store) Store(body string) (id, marker string) {
 	id = idFor(body)
 	now := time.Now()
 	s.mu.Lock()
+	s.makeRoomLocked(now, len(body))
+	if old, ok := s.items[id]; ok {
+		s.bytes -= len(old.body)
+	}
 	s.items[id] = entry{body: body, expiresAt: now.Add(s.ttl)}
+	s.bytes += len(body)
 	s.mu.Unlock()
 	return id, Marker(id)
+}
+
+// makeRoomLocked drops expired entries and, when the store is still at a cap,
+// the entries closest to expiry, so one payload of size incoming fits. A
+// single payload larger than maxBytes is still stored: refusing it would
+// silently lose content the caller already replaced with a marker.
+// Caller holds the lock.
+func (s *Store) makeRoomLocked(now time.Time, incoming int) {
+	// A store call parks megabytes, so an O(entries) sweep is negligible and
+	// keeps lapsed payloads from lingering until the cap forces them out.
+	for id, e := range s.items {
+		if now.After(e.expiresAt) {
+			delete(s.items, id)
+			s.bytes -= len(e.body)
+		}
+	}
+	for len(s.items) >= maxEntries || s.bytes+incoming > maxBytes {
+		var oldestID string
+		var oldest time.Time
+		for id, e := range s.items {
+			if oldestID == "" || e.expiresAt.Before(oldest) {
+				oldestID, oldest = id, e.expiresAt
+			}
+		}
+		if oldestID == "" {
+			return
+		}
+		s.bytes -= len(s.items[oldestID].body)
+		delete(s.items, oldestID)
+	}
 }
 
 // Marker renders the compact prompt token for an id.
@@ -99,7 +144,10 @@ func (s *Store) Recall(id string) (string, bool) {
 		// Lazily evict so the store does not grow without bound on long-lived
 		// processes.
 		s.mu.Lock()
-		delete(s.items, id)
+		if cur, ok := s.items[id]; ok {
+			s.bytes -= len(cur.body)
+			delete(s.items, id)
+		}
 		s.mu.Unlock()
 		return "", false
 	}

@@ -2,6 +2,7 @@
 package db
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -119,6 +120,28 @@ func TestLeaseKey_HidesSecrets(t *testing.T) {
 	}
 	if LeaseKey("other", "model-x") == k {
 		t.Fatalf("key must differ per token")
+	}
+}
+
+// TestRetentionPassPrunesExpiredLeases pins that an expired lease row is
+// removed by the retention pass. ReadLease treats it as absent, but nothing
+// deleted it, so one row per client-chosen session id stayed forever.
+func TestRetentionPassPrunesExpiredLeases(t *testing.T) {
+	repo := retentionTestRepo(t)
+	if err := EnsureUpstreamLeases(repo.RawDB()); err != nil {
+		t.Fatalf("EnsureUpstreamLeases: %v", err)
+	}
+	if err := repo.UpsertLease("session", "expired", "v", -time.Minute); err != nil {
+		t.Fatalf("UpsertLease expired: %v", err)
+	}
+	if err := repo.UpsertLease("session", "live", "v", time.Hour); err != nil {
+		t.Fatalf("UpsertLease live: %v", err)
+	}
+
+	runRetentionPass(context.Background(), repo, time.Hour)
+
+	if got := countRows(t, repo, "upstream_leases"); got != 1 {
+		t.Fatalf("upstream_leases rows = %d after a retention pass, want 1: the expired lease must be pruned and the live one kept", got)
 	}
 }
 

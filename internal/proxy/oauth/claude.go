@@ -6,7 +6,6 @@ import (
 	"context"
 	json "encoding/json/v2"
 	"fmt"
-	"io"
 	"net/http"
 
 	"9routerx/proxy/internal/providers"
@@ -46,7 +45,7 @@ func refreshClaude(ctx context.Context, p *Params) (*TokenResult, error) {
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := readTokenBody(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("claude read response: %w", err)
 	}

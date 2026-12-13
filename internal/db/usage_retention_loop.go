@@ -106,6 +106,7 @@ func runRetentionPass(ctx context.Context, repo *Repo, defaultRetention time.Dur
 
 	pruned := pruneRequestDetailRows(passCtx, ctx, repo, retention, maxRows)
 	pruned = pruneUsageLedgerRows(passCtx, ctx, repo, ledgerDays) || pruned
+	pruned = pruneExpiredLeases(passCtx, ctx, repo) || pruned
 	if !pruned {
 		return
 	}
@@ -167,4 +168,22 @@ func pruneUsageLedgerRows(passCtx, ctx context.Context, repo *Repo, days int) bo
 	log.Printf("[RETENTION] pruned %d usageHistory rows before %s (%d tokens carried into per-key budgets)",
 		result.Rows, cutoff, result.CarriedTokens)
 	return result.Rows > 0
+}
+
+// pruneExpiredLeases drops lease rows past their expiry. They are already
+// invisible to readers, so the only reason to delete them is disk: one row per
+// client-chosen session id would otherwise stay forever.
+func pruneExpiredLeases(passCtx, ctx context.Context, repo *Repo) bool {
+	removed, err := repo.PruneExpiredLeases(passCtx)
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Printf("[RETENTION] lease prune failed: %v", err)
+		}
+		return false
+	}
+	if removed == 0 {
+		return false
+	}
+	log.Printf("[RETENTION] pruned %d expired upstream_leases rows", removed)
+	return true
 }

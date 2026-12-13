@@ -4,8 +4,11 @@ package oauth
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 
 	"9routerx/proxy/internal/providers"
@@ -69,5 +72,38 @@ func TestStandardRefresher_TruncatesEchoedGrant(t *testing.T) {
 	}
 	if len(refreshErr.Body) > 200 {
 		t.Errorf("body length = %d, want it truncated to 200", len(refreshErr.Body))
+	}
+}
+
+// oversizedRoundTripper answers every refresh request with a valid token JSON
+// object followed by padding past any sane cap.
+type oversizedRoundTripper struct{}
+
+func (oversizedRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
+	body := `{"access_token":"at"}` + strings.Repeat(" ", 2<<20)
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+// TestTokenRefreshersRejectOversizedResponses pins the size bound on every
+// token-endpoint read. The endpoint is untrusted for its body, and a truncated
+// read that still parses would be accepted as a token.
+func TestTokenRefreshersRejectOversizedResponses(t *testing.T) {
+	client := &http.Client{Transport: oversizedRoundTripper{}}
+	tests := []struct {
+		name    string
+		refresh func(context.Context, *Params) (*TokenResult, error)
+	}{
+		{"standard form refresh", func(ctx context.Context, p *Params) (*TokenResult, error) {
+			return doFormRefresh(ctx, p.Client, "https://token.invalid", url.Values{"a": {"b"}})
+		}},
+		{"claude", refreshClaude},
+		{"xai", refreshXAI},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := tt.refresh(context.Background(), &Params{Client: client, RefreshToken: "rt"}); err == nil {
+				t.Fatal("an oversized token response was accepted")
+			}
+		})
 	}
 }

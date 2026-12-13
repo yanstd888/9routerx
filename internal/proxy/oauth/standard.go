@@ -38,6 +38,24 @@ func truncateBody(b []byte) string {
 	return string(b)
 }
 
+// maxTokenBodyBytes caps a token endpoint response. The body is a small JSON
+// document, and the endpoint is untrusted for it, so a peer streaming more is
+// rejected rather than buffered.
+const maxTokenBodyBytes = 1 << 20
+
+// readTokenBody reads at most maxTokenBodyBytes, rejecting an oversized body
+// instead of decoding a truncated one.
+func readTokenBody(body io.Reader) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(body, maxTokenBodyBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxTokenBodyBytes {
+		return nil, fmt.Errorf("response body exceeds %d bytes", maxTokenBodyBytes)
+	}
+	return raw, nil
+}
+
 // doFormRefresh performs a standard form-urlencoded POST to a token endpoint
 // and returns the parsed TokenResult.
 func doFormRefresh(ctx context.Context, client *http.Client, tokenURL string, vals url.Values) (*TokenResult, error) {
@@ -54,7 +72,7 @@ func doFormRefresh(ctx context.Context, client *http.Client, tokenURL string, va
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := readTokenBody(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("read response: %w", err)
 	}

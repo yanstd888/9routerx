@@ -130,6 +130,41 @@ func TestOutboundMasksAcrossManyFrames(t *testing.T) {
 	}
 }
 
+// TestOutboundZeroTextFramesDoNotGrowTheWindow pins the bound on the held
+// window: keep-alives, empty deltas and usage-only chunks carry no text, so a
+// peer can send them forever. They must not accumulate one held frame each,
+// and they must still reach the client in order.
+func TestOutboundZeroTextFramesDoNotGrowTheWindow(t *testing.T) {
+	rec := httptest.NewRecorder()
+	out := NewOutboundFor(rec, NewEngine([]string{"pii"}, ActionMask), nil, FormatOpenAI)
+
+	const frames = 5000
+	keepAlive := ": keep-alive\n\n"
+	for range frames {
+		if _, err := out.Write([]byte(keepAlive)); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+	}
+	if held := len(out.heldFrames); held > 10 {
+		t.Fatalf("held frames = %d after %d zero-text frames; the window must be bounded", held, frames)
+	}
+	out.Close()
+	if got, want := rec.Body.String(), strings.Repeat(keepAlive, frames); got != want {
+		t.Fatalf("relayed %d bytes, want %d: zero-text frames must still reach the client", len(got), len(want))
+	}
+}
+
+// TestOutboundCapsThePartialEventBuffer pins that an event which never
+// terminates cannot grow the accumulation buffer without bound.
+func TestOutboundCapsThePartialEventBuffer(t *testing.T) {
+	rec := httptest.NewRecorder()
+	out := NewOutboundFor(rec, NewEngine([]string{"pii"}, ActionMask), nil, FormatOpenAI)
+
+	if _, err := out.Write([]byte("data: " + strings.Repeat("x", maxScanBody))); err == nil {
+		t.Fatalf("a %d byte event without a terminator was accepted; the partial buffer must be capped", maxScanBody)
+	}
+}
+
 // TestOutboundStreamsBeforeClose proves the tap does not buffer the whole
 // answer. A client waiting on tokens must see them arrive while the stream is
 // still open; a tap that only decided at Close would break streaming while

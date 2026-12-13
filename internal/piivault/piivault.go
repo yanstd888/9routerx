@@ -35,6 +35,14 @@ const (
 	maxSessions   = 2048
 	maxPerSession = 256
 
+	// maxSessionIDLen and maxValueLen bound the bytes one client can retain.
+	// The session and entry counts were capped, but the session id is a
+	// client-supplied header and a matched value comes from the request body,
+	// so both need a length limit of their own. No PII entity is anywhere near
+	// maxValueLen: an email, IP, card number, NIK or IBAN is tens of bytes.
+	maxSessionIDLen = 256
+	maxValueLen     = 256
+
 	// tokenPrefix opens every placeholder. The bracketed, namespaced shape is
 	// chosen so a model quoting it back is still an exact byte string the
 	// detokenizer can find, and so it cannot collide with ordinary text.
@@ -92,6 +100,12 @@ func Tokenize(sessionID string, body []byte) ([]byte, bool) {
 	if !armed() || sessionID == "" || len(body) == 0 {
 		return body, false
 	}
+	if len(sessionID) > maxSessionIDLen {
+		// Left untokenized rather than truncated: a cut id would merge two
+		// unrelated sessions and could restore one client's values into
+		// another's stream.
+		return body, false
+	}
 	findings := guardrails.ScanPIIText(string(body))
 	if len(findings) == 0 {
 		return body, false
@@ -112,6 +126,13 @@ func Tokenize(sessionID string, body []byte) ([]byte, bool) {
 			continue
 		}
 		value := string(body[f.Start:f.End])
+		if len(value) > maxValueLen {
+			// Not a real entity: leave it raw rather than keeping the body
+			// resident in the session map.
+			out = append(out, body[last:f.End]...)
+			last = f.End
+			continue
+		}
 		token := tokenFor(f.Entity, value)
 		if orig, seen := entries[token]; !seen {
 			if len(entries) >= maxPerSession {

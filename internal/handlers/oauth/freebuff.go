@@ -27,6 +27,25 @@ import (
 var freebuffAuthBaseURL = "https://freebuff.com"
 var freebuffPendingSessions sync.Map
 
+// maxPendingFreebuffSessions caps the device-flow sessions waiting for a poll,
+// like devinLogin.sessions. Without it an initiate that is never polled leaves
+// its entry behind for the life of the process.
+const maxPendingFreebuffSessions = 64
+
+// sweepFreebuffPending drops expired sessions and reports how many remain.
+func sweepFreebuffPending(nowMs int64) int {
+	pending := 0
+	freebuffPendingSessions.Range(func(key, value any) bool {
+		if exp, ok := value.(int64); ok && exp <= nowMs {
+			freebuffPendingSessions.Delete(key)
+			return true
+		}
+		pending++
+		return true
+	})
+	return pending
+}
+
 // shortHash returns a 12-character hex SHA-256 hash of the input.
 func shortHash(s string) string {
 	h := sha256.Sum256([]byte(s))
@@ -52,7 +71,10 @@ func (h *OAuthHandler) HandleFreebuffInitiate(w http.ResponseWriter, r *http.Req
 		handlerutil.WriteJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-
+	if sweepFreebuffPending(time.Now().UnixMilli()) >= maxPendingFreebuffSessions {
+		handlerutil.WriteJSONError(w, http.StatusTooManyRequests, "too many pending Freebuff authorizations")
+		return
+	}
 	// Generate 16 cryptographically random bytes for the auth code
 	rawBytes := make([]byte, 16)
 	if _, err := rand.Read(rawBytes); err != nil {
@@ -216,9 +238,13 @@ func (h *OAuthHandler) HandleFreebuffPoll(w http.ResponseWriter, r *http.Request
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, "failed to read freebuff status response")
+		return
+	}
+	if len(respBody) > 1<<20 {
+		handlerutil.WriteJSONError(w, http.StatusBadGateway, "freebuff status response too large")
 		return
 	}
 

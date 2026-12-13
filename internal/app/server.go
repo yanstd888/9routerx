@@ -84,6 +84,13 @@ const (
 	// flight. It does not apply while a request is being served, so SSE and
 	// WebSocket streams run to their natural end.
 	serverIdleTimeout = 120 * time.Second
+	// serverReadTimeout caps how long a client may take to send the whole
+	// request, body included. ReadHeaderTimeout covers only the headers and
+	// IdleTimeout does not apply mid-request, so without it a client can
+	// dribble the body and hold a goroutine and descriptor forever. It is
+	// generous because media uploads are 128MB on a link that may be slow, but
+	// it is a bound: a stuck request is reaped in minutes, not never.
+	serverReadTimeout = 10 * time.Minute
 	// serverMaxHeaderBytes states the header limit the gateway intends.
 	// It does not close a hole: net/http falls back to
 	// http.DefaultMaxHeaderBytes (1 MiB) when this is zero, so the enforced
@@ -109,6 +116,7 @@ func ProvideServer(p ServerParams) *http.Server {
 		// SSE stream idle for DefaultStallTimeout (6 minutes), and a write
 		// deadline would sever those streams mid-response.
 		ReadHeaderTimeout: serverReadHeaderTimeout,
+		ReadTimeout:       serverReadTimeout,
 		IdleTimeout:       serverIdleTimeout,
 		MaxHeaderBytes:    serverMaxHeaderBytes,
 	}

@@ -5,7 +5,6 @@ import (
 	"context"
 	json "encoding/json/v2"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -43,7 +42,7 @@ func refreshXAI(ctx context.Context, p *Params) (*TokenResult, error) {
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := readTokenBody(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("xAI read response: %w", err)
 	}
