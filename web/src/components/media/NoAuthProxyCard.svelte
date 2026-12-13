@@ -3,16 +3,16 @@
   import { t } from '../../lib/i18n.svelte'
   import { onMount } from 'svelte'
   import { api } from '../../api/client'
+  import type { createProviderStrategy } from '../../lib/providerStrategyState.svelte'
   import Badge from '../../lib/ui/Badge.svelte'
   import Card from '../../lib/ui/Card.svelte'
 
   interface Props {
-    providerId: string
+    strategy: ReturnType<typeof createProviderStrategy>
   }
 
-  let { providerId }: Props = $props()
+  let { strategy }: Props = $props()
 
-  const NONE_PROXY_POOL_VALUE = '__none__'
   const STRATEGIES = [
     { value: 'none', label: 'None (single pool)' },
     { value: 'round-robin', label: 'Round-robin' },
@@ -20,67 +20,12 @@
   ]
 
   let proxyPools = $state<Array<{ id: string; name: string }>>([])
-  let proxyPoolId = $state(NONE_PROXY_POOL_VALUE)
-  let rotateStrategy = $state('none')
-  let saving = $state(false)
-  let savedFlash = $state(false)
-
   onMount(() => {
-    let cancelled = false
-    Promise.all([
-      api.getProxyPools ? api.getProxyPools() : fetch('/api/proxy-pools?isActive=true').then((r) => r.ok ? r.json() : { proxyPools: [] }),
-      api.getSettings(),
-    ]).then(([poolData, settingsData]) => {
-      if (cancelled) return
-      proxyPools = (poolData as any)?.proxyPools || poolData || []
-      const override = (settingsData?.providerStrategies || {})[providerId] || {}
-      proxyPoolId = override.proxyPoolId || NONE_PROXY_POOL_VALUE
-      rotateStrategy = override.rotateStrategy || 'none'
-    }).catch(() => {})
-
-    return () => { cancelled = true }
+    api.getProxyPools().then((pools) => { proxyPools = pools })
   })
 
-  async function save(poolId: string, strategy: string) {
-    saving = true
-    try {
-      const res = await fetch('/api/settings', { cache: 'no-store' })
-      const data = res.ok ? await res.json() : {}
-      const current = data.providerStrategies || {}
-      const override = { ...(current[providerId] || {}) }
-      if (poolId === NONE_PROXY_POOL_VALUE) delete override.proxyPoolId
-      else override.proxyPoolId = poolId
-      if (strategy === 'none') delete override.rotateStrategy
-      else override.rotateStrategy = strategy
-      const updated = { ...current }
-      if (Object.keys(override).length === 0) delete updated[providerId]
-      else updated[providerId] = override
-      await fetch('/api/settings', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ providerStrategies: updated }),
-      })
-      savedFlash = true
-      setTimeout(() => { savedFlash = false }, 1500)
-    } catch (e) {
-      console.error('Save proxy config error:', e)
-    } finally {
-      saving = false
-    }
-  }
-
-  function handlePoolChange(newPoolId: string) {
-    proxyPoolId = newPoolId
-    save(newPoolId, rotateStrategy)
-  }
-
-  function handleStrategyChange(newStrategy: string) {
-    rotateStrategy = newStrategy
-    save(proxyPoolId, newStrategy)
-  }
-
   let canRotate = $derived(proxyPools.length >= 2)
-  let isRotation = $derived(rotateStrategy !== 'none')
+  let isRotation = $derived(strategy.state.rotation !== 'none')
 </script>
 
 <Card>
@@ -92,7 +37,7 @@
       <p class="text-sm font-medium text-text-main">{t('No authentication required')}</p>
       <p class="text-xs text-text-muted">{t('This provider is ready to use. Optionally route requests through a proxy pool to bypass IP-based limits.')}</p>
     </div>
-    {#if savedFlash}
+    {#if strategy.state.saved}
       <Badge variant="success" size="sm">{t('Saved')}</Badge>
     {/if}
   </div>
@@ -100,13 +45,13 @@
   <div class="flex flex-col gap-1.5 mb-4">
     <label class="text-sm font-medium text-text-main">{t('Proxy Pool')}</label>
     <select
-      value={proxyPoolId}
-      onchange={(e) => handlePoolChange(e.currentTarget.value)}
-      disabled={saving || isRotation}
+      bind:value={strategy.state.pool}
+      onchange={(e) => strategy.changePool(e.currentTarget.value)}
+      disabled={strategy.state.busy || isRotation}
       class="py-2 px-3 text-sm text-text-main bg-white dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-md focus:ring-1 focus:ring-primary/30 focus:border-primary/50 focus:outline-none transition-all disabled:opacity-50"
     >
-      <option value={NONE_PROXY_POOL_VALUE}>{t('None (direct)')}</option>
-      {#each proxyPools as pool}
+      <option value="none">{t('None (direct)')}</option>
+      {#each proxyPools as pool (pool.id)}
         <option value={pool.id}>{pool.name}</option>
       {/each}
     </select>
@@ -118,12 +63,12 @@
   <div class="flex flex-col gap-2">
     <label class="text-sm font-medium text-text-main">{t('Rotation Strategy')}</label>
     <select
-      value={rotateStrategy}
-      onchange={(e) => handleStrategyChange(e.currentTarget.value)}
-      disabled={saving}
+      bind:value={strategy.state.rotation}
+      onchange={(e) => strategy.changeRotation(e.currentTarget.value)}
+      disabled={strategy.state.busy}
       class="py-2 px-3 text-sm text-text-main bg-white dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-md focus:ring-1 focus:ring-primary/30 focus:border-primary/50 focus:outline-none transition-all disabled:opacity-50"
     >
-      {#each STRATEGIES as s}
+      {#each STRATEGIES as s (s.value)}
         <option value={s.value} disabled={s.value !== 'none' && !canRotate}>
           {s.label}
         </option>
@@ -133,7 +78,7 @@
       {#if !canRotate}
         Need at least 2 active proxy pools for rotation.
       {:else if isRotation}
-        {#if rotateStrategy === 'round-robin'}
+        {#if strategy.state.rotation === 'round-robin'}
           Rotating through all {proxyPools.length} active pools in order. State is in-memory (resets on restart).
         {:else}
           Picking a random pool from {proxyPools.length} active pools each request.

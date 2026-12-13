@@ -10,6 +10,7 @@ import (
 	"9routerx/proxy/internal/piivault"
 	"9routerx/proxy/internal/promptcache"
 	"9routerx/proxy/internal/providers"
+	"9routerx/proxy/internal/resilience"
 	"9routerx/proxy/internal/semanticcache"
 	"9routerx/proxy/internal/thinking"
 	"9routerx/proxy/internal/tokensaver"
@@ -319,6 +320,11 @@ func (h *ChatHandler) handleSingleModel(ctx context.Context, w http.ResponseWrit
 	if result != nil {
 		if cw.IsCommitted() {
 			log.Error("chat", "upstream error after headers committed", "error", result)
+			return
+		}
+		if errors.Is(result, resilience.ErrSemaphoreCapacity) {
+			handlerutil.ProbeConnectionRecorderFrom(ctx).MarkBusy()
+			cw.WriteHeader(http.StatusTooManyRequests)
 			return
 		}
 		// Free-tier fallback chain: the provider's own accounts are

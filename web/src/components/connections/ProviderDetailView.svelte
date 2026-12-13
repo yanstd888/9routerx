@@ -31,12 +31,8 @@
     writeCallback,
   } from '../../lib/oauth-handoff'
   import { getModelsByProviderId, PROVIDER_ID_TO_ALIAS } from '../../lib/models'
-  import {
-    DEFAULT_STICKY_LIMIT,
-    isConnectionRoundRobin,
-    stickyLimitOf,
-    withConnectionRotation,
-  } from '../../lib/providerStrategy'
+  import { DEFAULT_STICKY_LIMIT } from '../../lib/providerStrategy'
+  import { createProviderStrategy } from '../../lib/providerStrategyState.svelte'
   import { copyToClipboard } from '../../lib/clipboard'
   import { parseModelIds } from '../../lib/bulk-models'
   import {
@@ -187,11 +183,6 @@
   let isNoAuth = $derived(selectedCatalogItem?.noAuth === true)
   let hasRiskNotice = $derived(providerId === 'antigravity' || Boolean(selectedCatalogItem?.notice?.text?.includes('RISK_NOTICE')))
 
-  // Free provider proxy & rotation state
-  let freeProxyPoolId = $state('none')
-  let freeRotateStrategy = $state<'none' | 'round-robin' | 'random'>('none')
-  let isSavingFreeProxy = $state(false)
-  let savedFreeProxy = $state(false)
   // Quota & Cooldown tracking state
   let connectionQuotas = $state<Record<string, ConnectionUsageResponse>>({})
   let currentTime = $state(Date.now())
@@ -463,9 +454,11 @@
 
   // Settings & Strategies
   let settings = $state<Settings | null>(null)
-  let isRoundRobin = $state(true)
-  let stickyLimit = $state(String(DEFAULT_STICKY_LIMIT))
   let thinkingLevel = $state('auto')
+  const strategy = createProviderStrategy(() => ({ id: providerId, noAuth: isNoAuth }), (data) => {
+    settings = data
+    thinkingLevel = (data as any).providerThinking?.[providerId]?.mode || 'auto'
+  })
 
   // Proxy Pools
   let proxyPools = $state<ProxyPool[]>([])
@@ -907,12 +900,11 @@
     }
   }
 
-  // Load models, settings, proxy pools
+  // Load models and proxy pools independently of the settings controls.
   async function loadData() {
     try {
-      const [modelsData, settingsData, poolsData, aliasesData, capsData] = await Promise.all([
+      const [modelsData, poolsData, aliasesData, capsData] = await Promise.all([
         fetchProviderModelsData(providerId, storageAlias),
-        api.getSettings().catch((): Settings => ({})),
         api.getProxyPools().catch(() => []),
         api.getModelAliases().catch(() => ({ aliases: {} })),
         // The caps endpoint answers for compatible nodes too: a node with
@@ -947,7 +939,6 @@
       customModels = modelsData.customModels
       disabledModelIds = modelsData.disabledModelIds
       modelAliases = aliasesData?.aliases || {}
-      settings = settingsData
       proxyPools = poolsData
       modelCaps = capsMerged
 
@@ -961,19 +952,6 @@
         suggestedModels = []
       }
 
-      const strategy = settingsData?.providerStrategies?.[providerId]
-      const legacy = isNoAuth ? undefined : strategy?.rotateStrategy
-      isRoundRobin = isConnectionRoundRobin(strategy, legacy || settingsData.fallbackStrategy)
-      stickyLimit = String(stickyLimitOf(strategy, settingsData.stickyRoundRobinLimit))
-
-      // Extract Thinking Level
-      const thinking = (settingsData as any)?.providerThinking?.[providerId]
-      thinkingLevel = thinking?.mode || 'auto'
-      // Extract free provider proxy & rotation settings
-      if (strategy && !isSavingFreeProxy) {
-        freeProxyPoolId = strategy.proxyPoolId || 'none'
-        freeRotateStrategy = (strategy.rotateStrategy as 'none' | 'round-robin' | 'random') || 'none'
-      }
       // Fetch quota info for each connection
       for (const c of providerConnections) {
         api.getConnectionUsage(c.id).then((usage) => {
@@ -990,38 +968,6 @@
     }
   }
 
-  async function handleFreeProxyChange(newPool: string, newRotate: 'none' | 'round-robin' | 'random') {
-    freeProxyPoolId = newPool
-    freeRotateStrategy = newRotate
-    isSavingFreeProxy = true
-    try {
-      const currentStrategies = { ...(settings?.providerStrategies || {}) }
-      const currentStrat = { ...(currentStrategies[providerId] || {}) }
-      if (newPool === 'none' || !newPool) {
-        delete currentStrat.proxyPoolId
-      } else {
-        currentStrat.proxyPoolId = newPool
-      }
-      if (newRotate === 'none' || !newRotate) {
-        delete currentStrat.rotateStrategy
-      } else {
-        currentStrat.rotateStrategy = newRotate
-      }
-      if (Object.keys(currentStrat).length === 0) {
-        delete currentStrategies[providerId]
-      } else {
-        currentStrategies[providerId] = currentStrat
-      }
-      await api.updateSettings({ providerStrategies: currentStrategies })
-      if (settings) settings.providerStrategies = currentStrategies
-      savedFreeProxy = true
-      setTimeout(() => (savedFreeProxy = false), 1500)
-    } catch (err) {
-      console.error('Failed to save proxy config:', err)
-    } finally {
-      isSavingFreeProxy = false
-    }
-  }
   function getCooldownInfo(conn: ProviderConnection): { label: string; title: string; isExhausted: boolean; isLock?: boolean } | null {
     // 1. Check modelLock_* and rateLimitedUntil across conn, conn.data, and providerSpecificData (matching upstream ⏱ {timeLeft})
     const dataObj = conn.providerSpecificData as Record<string, unknown> | undefined
@@ -1144,34 +1090,6 @@
       })
     }
   })
-
-  // Strategy saves
-  async function saveProviderStrategy(fallback: 'round-robin' | null, sticky: string) {
-    try {
-      const current = settings?.providerStrategies || {}
-      const updated = { ...current }
-      const entry = withConnectionRotation(updated[providerId], fallback === 'round-robin', sticky)
-      updated[providerId] = entry
-      if (settings) settings.providerStrategies = updated
-      await api.updateSettings({ providerStrategies: updated })
-    } catch (err) {
-      console.error('Error saving provider strategy:', err)
-    }
-  }
-
-  async function toggleRoundRobin() {
-    isRoundRobin = !isRoundRobin
-    if (isRoundRobin && !stickyLimit) {
-      stickyLimit = String(DEFAULT_STICKY_LIMIT)
-    }
-    await saveProviderStrategy(isRoundRobin ? 'round-robin' : null, stickyLimit)
-  }
-
-  async function handleStickyLimitChange() {
-    if (isRoundRobin) {
-      await saveProviderStrategy('round-robin', stickyLimit)
-    }
-  }
 
   async function handleThinkingChange(event: Event) {
     const val = (event.target as HTMLSelectElement).value
@@ -3514,7 +3432,7 @@
           <p class="text-sm font-medium text-text-main">{t('No authentication required')}</p>
           <p class="text-xs text-text-muted mt-0.5">{t('This provider is ready to use. Optionally route requests through a proxy pool to bypass IP-based limits.')}</p>
         </div>
-        {#if savedFreeProxy}
+        {#if strategy.state.saved}
           <span class="px-2 py-0.5 rounded text-xs bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">{t('Saved')}</span>
         {/if}
       </div>
@@ -3524,9 +3442,9 @@
         <label for="free-proxy-pool" class="text-sm font-medium text-text-main">{t('Proxy Pool')}</label>
         <select
           id="free-proxy-pool"
-          value={freeProxyPoolId}
-          onchange={(e) => handleFreeProxyChange(e.currentTarget.value, freeRotateStrategy)}
-          disabled={isSavingFreeProxy || freeRotateStrategy !== 'none'}
+          bind:value={strategy.state.pool}
+          onchange={(e) => strategy.changePool(e.currentTarget.value)}
+          disabled={strategy.state.busy || strategy.state.rotation !== 'none'}
           class="w-full bg-surface-2 border border-border rounded-lg px-3 py-2 text-sm text-text-main focus:outline-none focus:border-primary disabled:opacity-50 cursor-pointer"
         >
           <option value="none">{t('None (direct)')}</option>
@@ -3534,7 +3452,7 @@
             <option value={pool.id}>{pool.name}</option>
           {/each}
         </select>
-        {#if freeRotateStrategy !== 'none'}
+        {#if strategy.state.rotation !== 'none'}
           <p class="text-xs text-text-muted">{t('Pool selector is ignored when rotation is active — all active pools are used.')}</p>
         {/if}
       </div>
@@ -3545,24 +3463,25 @@
         <div class="flex items-center gap-2 flex-wrap">
           <button
             type="button"
-            onclick={() => handleFreeProxyChange(freeProxyPoolId, 'none')}
-            class="px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer {freeRotateStrategy === 'none'
+            onclick={() => strategy.changeRotation('none')}
+            disabled={strategy.state.busy}
+            class="px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer {strategy.state.rotation === 'none'
               ? 'bg-primary text-white border-primary'
               : 'bg-surface-2 text-text-main border-border hover:bg-surface-3'}"
           >{t('None (single pool)')}</button>
           <button
             type="button"
-            onclick={() => handleFreeProxyChange(freeProxyPoolId, 'round-robin')}
-            disabled={activeProxyPools.length < 2}
-            class="px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed {freeRotateStrategy === 'round-robin'
+            onclick={() => strategy.changeRotation('round-robin')}
+            disabled={strategy.state.busy || activeProxyPools.length < 2}
+            class="px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed {strategy.state.rotation === 'round-robin'
               ? 'bg-primary text-white border-primary'
               : 'bg-surface-2 text-text-main border-border hover:bg-surface-3'}"
           >{t('Round-robin')}</button>
           <button
             type="button"
-            onclick={() => handleFreeProxyChange(freeProxyPoolId, 'random')}
-            disabled={activeProxyPools.length < 2}
-            class="px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed {freeRotateStrategy === 'random'
+            onclick={() => strategy.changeRotation('random')}
+            disabled={strategy.state.busy || activeProxyPools.length < 2}
+            class="px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed {strategy.state.rotation === 'random'
               ? 'bg-primary text-white border-primary'
               : 'bg-surface-2 text-text-main border-border hover:bg-surface-3'}"
           >{t('Random')}</button>
@@ -3627,24 +3546,26 @@
             type="button"
             role="switch"
             aria-label={t('Toggle Round Robin')}
-            aria-checked={isRoundRobin}
-            onclick={toggleRoundRobin}
-            class="relative inline-flex shrink-0 cursor-pointer rounded-full border transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-brand-500/30 {isRoundRobin
+            aria-checked={strategy.state.roundRobin}
+            onclick={strategy.toggle}
+            disabled={strategy.state.busy}
+            class="relative inline-flex shrink-0 cursor-pointer rounded-full border transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-brand-500/30 {strategy.state.roundRobin
               ? 'border-transparent bg-brand-500 shadow-[inset_0_1px_3px_rgba(0,0,0,0.25)]'
               : 'border-border-subtle bg-surface-3 shadow-[var(--9x-inset-rest)]'} w-11 h-6"
           >
             <span
-              class="pointer-events-none inline-block rounded-full bg-white shadow-sm transform transition duration-200 ease-in-out {isRoundRobin ? 'translate-x-5' : 'translate-x-0.5'} size-5 mt-0.5"
+              class="pointer-events-none inline-block rounded-full bg-white shadow-sm transform transition duration-200 ease-in-out {strategy.state.roundRobin ? 'translate-x-5' : 'translate-x-0.5'} size-5 mt-0.5"
             ></span>
           </button>
-          {#if isRoundRobin}
+          {#if strategy.state.roundRobin}
             <div class="flex items-center gap-1.5">
               <span class="text-xs text-text-muted">{t('Sticky:')}</span>
               <input
                 type="number"
                 min="1"
-                bind:value={stickyLimit}
-                onchange={handleStickyLimitChange}
+                bind:value={strategy.state.sticky}
+                disabled={strategy.state.busy}
+                onchange={(e) => strategy.changeSticky(e.currentTarget.valueAsNumber)}
                 placeholder={String(DEFAULT_STICKY_LIMIT)}
                 class="w-14 px-2 py-1 text-xs border border-border rounded-md bg-background focus:outline-none focus:border-primary"
               />
