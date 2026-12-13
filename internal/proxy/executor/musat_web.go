@@ -43,9 +43,11 @@ const (
 
 // musatRequiredCookies are the cookies a Muse session cannot work without;
 // musatOptionalCookies are forwarded when the operator's DevTools line has them.
+// Upstream (decolua/9router muse-web/session.js, 1742745) requires hatch_sess
+// alone: the other three only enrich the jar.
 var (
-	musatRequiredCookies = []string{"hatch_sess", "hatch_native_auth_device"}
-	musatOptionalCookies = []string{"hatch_gw", "hatch_vml"}
+	musatRequiredCookies = []string{"hatch_sess"}
+	musatOptionalCookies = []string{"hatch_gw", "hatch_vml", "hatch_native_auth_device"}
 )
 
 // musatSessionCache holds the rotated cookie header per account, keyed by the
@@ -71,9 +73,9 @@ func parseMusatCookie(input string) (string, bool) {
 		return "", false
 	}
 	if !strings.Contains(trimmed, "=") {
-		// A bare value is the hatch_sess token; hatch_native_auth_device is
-		// then required separately, so a bare value alone is not enough.
-		return "hatch_sess=" + trimmed, false
+		// A bare value is the hatch_sess token, and hatch_sess is the only
+		// required cookie (upstream parity), so the pair is complete.
+		return "hatch_sess=" + trimmed, true
 	}
 	// Full cookie line: keep the pairs we know, in a stable order.
 	pairs := map[string]string{}
@@ -259,7 +261,7 @@ func ForwardMusatWeb(w http.ResponseWriter, req *Request) error {
 	cookie, complete := parseMusatCookie(rawCookie)
 	if cookie == "" || !complete {
 		handlerutil.WriteJSONErrorCode(w, http.StatusUnauthorized, "missing_session",
-			"musat-web: paste both hatch_sess and hatch_native_auth_device cookie values (or the full DevTools cookie line) from muse.ai")
+			"musat-web: paste the hatch_sess cookie value (optionally hatch_gw, hatch_vml, hatch_native_auth_device) or the full DevTools cookie line from muse.ai; only hatch_sess is required")
 		return &proxy.UpstreamError{StatusCode: http.StatusUnauthorized,
 			Body: []byte(`{"error":{"code":"missing_session","message":"musat-web: incomplete cookie","type":"auth_error"}}`)}
 	}

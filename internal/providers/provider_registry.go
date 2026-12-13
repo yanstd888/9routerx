@@ -4989,7 +4989,7 @@ var ProviderRegistry = map[string]ProviderMeta{
 		AuthType:     "cookie",
 		Color:        "#7B61FF",
 		Icon:         "graphic_eq",
-		AuthHint:     "Paste the hatch_sess and hatch_native_auth_device cookie values (or the full DevTools cookie line) from muse.ai. Unofficial grey-zone lane — may break anytime, violates the site ToS, use at your own risk.",
+		AuthHint:     "Paste the hatch_sess cookie value (or the full DevTools cookie line with hatch_gw, hatch_vml and hatch_native_auth_device) from muse.ai; only hatch_sess is required. Unofficial grey-zone lane — may break anytime, violates the site ToS, use at your own risk.",
 		ServiceKinds: []string{"llm"},
 		Website:      "https://muse.ai",
 	},

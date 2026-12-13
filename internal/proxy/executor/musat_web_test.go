@@ -8,25 +8,26 @@ import (
 
 // TestParseMusatCookie pins the cookie normalizer: a full DevTools line yields
 // the known pairs in a stable order and reports completeness; a bare value is
-// treated as hatch_sess and is incomplete (device auth cookie missing).
+// treated as hatch_sess and is complete, because hatch_sess is the only cookie
+// upstream requires (see TestParseMusatCookieDecoluaParity).
 func TestParseMusatCookie(t *testing.T) {
-	t.Run("full line with both required cookies is complete", func(t *testing.T) {
+	t.Run("full line with the known cookies is complete", func(t *testing.T) {
 		got, complete := parseMusatCookie("hatch_native_auth_device=dev123; hatch_sess=sess456; other=x")
 		if !complete {
-			t.Error("both required cookies present, want complete")
+			t.Error("hatch_sess present, want complete")
 		}
 		if !strings.Contains(got, "hatch_sess=sess456") || !strings.Contains(got, "hatch_native_auth_device=dev123") {
-			t.Errorf("cookie = %q, missing a required pair", got)
+			t.Errorf("cookie = %q, missing a known pair", got)
 		}
 		if strings.Contains(got, "other=x") {
 			t.Errorf("unknown cookie leaked into the header: %q", got)
 		}
 	})
 
-	t.Run("bare value is hatch_sess and incomplete", func(t *testing.T) {
+	t.Run("bare value is hatch_sess and complete", func(t *testing.T) {
 		got, complete := parseMusatCookie("rawtoken")
-		if complete {
-			t.Error("a bare value cannot be complete without the device cookie")
+		if !complete {
+			t.Error("hatch_sess is the only required cookie, want complete")
 		}
 		if got != "hatch_sess=rawtoken" {
 			t.Errorf("cookie = %q, want hatch_sess=rawtoken", got)
@@ -39,6 +40,30 @@ func TestParseMusatCookie(t *testing.T) {
 			t.Errorf("got %q complete=%v, want empty/incomplete", got, complete)
 		}
 	})
+}
+
+// TestParseMusatCookieDecoluaParity pins the three cases of the upstream
+// contract (decolua/9router muse-web/session.js at 1742745): hatch_sess is the
+// only required cookie, so a full four-pair line and a hatch_sess-only line are
+// both complete, and empty input is not.
+func TestParseMusatCookieDecoluaParity(t *testing.T) {
+	cases := []struct {
+		name     string
+		input    string
+		complete bool
+	}{
+		{"all four pairs", "hatch_sess=s; hatch_gw=g; hatch_vml=v; hatch_native_auth_device=d", true},
+		{"hatch_sess only", "hatch_sess=s", true},
+		{"empty", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, complete := parseMusatCookie(tc.input)
+			if complete != tc.complete {
+				t.Errorf("complete = %v, want %v (cookie %q)", complete, tc.complete, got)
+			}
+		})
+	}
 }
 
 // TestMergeMusatCookies pins Set-Cookie rotation: an existing name is updated in
