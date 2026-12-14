@@ -452,7 +452,7 @@
   // Settings & Strategies
   let settings = $state<Settings | null>(null)
   let thinkingLevel = $state('auto')
-  const strategy = createProviderStrategy(() => ({ id: providerId, noAuth: isNoAuth }), (data) => {
+  const strategy = createProviderStrategy(() => selectedCatalogItem ?? { id: providerId }, (data) => {
     settings = data
     thinkingLevel = (data as any).providerThinking?.[providerId]?.mode || 'auto'
   })

@@ -13,6 +13,12 @@ fix(routing): restore saved provider settings and default to five requests per a
   The saved `fallbackStrategy` takes precedence over stale parsed values.
 - Each control patches only its own fields for one provider, preserving
   unrelated edits. Failed saves restore the last confirmed values.
+- Connections saves under the provider ID and displays inherited settings
+  on re-entry. Account and proxy choices survive a gateway restart.
+- Chat and media skip unavailable and excluded accounts before counting a
+  turn. A successful chat retry starts the replacement account's window.
+  When only one account can serve requests, its five-request windows continue
+  as other accounts recover.
 - Looking up a custom prefix and recording a successful media response no
   longer spend extra turns in the same account's rotation window.
 - Follows the provider and profile precedence in decolua/9router at

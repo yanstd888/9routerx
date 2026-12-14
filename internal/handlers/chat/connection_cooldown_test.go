@@ -69,6 +69,27 @@ func TestGetBestConnection_SkipsAccountInCooldown(t *testing.T) {
 	}
 }
 
+// Media retries pass previously tried accounts as exclusions. They cannot
+// spend a turn that belongs to the account actually selected for the retry.
+func TestGetBestConnection_ExcludesBeforeRotation(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	t.Cleanup(cleanup)
+	dropSeededConn(t, database)
+	insertDeepseekConn(t, database, "a", 1, cooldownData(t, nil))
+	insertDeepseekConn(t, database, "b", 2, cooldownData(t, nil))
+	h := NewChatHandler(db.NewRepo(database))
+	for i, want := range "bbbbba" {
+		var excluded []string
+		if i == 0 {
+			excluded = []string{"a"}
+		}
+		conn, _, err := h.GetBestConnection("deepseek", "", excluded, "demo")
+		if err != nil || conn == nil || conn.ID != string(want) {
+			t.Fatalf("pick %d: got %q, want %c (error %v)", i+1, connID(conn), want, err)
+		}
+	}
+}
+
 // A cooldown that has already run out must not keep the account out.
 func TestGetBestConnection_ExpiredCooldownIsStillEligible(t *testing.T) {
 	database, cleanup := setupChatTestDB(t)

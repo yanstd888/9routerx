@@ -161,6 +161,13 @@ func TestResolvePrefixProvider_ResolvesConnection(t *testing.T) {
 	if info.ConnectionID != "conn-bn" {
 		t.Errorf("expected pinned connection id, got %s", info.ConnectionID)
 	}
+	conn, err := repo.GetProviderConnectionByID("conn-bn")
+	if err != nil || conn == nil {
+		t.Fatalf("read connection after prefix lookup: %v", err)
+	}
+	if conn.LastUsedAt != nil {
+		t.Error("prefix lookup spent a rotation turn before dispatch")
+	}
 }
 
 func TestResolveModel_CustomPrefixShadowing_BuiltinAlias(t *testing.T) {

@@ -3,6 +3,7 @@ package chat
 
 import (
 	"9routerx/proxy/internal/db"
+	json "9routerx/proxy/internal/fastjson"
 	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/headroom"
 	"9routerx/proxy/internal/log"
@@ -21,7 +22,6 @@ import (
 	"9routerx/proxy/internal/usagetracker"
 	"bytes"
 	"context"
-	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
@@ -143,7 +143,8 @@ func (h *ChatHandler) handleAccountFallback(
 		})
 	}
 
-	if !handlerutil.IsProbeContext(ctx) && !h.Repo.IsProviderAvailable(provider, model) {
+	isProbe := handlerutil.IsProbeContext(ctx)
+	if !isProbe && !h.Repo.IsProviderAvailable(provider, model) {
 		log.Warn("fallback", "skip unhealthy", "provider", provider, "model", model)
 		return fmt.Errorf("provider %s/%s is unhealthy", provider, model)
 	}
@@ -202,15 +203,27 @@ func (h *ChatHandler) handleAccountFallback(
 
 	var strat db.ProviderStrategy
 	affinityEligible := false
-	if h.Repo != nil {
-		if settings, sErr := h.Repo.GetSettings(); sErr == nil && settings != nil {
-			strat = connRotationStrategy(settings, provider)
-			affinityEligible = isAffinityEligibleStrategy(strat.RotateStrategy)
-		}
+	settings, settingsErr := h.Repo.GetSettings()
+	if settingsErr == nil && settings != nil {
+		strat = connRotationStrategy(settings, provider)
+		affinityEligible = isAffinityEligibleStrategy(strat.RotateStrategy)
 	}
 
-	// Apply provider connection routing strategy (round-robin, sticky, random) or session affinity
-	if len(allConns) > 1 && strat.RotateStrategy != "" && strat.RotateStrategy != "none" {
+	// The selector stamps its winner. Apply the same eligibility checks as
+	// the direct picker before rotation or session affinity can spend a turn.
+	if strat.RotateStrategy != "" && strat.RotateStrategy != "none" && (!isProbe || len(allConns) > 1) {
+		eligible := filterConnectionsForModel(provider, allConns, model, settings)
+		eligible = filterConnectionsByEnabledModels(provider, eligible, model)
+		if !isProbe {
+			eligible, _, _ = h.availableConnections(eligible, provider, model, time.Now())
+		}
+		if len(eligible) > 0 {
+			allConns = eligible
+		} else {
+			// Let the normal resolver report the earliest reset or apply
+			// forced fallback when the entire pool is unavailable.
+			allConns = allConns[:1]
+		}
 		sessionID := handlerutil.GetSessionID(ctx)
 		hasAffinity := false
 		if sessionID != "" && affinityEligible {
@@ -231,7 +244,7 @@ func (h *ChatHandler) handleAccountFallback(
 				}
 			}
 		}
-		if !hasAffinity {
+		if !hasAffinity && len(eligible) > 0 {
 			effectiveStrat := strat
 			if sessionID != "" && affinityEligible {
 				effectiveStrat.StickyLimit = 1
@@ -241,14 +254,10 @@ func (h *ChatHandler) handleAccountFallback(
 	}
 
 	var seatBudgetMs int
-	if h.Repo != nil {
-		if settings, err := h.Repo.GetSettings(); err == nil && settings != nil {
-			seatBudgetMs = settings.SeatAttemptBudgetMs
-			if settings.ProviderOverrides != nil {
-				if ov, ok := settings.ProviderOverrides[provider]; ok && ov.SeatBudgetMs > 0 {
-					seatBudgetMs = ov.SeatBudgetMs
-				}
-			}
+	if settingsErr == nil && settings != nil {
+		seatBudgetMs = settings.SeatAttemptBudgetMs
+		if ov, ok := settings.ProviderOverrides[provider]; ok && ov.SeatBudgetMs > 0 {
+			seatBudgetMs = ov.SeatBudgetMs
 		}
 	}
 	if seatBudgetMs > 0 {
@@ -284,7 +293,7 @@ func (h *ChatHandler) handleAccountFallback(
 	excludedPools := map[string]bool{}
 	var lastErr error
 	var lastFailedID string
-	for _, c := range allConns {
+	for idx, c := range allConns {
 		if slices.Contains(excludeIDs, c.ID) {
 			continue
 		}
@@ -326,6 +335,13 @@ func (h *ChatHandler) handleAccountFallback(
 			ConnData: connData, Body: body, Attempts: attemptCount(ctx),
 			IsStream: isStream, TranslateResponse: translateResponse, Endpoint: endpoint,
 		}); err == nil {
+			// A retry uses a pin, bypassing rotation. If the original pick
+			// was stamped, the replacement starts its own window here.
+			if idx > 0 && allConns[0].RotationStamped && !connObj.RotationStamped && !isProbe {
+				if _, stampErr := h.Repo.TouchConnectionRotation(connObj.ID, 1); stampErr != nil {
+					log.Warn("fallback", "persist retry rotation failed", "conn", connObj.ID, "error", stampErr)
+				}
+			}
 			RecordAttemptFromContext(ctx, connObj.ID, connObjName(connObj), provider, model, 200, nil, time.Since(attemptStart).Milliseconds())
 			// Free-tier resilience: a success feeds the health score and
 			// lifts any provider-level cooldown early (smart recovery).
@@ -396,7 +412,7 @@ func (h *ChatHandler) handleAccountFallback(
 					h.getSessionAffinity().Evict(provider, model, sessionID)
 				}
 			}
-			if handlerutil.IsProbeContext(ctx) {
+			if isProbe {
 				excludeIDs = append(excludeIDs, connObj.ID)
 				continue
 			}
@@ -894,7 +910,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 			var reqMap map[string]any
 			if err := json.Unmarshal(pipedBody, &reqMap); err == nil {
 				claudeToolMap = cloakClaudeTools(reqMap)
-				if out, err := json.Marshal(reqMap, json.Deterministic(true)); err == nil {
+				if out, err := json.Marshal(reqMap); err == nil {
 					pipedBody = out
 				}
 			}

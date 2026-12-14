@@ -3,7 +3,6 @@ package chat
 
 import (
 	"context"
-	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -17,6 +16,7 @@ import (
 
 	"9routerx/proxy/internal/constants"
 	"9routerx/proxy/internal/db"
+	json "9routerx/proxy/internal/fastjson"
 	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/log"
 	"9routerx/proxy/internal/models"
@@ -421,36 +421,25 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 		}
 
 		if conn == nil {
+			// A retry's previous attempts cannot spend this turn either.
+			if len(excludeSet) > 0 {
+				connections = slices.DeleteFunc(connections, func(c *models.ProviderConnection) bool {
+					return excludeSet[c.ID]
+				})
+			}
 			// Account-scoped cooldowns are filtered BEFORE rotation, not after
 			// it: the selector stamps its winner, and stamping an account the
 			// loop below would then skip burns a rotation slot and pollutes
 			// that account's counter. Probes skip the filter on purpose (they
 			// exist to test parked accounts).
 			if !isProbe {
-				eligible := make([]*models.ProviderConnection, 0, len(connections))
-				for _, c := range connections {
-					// Per-model lock and quota cache first: an account parked
-					// for this model carries no cooldown to shorten, so it must
-					// not enter the forced pool either.
-					if h.connectionModelBlocked(c, provider, model) {
-						continue
-					}
-					if until, ok := db.ConnectionBlockedUntil(c.Data); ok && until.After(now) {
-						inCooldown = append(inCooldown, c)
-						if cooldownUntil.IsZero() || until.Before(cooldownUntil) {
-							cooldownUntil = until
-						}
-						continue
-					}
-					eligible = append(eligible, c)
-				}
-				connections = eligible
+				connections, inCooldown, cooldownUntil = h.availableConnections(connections, provider, model, now)
 			}
 
 			// Rotate only connections eligible for the requested model.
 			// New session distribution uses round-robin with effective stickyLimit = 1 across
 			// candidate accounts so distinct sessions alternate evenly.
-			if len(connections) > 1 && hasStrat {
+			if hasStrat && (!isProbe || len(connections) > 1) {
 				effectiveStrat := strat
 				if sessionID != "" && affinityEligible {
 					effectiveStrat.StickyLimit = 1
@@ -486,9 +475,6 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 			}
 
 			for _, c := range connections {
-				if excludeSet[c.ID] {
-					continue
-				}
 				// The strategy sweep reorders the whole candidate list, so the
 				// account filter runs again on the row actually reached.
 				if !codexAccountServesModel(c, model) {
@@ -576,6 +562,26 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 	return conn, &connData, nil
 }
 
+// availableConnections filters a request-local list in place before either
+// picker stamps its winner. Only account cooldowns qualify for forced fallback.
+func (h *ChatHandler) availableConnections(conns []*models.ProviderConnection, provider, model string, now time.Time) (eligible, cooling []*models.ProviderConnection, earliest time.Time) {
+	eligible = conns[:0]
+	for _, c := range conns {
+		if h.connectionModelBlocked(c, provider, model) {
+			continue
+		}
+		if until, ok := db.ConnectionBlockedUntil(c.Data); ok && until.After(now) {
+			cooling = append(cooling, c)
+			if earliest.IsZero() || until.Before(earliest) {
+				earliest = until
+			}
+			continue
+		}
+		eligible = append(eligible, c)
+	}
+	return eligible, cooling, earliest
+}
+
 // connectionModelBlocked reports whether a connection is parked for this
 // specific model — an active per-model lock or a provider quota cache. An
 // empty model means nothing model-scoped applies (upstream parity: the lock
@@ -585,13 +591,11 @@ func (h *ChatHandler) connectionModelBlocked(c *models.ProviderConnection, provi
 		return false
 	}
 	lockKey := canonicalLockModel(provider, model)
-	if locked, _ := h.Repo.IsConnectionModelLocked(c.ID, lockKey); locked {
+	if db.ConnectionModelLocked(c.Data, lockKey) {
 		return true
 	}
-	if lockKey != model {
-		if locked, _ := h.Repo.IsConnectionModelLocked(c.ID, model); locked {
-			return true
-		}
+	if lockKey != model && db.ConnectionModelLocked(c.Data, model) {
+		return true
 	}
 	return quotaCacheBlocked(provider, c.ID, model)
 }
@@ -1329,7 +1333,9 @@ func (h *ChatHandler) ApplyConnectionStrategy(conns []*models.ProviderConnection
 }
 
 func (h *ChatHandler) applyConnectionStrategy(conns []*models.ProviderConnection, strat db.ProviderStrategy) []*models.ProviderConnection {
-	if len(conns) <= 1 {
+	// Count even a lone account so a returning peer joins at the next
+	// window boundary. Media success recording skips an already stamped pick.
+	if len(conns) == 0 {
 		return conns
 	}
 
@@ -1356,6 +1362,9 @@ func (h *ChatHandler) applyConnectionStrategy(conns []*models.ProviderConnection
 		return h.selectByRecency(conns, stickyLimit, ttlSeconds)
 
 	case "random":
+		if len(conns) == 1 {
+			return conns
+		}
 		offset := rand.IntN(len(conns))
 		rotated := make([]*models.ProviderConnection, len(conns))
 		for i := range conns {
@@ -1463,6 +1472,9 @@ func (h *ChatHandler) selectByRecency(conns []*models.ProviderConnection, sticky
 	conns[winner].LastUsedAt = &stamp
 	conns[winner].ConsecutiveUseCount = &consecutive
 
+	if winner == 0 {
+		return conns
+	}
 	rotated := make([]*models.ProviderConnection, 0, len(conns))
 	rotated = append(rotated, conns[winner])
 	for i, c := range conns {
