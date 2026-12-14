@@ -113,7 +113,7 @@ func (h *MediaHandler) musatCookie(ctx context.Context) (string, *http.Client, e
 		return "", nil, err
 	}
 	if h.Repo != nil && conn != nil {
-		_ = h.Repo.UpdateConnectionLastUsed(conn.ID)
+		_ = h.Repo.RecordConnectionSuccess(conn)
 	}
 	return chat.ExtractAPIKey(connData), client, nil
 }

@@ -269,6 +269,7 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		// Settings
 		r.Get("/settings", h.HandleGetSettings)
 		r.Put("/settings", h.HandleUpdateSettings)
+		r.Patch("/settings", h.HandleUpdateSettings)
 		// Update check (banner) — mirrors the real-server mount in
 		// SetupDashboardRoutes so a route added in one place cannot 404 in the other.
 		r.Get("/update/check", h.HandleUpdateCheck)

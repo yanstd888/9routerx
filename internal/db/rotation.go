@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"fmt"
 	"time"
+
+	"9routerx/proxy/internal/models"
 )
 
 // rotationTimestampFormat is a fixed-width RFC3339 with nanoseconds. The
@@ -43,6 +45,15 @@ var rotationClock = time.Now
 // a different answer.
 func (r *Repo) TouchConnectionRotation(connectionID string, consecutive int) (string, error) {
 	return r.stampConnection(connectionID, consecutive, false)
+}
+
+// RecordConnectionSuccess counts a media request once. Round robin records the
+// pick at selection time. Pinned and single accounts still need a success stamp.
+func (r *Repo) RecordConnectionSuccess(conn *models.ProviderConnection) error {
+	if conn.RotationStamped {
+		return nil
+	}
+	return r.UpdateConnectionLastUsed(conn.ID)
 }
 
 // UpdateConnectionLastUsed records a successful request against a connection and

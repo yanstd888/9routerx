@@ -11,8 +11,30 @@ import (
 // one; without this holder a failed verdict cannot say which account was
 // tested, and an operator reads "model dead" where one account was cooldown.
 type ProbeConnectionRecorder struct {
-	mu sync.Mutex
-	id string
+	mu   sync.Mutex
+	id   string
+	busy bool
+}
+
+// MarkBusy records a terminal local refusal separately from any upstream
+// response, which may carry the same status or message as the gateway.
+func (r *ProbeConnectionRecorder) MarkBusy() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.busy = true
+}
+
+// Busy reports whether the probe ran out of account slots before dispatch.
+func (r *ProbeConnectionRecorder) Busy() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.busy
 }
 
 // Set records a connection id once the resolver has chosen one.

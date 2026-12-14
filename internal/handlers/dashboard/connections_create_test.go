@@ -75,6 +75,25 @@ func TestHandleCreateConnection_StoresModalFields(t *testing.T) {
 	if !ok || psd["accountId"] != "acc-1" {
 		t.Errorf("expected providerSpecificData stored, got %v", data["providerSpecificData"])
 	}
+
+	// The detail view renders the nested binding from the sanitized list.
+	list := httptest.NewRecorder()
+	router.ServeHTTP(list, httptest.NewRequest(http.MethodGet, "/api/connections", nil))
+	if list.Code != http.StatusOK {
+		t.Fatalf("GET connections: %d", list.Code)
+	}
+	var rows []struct {
+		ID   string `json:"id"`
+		Data struct {
+			Pool string `json:"proxyPoolId"`
+		} `json:"providerSpecificData"`
+	}
+	if err := json.Unmarshal(list.Body.Bytes(), &rows); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].ID != id || rows[0].Data.Pool != "pool-42" {
+		t.Errorf("reloaded connections = %+v, want created connection with pool-42", rows)
+	}
 }
 
 func TestHandleCreateConnection_DefaultsPriorityToNextFreeSlot(t *testing.T) {
