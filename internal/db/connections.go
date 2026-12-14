@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	json "encoding/json/v2"
 	"fmt"
+	"strings"
 	"time"
 
 	"9routerx/proxy/internal/models"
@@ -23,13 +24,19 @@ const connectionSortOrder = `ORDER BY CASE WHEN priority IS NULL THEN 999999 ELS
 // scanConnection fills a connection from a row shaped like
 // providerConnectionColumns. Both *sql.Row and *sql.Rows satisfy it, so the
 // single-row and list readers cannot drift apart in column order.
-func scanConnection(scan func(dest ...any) error, conn *models.ProviderConnection) error {
-	return scan(
+func scanConnection(scan func(dest ...any) error, conn *models.ProviderConnection, sealed *[6]sql.NullString) error {
+	fields := []any{
 		&conn.ID, &conn.Provider, &conn.AuthType, &conn.Name, &conn.Email,
 		&conn.Priority, &conn.IsActive, &conn.Data, &conn.LastUsedAt, &conn.ConsecutiveUseCount,
 		&conn.CreatedAt, &conn.UpdatedAt,
 		&conn.DisabledReason, &conn.DisabledAt,
-	)
+	}
+	if sealed != nil {
+		for i := range sealed {
+			fields = append(fields, &sealed[i])
+		}
+	}
+	return scan(fields...)
 }
 
 // CreateProviderConnection inserts a new provider connection carrying just an
@@ -139,7 +146,7 @@ func (r *Repo) GetProviderConnectionByName(provider, authType, name string) (*mo
 		 WHERE provider = ? AND authType = ? AND name = ? LIMIT 1`,
 		provider, authType, name,
 	)
-	err := scanConnection(row.Scan, &conn)
+	err := scanConnection(row.Scan, &conn, nil)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -157,7 +164,7 @@ func (r *Repo) GetProviderConnectionByID(id string) (*models.ProviderConnection,
 	err := scanConnection(r.db.QueryRow(
 		`SELECT `+providerConnectionColumns+` FROM providerConnections WHERE id = ? LIMIT 1`,
 		id,
-	).Scan, &conn)
+	).Scan, &conn, nil)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -259,67 +266,91 @@ func (r *Repo) GetConnectedProviders(ctx context.Context) (map[string]struct{}, 
 
 // GetProviderConnections retrieves provider connections. If activeOnly is true, only returns active ones.
 func (r *Repo) GetProviderConnections(provider string, activeOnly bool) ([]*models.ProviderConnection, error) {
-	query := "SELECT " + providerConnectionColumns + " FROM providerConnections "
-	var args []any
-
-	switch {
-	case provider != "" && activeOnly:
-		query += "WHERE provider = ? AND isActive = 1 "
-		args = append(args, provider)
-	case provider != "":
-		query += "WHERE provider = ? "
-		args = append(args, provider)
-	case activeOnly:
-		query += "WHERE isActive = 1 "
+	if provider == "" {
+		return r.ListProviderConnections(context.Background(), nil, activeOnly)
 	}
-	query += connectionSortOrder
-
-	connections, err := r.listProviderConnections(query, args)
-	if err != nil {
-		return nil, err
-	}
-
-	// A sealed credential is not in the data column, so each row is
-	// hydrated here the way the single-row readers do it. Without this
-	// the list carried a data blob with no apiKey, and every caller that
-	// reads the credential from it — the chat path, the dashboard's
-	// credential check, the Gemini Web rotation loop — saw an empty
-	// credential while the row itself was perfectly usable.
-	// Hydration runs only after listProviderConnections has closed its
-	// rows: hydrate performs nested queries (sealedPairFor) that need
-	// their own pool connection, and doing that while the result set is
-	// still open can deadlock the pool.
-	for _, conn := range connections {
-		r.hydrate(conn)
-	}
-
-	return connections, nil
+	return r.ListProviderConnections(context.Background(), []string{provider}, activeOnly)
 }
 
-// listProviderConnections drains a providerConnections query and closes
-// its rows before returning. Callers that hydrate or write per row must
-// go through a drain-first helper like this one: a nested pool checkout
-// while the SELECT rows are still open can deadlock the whole pool once
-// four concurrent callers pile up (MaxOpenConns is 4).
-func (r *Repo) listProviderConnections(query string, args []any) ([]*models.ProviderConnection, error) {
-	rows, err := r.db.QueryContext(context.Background(), query, args...)
-	if err != nil {
-		return nil, err
+func providerConnectionListQuery(count int, activeOnly, sealed bool) string {
+	columns := providerConnectionColumns
+	if sealed {
+		columns += ", " + sealedColumns
 	}
-	defer func() { _ = rows.Close() }()
+	query := "SELECT " + columns + " FROM providerConnections "
+	var filters []string
+	if count > 0 {
+		filters = append(filters, "provider IN (?"+strings.Repeat(",?", count-1)+")")
+	}
+	if activeOnly {
+		filters = append(filters, "isActive = 1")
+	}
+	if len(filters) > 0 {
+		query += "WHERE " + strings.Join(filters, " AND ") + " "
+	}
+	return query + connectionSortOrder
+}
 
+// ListProviderConnections reads all providers when ids is empty. Include the
+// vault columns in the same snapshot so hydration never checks out a second
+// database connection while the list cursor is open.
+func (r *Repo) ListProviderConnections(ctx context.Context, ids []string, activeOnly bool) ([]*models.ProviderConnection, error) {
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	sealed := r.sealingEnabled()
+	rows, err := r.db.QueryContext(ctx, providerConnectionListQuery(len(ids), activeOnly, sealed), args...)
+	if err != nil && sealed && r.missingVaultColumns(ctx) {
+		// Older schemas without vault columns previously returned the base rows.
+		sealed = false
+		rows, err = r.db.QueryContext(ctx, providerConnectionListQuery(len(ids), activeOnly, false), args...)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list provider connections: %w", err)
+	}
+	defer rows.Close()
+
+	var slots *[6]sql.NullString
+	if sealed {
+		slots = new([6]sql.NullString)
+	}
 	var connections []*models.ProviderConnection
 	for rows.Next() {
 		var conn models.ProviderConnection
-		if err := scanConnection(rows.Scan, &conn); err != nil {
-			return nil, err
+		if err := scanConnection(rows.Scan, &conn, slots); err != nil {
+			return nil, fmt.Errorf("scan provider connection: %w", err)
+		}
+		if slots != nil {
+			conn.Data = r.openListedConnection(&conn, slots)
 		}
 		connections = append(connections, &conn)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("iterate provider connections: %w", err)
 	}
 	return connections, nil
+}
+
+// Only retry a failed vault query on an old schema. A transient read error
+// must never make a sealed row look like it has no credential.
+func (r *Repo) missingVaultColumns(ctx context.Context) bool {
+	var count int
+	err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('providerConnections')
+		WHERE instr(', ' || ? || ', ', ', ' || name || ', ') > 0`, sealedColumns).Scan(&count)
+	return err == nil && count < 2*len(SealedSlots)
+}
+
+// Match sealedPairFor on legacy rows. A NULL makes the whole tuple unusable.
+func (r *Repo) openListedConnection(conn *models.ProviderConnection, slots *[6]sql.NullString) string {
+	var sealed [6]string
+	for i, slot := range slots {
+		if !slot.Valid {
+			return conn.Data
+		}
+		sealed[i] = slot.String
+	}
+	return r.openConnectionData(conn.ID, conn.Data, sealed)
 }
 
 // MarkConnectionDisabledReason stamps why a connection is out of the active

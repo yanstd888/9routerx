@@ -7,7 +7,7 @@
   import Button from '../../lib/ui/Button.svelte'
   import { PROVIDER_CATALOG, isChatProvider } from '../../lib/providers'
   import ProviderCard from './ProviderCard.svelte'
-  import { getProviderStats, matchesFilter, matchesSearch, providerAuthTypes } from './types'
+  import { getProviderStats, groupProviderConnections, matchesFilter, matchesSearch, providerAuthTypes } from './types'
 
   interface Props {
     connections: ProviderConnection[]
@@ -75,54 +75,50 @@
     else notifications.success(msg)
   }
 
-  // 1. Custom Providers
-  let customNodes = $derived(
-    providerNodes
-      .filter((n) => matchesSearch(n.name, searchQuery, n.id) && matchesFilter(getProviderStats(connections, n.id), statusFilter))
-      .map((n) => ({ ...n, stats: getProviderStats(connections, n.id) }))
-  )
+  // Only a data refresh changes the scores. Search and status changes filter
+  // the same card objects, including the full set of custom nodes.
+  const groups = $derived(groupProviderConnections(connections))
+  const customCards = $derived(providerNodes.map((n) => ({
+    id: n.id, name: n.name, apiType: n.apiType, stats: getProviderStats(groups, n.id),
+  })))
+  const customNodes = $derived(customCards.filter((n) =>
+    matchesSearch(n.name, searchQuery, n.id) && matchesFilter(n.stats, statusFilter)
+  ))
 
-  // 2. Sponsorship Providers
-  // Deliberately NOT filtered by isChatProvider: placeholder slots carry empty
-  // serviceKinds, which isChatProvider treats as non-llm, so filtering would
-  // hide exactly the tiles the section exists to show.
-  let sponsorshipProviders = $derived(
-    PROVIDER_CATALOG
-      .filter((p) => !p.hidden && p.category === 'sponsorship' && matchesSearch(p.name, searchQuery, p.id, p.alias))
-      .map((p) => ({ ...p, stats: getProviderStats(connections, p.id) }))
+  // Sponsorship placeholders lack service kinds and ignore the status filter.
+  const catalogCards = $derived(PROVIDER_CATALOG
+    .filter((p) => !p.hidden && (p.category === 'sponsorship' || isChatProvider(p)))
+    .map((p) => {
+      let authTypes: string[] | undefined
+      if (p.category === 'oauth') authTypes = providerAuthTypes(p, ['oauth'])
+      if (p.category === 'apikey') authTypes = providerAuthTypes(p, ['apikey', 'api_key'])
+      return { ...p, stats: getProviderStats(groups, p.id, authTypes) }
+    }))
+  const matchingCards = $derived(catalogCards.filter((p) => {
+    if (!matchesSearch(p.name, searchQuery, p.id, p.alias)) return false
+    if (p.category === 'sponsorship') return true
+    const free = p.category === 'free' || p.category === 'freeTier'
+    return matchesFilter(p.stats, statusFilter, free && p.noAuth)
+  }))
+
+  const sponsorshipProviders = $derived(
+    matchingCards.filter((p) => p.category === 'sponsorship')
       .sort((a, b) => (b.stats.connected > 0 ? 1 : 0) - (a.stats.connected > 0 ? 1 : 0) || a.name.localeCompare(b.name))
   )
-
-  // 3. OAuth Providers
-  let oauthProviders = $derived(
-    PROVIDER_CATALOG
-      .filter((p) => isChatProvider(p) && !p.hidden && p.category === 'oauth' && matchesSearch(p.name, searchQuery, p.id, p.alias) && matchesFilter(getProviderStats(connections, p.id, providerAuthTypes(p, ['oauth'])), statusFilter))
-      .map((p) => ({ ...p, stats: getProviderStats(connections, p.id, providerAuthTypes(p, ['oauth'])) }))
+  const oauthProviders = $derived(
+    matchingCards.filter((p) => p.category === 'oauth')
       .sort((a, b) => (b.stats.connected > 0 ? 1 : 0) - (a.stats.connected > 0 ? 1 : 0) || a.name.localeCompare(b.name))
   )
-
-  // 3. Free Tier Providers
-  let freeTierProviders = $derived(
-    PROVIDER_CATALOG
-      .filter((p) => isChatProvider(p) && !p.hidden && (p.category === 'free' || p.category === 'freeTier') && matchesSearch(p.name, searchQuery, p.id, p.alias) && matchesFilter(getProviderStats(connections, p.id), statusFilter, p.noAuth))
-      .map((p) => ({ ...p, stats: getProviderStats(connections, p.id) }))
+  const freeTierProviders = $derived(
+    matchingCards.filter((p) => p.category === 'free' || p.category === 'freeTier')
       .sort((a, b) => (b.stats.connected > 0 || b.noAuth ? 1 : 0) - (a.stats.connected > 0 || a.noAuth ? 1 : 0) || a.name.localeCompare(b.name))
   )
-
-  // 4. API Key Providers
-  let apikeyProviders = $derived(
-    PROVIDER_CATALOG
-      .filter((p) => isChatProvider(p) && !p.hidden && (p.category === 'apikey') && matchesSearch(p.name, searchQuery, p.id, p.alias) && matchesFilter(getProviderStats(connections, p.id, providerAuthTypes(p, ['apikey', 'api_key'])), statusFilter))
-      .map((p) => ({ ...p, stats: getProviderStats(connections, p.id, providerAuthTypes(p, ['apikey', 'api_key'])) }))
+  const apikeyProviders = $derived(
+    matchingCards.filter((p) => p.category === 'apikey')
       .sort((a, b) => (b.stats.connected > 0 ? 1 : 0) - (a.stats.connected > 0 ? 1 : 0) || a.name.localeCompare(b.name))
   )
-
-  // 5. Web Cookie Providers — the lane providers that authenticate with a
-  // browser session cookie. Always rendered so the operator sees the category
-  // exists; opt-in lanes carry the disabled flag from the catalog.
-  let webCookieProviders = $derived(
-    PROVIDER_CATALOG.filter((p) => isChatProvider(p) && !p.hidden && p.category === 'webCookie' && matchesSearch(p.name, searchQuery, p.id, p.alias) && matchesFilter(getProviderStats(connections, p.id), statusFilter))
-      .map((p) => ({ ...p, stats: getProviderStats(connections, p.id) }))
+  const webCookieProviders = $derived(
+    matchingCards.filter((p) => p.category === 'webCookie')
       .sort((a, b) => a.name.localeCompare(b.name))
   )
 

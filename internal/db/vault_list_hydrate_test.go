@@ -3,6 +3,7 @@ package db
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -74,5 +75,91 @@ func TestVaultListHydratesTheCredential(t *testing.T) {
 	}
 	if !strings.Contains(listed[0].Data, credential) {
 		t.Errorf("the list reader did not hydrate the credential: %s", listed[0].Data)
+	}
+}
+
+// With no idle pool each checkout closes exactly one connection. Count the
+// checkouts on a file database so a per-row read cannot hide behind reuse.
+func TestVaultListSingleRead(t *testing.T) {
+	repo, _ := migrationEnv(t)
+	for _, id := range []string{"a", "b", "c"} {
+		if err := repo.CreateProviderConnection(id, "deepseek", "apikey", id, "synthetic-"+id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	database := repo.RawDB()
+	database.SetMaxIdleConns(0)
+	before := database.Stats().MaxIdleClosed
+	rows, err := repo.GetProviderConnections("", false)
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("list = %d rows, err = %v", len(rows), err)
+	}
+	if got := database.Stats().MaxIdleClosed - before; got != 1 {
+		t.Errorf("list used %d database checkouts, want 1", got)
+	}
+	for _, row := range rows {
+		if !strings.Contains(row.Data, "synthetic-"+row.ID) {
+			t.Errorf("row %s missing its own credential", row.ID)
+		}
+	}
+}
+
+func TestVaultListLegacyRows(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		sql  string
+	}{
+		{"missing slot", "ALTER TABLE providerConnections DROP COLUMN refreshCiphertext"},
+		{"null slot", "UPDATE providerConnections SET refreshCiphertext = NULL"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, _ := migrationEnv(t)
+			if err := repo.CreateProviderConnection("row", "deepseek", "apikey", "row", "synthetic"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := repo.RawDB().ExecContext(t.Context(), tc.sql); err != nil {
+				t.Fatal(err)
+			}
+			want, err := repo.GetProviderConnectionByID("row")
+			if err != nil || want == nil {
+				t.Fatalf("read single connection: %v", err)
+			}
+			got, err := repo.GetProviderConnections("deepseek", true)
+			if err != nil || len(got) != 1 || got[0].Data != want.Data {
+				t.Fatalf("list differs from single-row read: rows=%d err=%v", len(got), err)
+			}
+		})
+	}
+}
+
+func TestListProviderConnectionsByProvider(t *testing.T) {
+	repo := openEphemeralSchemaDB(t)
+	for _, provider := range []string{"codex", "deepseek", "custom"} {
+		if err := repo.CreateProviderConnection(provider, provider, "apikey", provider, "synthetic"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids := []string{"codex", "deepseek"}
+	rows, err := repo.ListProviderConnections(t.Context(), ids, false)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("filtered list = %d rows, err = %v", len(rows), err)
+	}
+	for _, row := range rows {
+		if row.Provider == "custom" {
+			t.Error("unrelated provider reached the filtered list")
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := repo.ListProviderConnections(ctx, ids, false); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled list error = %v, want context.Canceled", err)
+	}
+	for _, sealed := range []bool{false, true} {
+		query := providerConnectionListQuery(len(ids), false, sealed)
+		plan := explainQueryPlan(t, repo.RawDB(), query, ids[0], ids[1])
+		t.Logf("sealed=%t plan=%v", sealed, plan)
+		if !strings.Contains(strings.Join(plan, " "), "SEARCH providerConnections USING INDEX idx_pc_") {
+			t.Errorf("provider filter lacks an index seek: %v", plan)
+		}
 	}
 }

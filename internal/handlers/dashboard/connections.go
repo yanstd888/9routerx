@@ -30,7 +30,7 @@ import (
 // endpoint is reachable with a low-privilege client API key — full rows must
 // never leave the server (same sanitizer as the paged providers endpoint).
 func (h *DashboardHandler) HandleGetConnections(w http.ResponseWriter, r *http.Request) {
-	conns, err := h.Repo.GetProviderConnections("", false)
+	conns, err := h.Repo.ListProviderConnections(r.Context(), nil, false)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -69,7 +69,9 @@ func (h *DashboardHandler) HandleGetProvidersClient(w http.ResponseWriter, r *ht
 		pageSize = maxProvidersPageSize
 	}
 
-	conns, err := h.Repo.GetProviderConnections("", false)
+	// Restrict the read before opening vault slots. Options and totals still
+	// need every usage-supported provider, even on a filtered page.
+	conns, err := h.Repo.ListProviderConnections(r.Context(), usageSupportedProviders, false)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return

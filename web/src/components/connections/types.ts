@@ -114,19 +114,26 @@ export function getProviderGlyph(
   return { name, color: entry?.color ?? '#6B7280', initials }
 }
 
+// Group once per dashboard refresh. Preserve the API order within each
+// provider because the first error is the one shown on its card.
+export function groupProviderConnections(connections: ProviderConnection[]) {
+  const groups = new Map<string, ProviderConnection[]>()
+  for (const connection of connections) {
+    const id = connection.provider
+    const group = groups.get(id)
+    if (group) group.push(connection)
+    else groups.set(id, [connection])
+  }
+  return groups
+}
+
 export function getProviderStats(
-  connections: ProviderConnection[],
+  groups: ReadonlyMap<string, ProviderConnection[]>,
   providerId: string,
   authTypes?: string[]
 ): ProviderStats {
-  const list = connections.filter((c) => {
-    if (c.provider !== providerId) return false
-    if (authTypes && authTypes.length > 0) {
-      return authTypes.includes(c.authType)
-    }
-    return true
-  })
-
+  const rows = groups.get(providerId) ?? []
+  const list = authTypes?.length ? rows.filter((c) => authTypes.includes(c.authType)) : rows
   const total = list.length
   const isConnError = (c: ProviderConnection) =>
     c.testStatus === 'error' || c.testStatus === 'failed' || (c.testStatus !== 'active' && c.testStatus !== 'passed' && !!c.lastError)
