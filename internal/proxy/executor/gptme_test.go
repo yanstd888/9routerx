@@ -4,8 +4,10 @@ package executor
 import (
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	json "encoding/json/v2"
 
@@ -62,6 +64,52 @@ func TestBuildGptmePayload(t *testing.T) {
 	}
 	if s, _ := turns[0].Content.(string); !strings.Contains(s, "hello") || !strings.Contains(s, "again") {
 		t.Errorf("merged content = %q, want both messages", turns[0].Content)
+	}
+}
+
+func TestBuildGptmePayloadRoleCap(t *testing.T) {
+	limit := strings.Repeat("a", 2000)
+	prefix := strings.Repeat("b", 1992)
+	multibyte := strings.Repeat("界", 1999) + "\U0001F642"
+	history := strings.Repeat("x", 10001)
+	wantMessages := []gptmeMessage{
+		{Role: "user", Content: history},
+		{Role: "assistant", Content: "answer"},
+	}
+	tests := []struct {
+		name    string
+		prompts []translator.OpenAIMessage
+		want    string
+	}{
+		{"5000 ASCII characters", []translator.OpenAIMessage{{Role: "system", Content: limit + strings.Repeat("z", 3000)}}, limit},
+		{"exactly 2000", []translator.OpenAIMessage{{Role: "system", Content: limit}}, limit},
+		{"empty system", []translator.OpenAIMessage{{Role: "system", Content: ""}}, ""},
+		{"no system", nil, ""},
+		{"joined prompts include separators", []translator.OpenAIMessage{
+			{Role: "system", Content: "  " + prefix},
+			{Role: "system", Content: "cd"},
+			{Role: "developer", Content: "efgh"},
+		}, prefix + "\n\ncd\n\nef"},
+		{"CJK and emoji", []translator.OpenAIMessage{{Role: "system", Content: multibyte + "尾"}}, multibyte},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			messages := append(tt.prompts,
+				translator.OpenAIMessage{Role: "user", Content: history},
+				translator.OpenAIMessage{Role: "assistant", Content: "answer"},
+			)
+			payload := buildGptmePayload("gpt-6-luna", messages)
+			role, ok := payload["role"].(string)
+			if !ok || !utf8.ValidString(role) {
+				t.Fatal("role must be present as a valid UTF-8 string")
+			}
+			if role != tt.want {
+				t.Errorf("role prefix mismatch: got %d runes, want %d", utf8.RuneCountInString(role), utf8.RuneCountInString(tt.want))
+			}
+			if !reflect.DeepEqual(payload["messages"], wantMessages) {
+				t.Error("role cap changed the conversation history")
+			}
+		})
 	}
 }
 

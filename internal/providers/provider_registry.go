@@ -2938,7 +2938,7 @@ var ProviderRegistry = map[string]ProviderMeta{
 		ServiceKinds: []string{"llm"},
 		Website:      "https://gpt.me",
 		AuthHint:     "No key required: gpt.me serves a keyless free lane. A locked model (gpt-6-sol) needs a subscription upstream.",
-		Notice:       &Notice{Text: "GPT.me is a keyless free lane. Quota is message-level and the roster rotates; a locked model needs a subscription. No account key is stored.", APIKeyURL: "https://gpt.me"},
+		Notice:       &Notice{Text: "GPT.me is a keyless free lane. Quota is message-level and the roster rotates; a locked model needs a subscription. No account key is stored. The combined system and developer prompt is truncated to 2000 characters to meet the gpt.me limit.", APIKeyURL: "https://gpt.me"},
 	},
 	"friendliai": {
 		// FriendliAI serverless lane (OmniRoute apikey metadata, pinned

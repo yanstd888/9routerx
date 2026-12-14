@@ -27,6 +27,10 @@ const (
 	gptmeDefaultModel = "gpt-6-luna"
 	gptmeLockedModel  = "gpt-6-sol"
 	gptmeBrowserUA    = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36"
+
+	// gpt.me core.js ROLE_CHARS=2000. The server rejects longer roles with
+	// 400 too_long (verified 2026-12-12).
+	gptmeRoleChars = 2000
 )
 
 // gptmeKnownModels is the set of upstream ids, and gptmeModelAliases the
@@ -137,9 +141,25 @@ func buildGptmePayload(model string, messages []translator.OpenAIMessage) map[st
 	}
 	return map[string]any{
 		"model":    model,
-		"role":     strings.TrimSpace(strings.Join(system, "\n\n")),
+		"role":     capGptmeRole(strings.TrimSpace(strings.Join(system, "\n\n"))),
 		"messages": merged,
 	}
+}
+
+// capGptmeRole counts runes to keep UTF-8 intact. The browser counts UTF-16
+// code units, so only astral characters such as emoji count differently.
+func capGptmeRole(role string) string {
+	if len(role) <= gptmeRoleChars {
+		return role
+	}
+	runes := 0
+	for i := range role {
+		if runes == gptmeRoleChars {
+			return role[:i]
+		}
+		runes++
+	}
+	return role
 }
 
 // gptmeTextOf is xrouter's textOf: a string as-is, or the text parts of a
