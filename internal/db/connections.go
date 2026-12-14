@@ -309,7 +309,7 @@ func (r *Repo) ListProviderConnections(ctx context.Context, ids []string, active
 	if err != nil {
 		return nil, fmt.Errorf("list provider connections: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var slots *[6]sql.NullString
 	if sealed {
