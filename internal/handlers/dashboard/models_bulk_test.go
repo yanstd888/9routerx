@@ -63,7 +63,7 @@ func TestSaveCustomModelsBatch_AddsNewIdsAndReportsTheRest(t *testing.T) {
 	}
 
 	rec := postCustomModels(t, router, `{"providerAlias":"nara","models":[
-		{"id":"glm-5.3","vision":true,"reasoning":true,"contextWindow":200000,"maxOutput":8192},
+		{"id":"glm-5.3","vision":true,"reasoning":true,"jailbreak":true,"thinkingFormat":"openai","contextWindow":200000,"maxOutput":8192},
 		"glm-4.7",
 		{"id":"glm-5.3"}]}`)
 	if rec.Code != http.StatusOK {
@@ -94,7 +94,10 @@ func TestSaveCustomModelsBatch_AddsNewIdsAndReportsTheRest(t *testing.T) {
 		t.Errorf("the existing model was overwritten: %s", scope["nara|glm-4.7|llm"])
 	}
 	added := scope["nara|glm-5.3|llm"]
-	for _, want := range []string{`"contextWindow":200000`, `"maxOutput":8192`, `"vision":true`, `"providerAlias":"nara"`} {
+	for _, want := range []string{
+		`"contextWindow":200000`, `"maxOutput":8192`, `"providerAlias":"nara"`,
+		`"vision":true`, `"reasoning":true`, `"jailbreak":true`, `"thinkingFormat":"openai"`,
+	} {
 		if !strings.Contains(added, want) {
 			t.Errorf("stored model %s does not carry %s", added, want)
 		}

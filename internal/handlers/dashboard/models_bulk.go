@@ -40,6 +40,7 @@ type customModelBatchEntry struct {
 	Type           string `json:"type"`
 	Vision         bool   `json:"vision"`
 	Reasoning      bool   `json:"reasoning"`
+	Jailbreak      bool   `json:"jailbreak"`
 	ContextWindow  int    `json:"contextWindow"`
 	MaxOutput      int    `json:"maxOutput"`
 	ThinkingFormat string `json:"thinkingFormat,omitempty"`
@@ -178,6 +179,7 @@ func customModelValue(alias, modelID, modelType string, entry customModelBatchEn
 		"caps": map[string]any{
 			"vision":    entry.Vision,
 			"reasoning": entry.Reasoning,
+			"jailbreak": entry.Jailbreak,
 		},
 		"contextWindow":  entry.ContextWindow,
 		"maxOutput":      entry.MaxOutput,

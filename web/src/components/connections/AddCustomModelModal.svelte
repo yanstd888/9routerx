@@ -87,6 +87,7 @@
       modelId = ''
       caps = defaultCaps()
       limits = defaultLimits()
+      thinkingFormat = ''
       testStatus = null
       testError = ''
       bulkResult = null

@@ -41,6 +41,7 @@
   import {
     importCustomModelsBestEffort,
     notifyCustomModelsChanged,
+    parseDisabledModelsMap,
     type CustomModelImportOutcome,
     type CustomModelWrite,
   } from '../../lib/customModels'
@@ -364,8 +365,8 @@
         // from /v1/models (see models_list.go appendConnectionModels); this
         // flag is what makes them selectable and filterable in the UI.
         disabled: disabledModelIds.includes(r.id),
-        testStatus: compatibleTestResults[r.id],
-        latencyMs: compatibleTestLatency[r.id],
+        testStatus: modelTestStatuses[r.id],
+        latencyMs: modelTestLatency[r.id],
         addedAt: r.addedAt,
       }
     })
@@ -452,11 +453,6 @@
   let modelAliases = $state<Record<string, string>>({})
   let isImportingCompatibleModels = $state(false)
   let isImportingLiveCatalogModels = $state(false)
-  let compatibleTesting = $state<Record<string, boolean>>({})
-  let compatibleTestResults = $state<Record<string, ModelTestStatus>>({})
-  let compatibleTestErrors = $state<Record<string, string | null>>({})
-  let compatibleTestLatency = $state<Record<string, number>>({})
-  let compatibleTestAllRunning = $state(false)
   let isRemovingCompatibleModels = $state(false)
   let canImportCompatible = $derived(providerConnections.some((c) => c.isActive !== 0))
 
@@ -910,6 +906,7 @@
 
   // Load models, settings, proxy pools
   async function loadData() {
+    const pid = providerId
     try {
       const [modelsData, settingsData, poolsData, aliasesData, capsData] = await Promise.all([
         fetchProviderModelsData(providerId, storageAlias),
@@ -932,6 +929,7 @@
           ? api.getModelCaps(providerId).catch(() => ({ caps: {} as Record<string, ModelCaps> }))
           : Promise.resolve({ caps: {} as Record<string, ModelCaps> }),
       ])
+      if (pid !== providerId) return
       const capsById = capsData?.caps || {}
       // Same guard as the call above: an alias equal to the id would spend a
       // second round trip on a map we already have.
@@ -940,6 +938,7 @@
         const aliasCaps = await api
           .getModelCaps(storageAlias)
           .catch(() => ({ caps: {} as Record<string, ModelCaps> }))
+        if (pid !== providerId) return
         const aliasMap = aliasCaps?.caps || {}
         for (const [id, entry] of Object.entries(aliasMap)) {
           if (!capsMerged[id]) capsMerged[id] = entry
@@ -2433,21 +2432,21 @@
   }
 
   async function testModel(modelId: string, silent = false) {
-    // Probes take seconds; if the panel switches provider mid-flight the
-    // verdict belongs to the old provider and must not be written here.
-    const pid = providerId
+    if (!silent && modelActionsBusy) return
+    const { signal } = modelChecks
     // The probe endpoint is chosen by `kind`: a System One model answers on
     // /v1/systemone and rejects a chat probe with its own 500, a media model
     // answers on /v1/images etc. Omitting it sent every registered model down
     // /v1/chat/completions, so systemone/media rows always errored. The row's
     // kind is already on ModelItem; look it up so every caller is correct.
-    const kind = allAvailableModels.find((m) => m.id === modelId)?.kind
+    const kind = isCompatibleNode ? undefined : allAvailableModels.find((m) => m.id === modelId)?.kind
     modelTestStatuses[modelId] = 'testing'
     modelTestErrors[modelId] = null
+    modelTestLatency[modelId] = undefined
     if (!silent) activeModelTestError = null
     try {
-      const res = await api.testModel(`${storageAlias}/${modelId}`, kind)
-      if (pid !== providerId) return
+      const res = await api.testModel(`${storageAlias}/${modelId}`, kind, signal)
+      if (signal.aborted) return
       const verdict = parseModelTestVerdict(res)
       modelTestStatuses[modelId] = verdict.status
       modelTestErrors[modelId] = verdict.error
@@ -2461,10 +2460,10 @@
         activeModelTestError = `${modelId}: ${verdict.error}`
       }
     } catch (err) {
-      if (pid !== providerId) return
-      modelTestStatuses[modelId] = 'error'
-      modelTestLatency[modelId] = undefined
-      const msg = err instanceof Error ? err.message : 'Model test failed'
+      if (signal.aborted) return
+      // A failed dashboard request gives us no verdict from the model.
+      delete modelTestStatuses[modelId]
+      const msg = `Unverified — ${err instanceof Error ? err.message : 'Model test failed'}`
       modelTestErrors[modelId] = msg
       if (!silent) activeModelTestError = `${modelId}: ${msg}`
     }
@@ -2481,12 +2480,15 @@
   }
 
   async function handleEnableModel(modelId: string) {
+    const pid = providerId
     const updated = disabledModelIds.filter((id) => id !== modelId)
-    disabledModelIds = updated
     try {
       await api.saveDisabledModels(storageAlias, updated)
+      if (pid !== providerId) return
+      disabledModelIds = updated
+      notifyCustomModelsChanged()
     } catch (err) {
-      console.error('Failed to enable model:', err)
+      notifications.error(`Failed to enable model: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
@@ -2528,12 +2530,7 @@
         ...(thinkingFormat ? { thinkingFormat } : {}),
       })
       showAddCustomModelModal = false
-      const modelsData = await fetchProviderModelsData(providerId, storageAlias)
-      customModels = modelsData.customModels
-      if (isCompatibleNode) {
-        await refreshCompatibleModels()
-      }
-      notifyCustomModelsChanged()
+      await handleModelsSaved()
     } catch (err) {
       notifications.error(`Failed to add custom model: ${err instanceof Error ? err.message : String(err)}`)
     }
@@ -2544,13 +2541,16 @@
    * the same one a single add does — the modal cannot do it, because the model
    * list belongs to this view.
    */
-  async function handleBulkModelsSaved() {
+  async function handleModelsSaved() {
+    const alias = storageAlias
     try {
-      const modelsData = await fetchProviderModelsData(providerId, storageAlias)
+      const [modelsData, capsData] = await Promise.all([
+        fetchProviderModelsData(providerId, alias),
+        api.getModelCaps(alias).catch(() => null),
+      ])
+      if (alias !== storageAlias) return
       customModels = modelsData.customModels
-      if (isCompatibleNode) {
-        await refreshCompatibleModels()
-      }
+      if (capsData) modelCaps = { ...modelCaps, ...capsData.caps }
       notifyCustomModelsChanged()
     } catch (err) {
       notifications.error(`Models were saved but the list could not be reloaded: ${err instanceof Error ? err.message : String(err)}`)
@@ -2667,35 +2667,12 @@
     }
   }
 
-  async function handleTestCompatibleModel(modelId: string) {
-    if (compatibleTesting[modelId]) return
-    const pid = providerId
-    compatibleTesting[modelId] = true
-    compatibleTestErrors[modelId] = null
-    try {
-      const res = await api.testModel(`${storageAlias}/${modelId}`)
-      if (pid !== providerId) return
-      // Kept absent when the server reports nothing, so the latency sort
-      // treats it as unmeasured rather than as the fastest model on the list.
-      if (res.latencyMs !== undefined) compatibleTestLatency[modelId] = res.latencyMs
-      const verdict = parseModelTestVerdict(res)
-      compatibleTestResults[modelId] = verdict.status
-      compatibleTestErrors[modelId] = verdict.error
-    } catch (err) {
-      if (pid !== providerId) return
-      compatibleTestResults[modelId] = 'error'
-      compatibleTestErrors[modelId] = err instanceof Error ? err.message : 'Model test failed'
-    } finally {
-      compatibleTesting[modelId] = false
-    }
-  }
-
   // Bulk removal for a node whose list came from an import. The single-row
   // delete beside each model is the same operation repeated, so this only adds
   // the one-request path; the rows it removes are exactly the ones the import
   // wrote (custom models + the aliases pointing at them), never the catalog.
   async function handleRemoveAllCompatibleModels() {
-    if (isRemovingCompatibleModels || compatibleTestAllRunning) return
+    if (modelActionsBusy) return
     const total = compatibleRows.length
     if (total === 0) return
     if (
@@ -2707,9 +2684,9 @@
     isRemovingCompatibleModels = true
     try {
       const res = await api.deleteProviderModels(storageAlias)
-      compatibleTestResults = {}
-      compatibleTestErrors = {}
-      compatibleTestLatency = {}
+      modelTestStatuses = {}
+      modelTestErrors = {}
+      modelTestLatency = {}
       await refreshCompatibleModels()
       notifyCustomModelsChanged()
       if (!res || res.count === 0) {
@@ -2721,37 +2698,6 @@
       isRemovingCompatibleModels = false
     }
   }
-
-  // Each probe is a real completion that consumes account quota, so Test all
-  // runs at most 2 at once; a lower ceiling than the registry sweep's 6.
-  const COMPATIBLE_TEST_CONCURRENCY = 2
-
-  // Bounded pool: see COMPATIBLE_TEST_CONCURRENCY above. Guarded the way
-  // runModelSweep is: a run that outlives its panel stops writing, because
-  // storageAlias may already belong to the next provider by then.
-  async function handleTestAllCompatibleModels() {
-    if (compatibleTestAllRunning) return
-    const pid = providerId
-    const ids = compatibleRows.map((r) => r.id)
-    if (ids.length === 0) return
-    compatibleTestAllRunning = true
-    compatibleTestResults = {}
-    compatibleTestErrors = {}
-    compatibleTestLatency = {}
-    try {
-      let cursor = 0
-      const workers = Array.from({ length: Math.min(COMPATIBLE_TEST_CONCURRENCY, ids.length) }, async () => {
-        while (cursor < ids.length && pid === providerId) {
-          await handleTestCompatibleModel(ids[cursor++])
-        }
-      })
-      await Promise.allSettled(workers)
-    } finally {
-      if (pid === providerId) compatibleTestAllRunning = false
-    }
-  }
-
-  let compatibleTestSummary = $derived(formatCheckAllSummary(compatibleTestResults))
 
   function copyCompatibleModel(modelId: string) {
     copyToClipboard(`${displayAlias()}/${modelId}`)
@@ -2900,7 +2846,15 @@
   let latestModels = $state<Array<{ id: string; name?: string }>>([])
   let isCheckingLatest = $state(false)
   let latestError = $state<string | null>(null)
+  let modelChecks: AbortController
   let isCheckingAll = $state(false)
+  let isDisablingDead = $state(false)
+  let modelActionsBusy = $derived(
+    isCheckingAll || isDisablingDead || isRemovingCompatibleModels || Object.values(modelTestStatuses).includes('testing')
+  )
+  let deadModelIds = $derived(
+    toolbarRows.filter((row) => !row.disabled && isDeadProbeStatus(row.testStatus)).map((row) => row.id)
+  )
   let checkAllProgress = $state({ done: 0, total: 0 })
 
   // ConnectionsView renders this panel without a {#key providerId}, so the
@@ -2919,19 +2873,17 @@
     modelTestErrors = {}
     checkAllSummary = null
     activeModelTestError = null
-    // The compatible-model probes share this panel's lifetime too: without
-    // these, a provider switch shows the previous provider's verdicts and
-    // latencies against the new provider's model list.
-    compatibleTesting = {}
-    compatibleTestResults = {}
-    compatibleTestErrors = {}
-    compatibleTestLatency = {}
-    compatibleTestAllRunning = false
+    modelTestLatency = {}
+    isDisablingDead = false
+    showAddCustomModelModal = false
+    const checks = new AbortController()
+    modelChecks = checks
     // The toolbar's filter and selection describe the previous provider's
     // rows; carrying them over would select ids that do not exist here and
     // hide the new provider's models behind a stale chip set.
     modelListFilter = { ...EMPTY_MODEL_LIST_FILTER }
     selectedModelIds = new Set()
+    return () => checks.abort()
   })
 
   // canListLiveModels comes from the backend's own capability flag
@@ -3005,6 +2957,7 @@
   // take seconds, so running all of them at once would hammer the provider and
   // the browser (a ~30-model provider fires 30 simultaneous fetches).
   const TEST_CONCURRENCY = 6
+  const COMPATIBLE_TEST_CONCURRENCY = 2
 
   // A small pause between model probes. Each probe is a real completion, so a
   // tight burst across 30+ models trips per-minute quota refusals on any
@@ -3016,44 +2969,47 @@
   // run that outlives its provider panel publishes nothing: the verdicts it
   // produced belong to a provider this panel no longer shows.
   async function runModelSweep(ids: string[]) {
-    const pid = providerId
+    if (modelActionsBusy || !ids.length) return
+    const { signal } = modelChecks
+    const limit = selectedNode?.limits?.concurrency || COMPATIBLE_TEST_CONCURRENCY
+    const concurrency = isCompatibleNode ? Math.min(COMPATIBLE_TEST_CONCURRENCY, limit) : TEST_CONCURRENCY
     isCheckingAll = true
     checkAllProgress = { done: 0, total: ids.length }
     try {
       let cursor = 0
-      const workers = Array.from({ length: Math.min(TEST_CONCURRENCY, ids.length) }, async () => {
-        while (cursor < ids.length && pid === providerId) {
+      const workers = Array.from({ length: Math.min(concurrency, ids.length) }, async () => {
+        while (cursor < ids.length && !signal.aborted) {
           const i = cursor++
           await testModel(ids[i], true)
-          if (pid !== providerId) return
+          if (signal.aborted) return
           checkAllProgress = { ...checkAllProgress, done: checkAllProgress.done + 1 }
-          await new Promise((r) => setTimeout(r, MODEL_SWEEP_DELAY_MS))
+          if (cursor < ids.length) await new Promise((r) => setTimeout(r, MODEL_SWEEP_DELAY_MS))
         }
       })
       await Promise.allSettled(workers)
-      if (pid !== providerId) return
+      if (signal.aborted) return
       modelTestStatuses = finalizeSweepStatuses(modelTestStatuses, ids)
       checkAllProgress = { done: ids.length, total: ids.length }
       const summary = formatCheckAllSummary(modelTestStatuses)
       checkAllSummary = summary
       activeModelTestError = summary.message
     } finally {
-      if (pid === providerId) isCheckingAll = false
+      if (!signal.aborted) isCheckingAll = false
     }
   }
 
   async function handleCheckAllModels() {
-    if (isCheckingAll) return
+    if (modelActionsBusy) return
     // Reset previous verdicts so the run is not confused with stale ones.
     // Only the full sweep clears them — a retry must keep the passed and
     // failed verdicts it is not re-testing.
     modelTestStatuses = {}
     modelTestErrors = {}
     checkAllSummary = null
-    // visibleModels, not allAvailableModels: the table below renders exactly
-    // this list, so probing a disabled model produced a verdict no row could
-    // show and spent an upstream request on a model the operator switched off.
-    await runModelSweep(visibleModels.map((m) => m.id))
+    modelTestLatency = {}
+    activeModelTestError = null
+    // The unfiltered rows include compatible aliases and disabled models.
+    await runModelSweep(toolbarRows.map((row) => row.id))
   }
 
   // A blocked model was never asked anything, so re-testing only those is
@@ -3061,7 +3017,7 @@
   // button looking hung for as long as the cooldown, which is exactly the
   // wait the operator is sitting through.
   async function handleRetryBlockedModels() {
-    if (isCheckingAll) return
+    if (modelActionsBusy) return
     const blockedIds = getBlockedModelIds(modelTestStatuses)
     if (blockedIds.length === 0) return
     await runModelSweep(blockedIds)
@@ -3088,32 +3044,10 @@
     selectedModelIds = new Set()
   }
 
-  // Compatible nodes probe at concurrency 2 (each probe is a real
-  // completion that spends account quota), so the batch reuses that
-  // ceiling rather than the registry sweep's 6.
-  async function handleTestSelectedCompatibleModels() {
-    if (compatibleTestAllRunning) return
-    const pid = providerId
-    const ids = selectedVisibleIds(selectedModelIds, filteredRows)
-    if (ids.length === 0) return
-    compatibleTestAllRunning = true
-    try {
-      let cursor = 0
-      const workers = Array.from({ length: Math.min(COMPATIBLE_TEST_CONCURRENCY, ids.length) }, async () => {
-        while (cursor < ids.length && pid === providerId) {
-          await handleTestCompatibleModel(ids[cursor++])
-        }
-      })
-      await Promise.allSettled(workers)
-    } finally {
-      if (pid === providerId) compatibleTestAllRunning = false
-    }
-  }
-
   // Test selected reuses the same bounded sweep as Check All, so the
-  // concurrency ceiling and the pid guard are the ones already reviewed.
+  // concurrency ceiling and cancellation apply to both actions.
   async function handleTestSelectedModels() {
-    if (isCheckingAll) return
+    if (modelActionsBusy) return
     const ids = selectedVisibleIds(selectedModelIds, filteredRows)
     if (ids.length === 0) return
     await runModelSweep(ids)
@@ -3166,41 +3100,35 @@
    * probed is not included — nobody has evidence about it.
    */
   async function handleAutoDisableDeadModels() {
-    const pid = providerId
-    const deadIds = isCompatibleNode
-      ? compatibleRows
-          .filter((r) => isDeadProbeStatus(compatibleTestResults[r.id]))
-          .map((r) => r.id)
-      : allAvailableModels
-          .filter((m) => isDeadProbeStatus(modelTestStatuses[m.id]))
-          .map((m) => m.id)
-    if (deadIds.length === 0) {
-      notifications.error('No dead models — every model that was probed either passed or has not been tested yet.')
-      return
-    }
-    const preview = await api
-      .autoDisableModels(storageAlias, deadIds, true)
-      .catch(() => null)
-    const alreadyOff = preview?.alreadyDisabled.length ?? 0
-    const willDisable = preview?.disabled.length ?? deadIds.length
-    const parts = [`Disable ${willDisable} dead model(s)?`]
-    if (alreadyOff > 0) parts.push(`${alreadyOff} already disabled.`)
-    parts.push('They stop appearing in /v1/models and every model picker, and leave the combos they were in.')
-    if (!confirm(parts.join(' '))) return
-
+    if (modelActionsBusy || !deadModelIds.length) return
+    const { signal } = modelChecks
+    const alias = storageAlias
+    isDisablingDead = true
     try {
-      const res = await api.autoDisableModels(storageAlias, deadIds)
-      if (pid !== providerId) return
-      const modelsData = await fetchProviderModelsData(providerId, storageAlias)
-      disabledModelIds = modelsData.disabledModelIds
-      customModels = modelsData.customModels
-      notifyCustomModelsChanged()
+      const preview = await api.autoDisableModels(alias, deadModelIds, true)
+      if (signal.aborted) return
+      const failed = new Set(deadModelIds)
+      const ids = preview.disabled.filter((id) => failed.has(id))
+      if (ids.length) {
+        const list = ids.slice(0, 10).join(', ') + (ids.length > 10 ? '…' : '')
+        const message = `Disable ${ids.length} dead model(s) on ${providerName}?\n\n${list}\n\n` +
+          'They will be hidden from /v1/models and pickers, and removed from smart combos. You can enable them again here.'
+        if (!confirm(message)) return
+        const result = await api.autoDisableModels(alias, ids)
+        if (signal.aborted) return
+        notifications.success(`${result.disabled.length} model(s) disabled.`)
+      }
+      // Keep the confirmed change visible even if the subsequent refresh fails.
+      disabledModelIds = [...new Set([...disabledModelIds, ...preview.alreadyDisabled, ...ids])]
       selectedModelIds = new Set()
-      const summary = [`${res.disabled.length} disabled`]
-      if (res.alreadyDisabled.length > 0) summary.push(`${res.alreadyDisabled.length} already off`)
-      notifications.success(`${summary.join(', ')}.`)
+      notifyCustomModelsChanged()
+      const stored = await api.getDisabledModels().catch(() => null)
+      if (signal.aborted) return
+      if (stored) disabledModelIds = parseDisabledModelsMap(stored)[alias] ?? disabledModelIds
     } catch (err) {
-      notifications.error(`Auto-disable failed: ${err instanceof Error ? err.message : String(err)}`)
+      if (!signal.aborted) notifications.error(`Auto-disable failed: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      if (!signal.aborted) isDisablingDead = false
     }
   }
 
@@ -3211,7 +3139,7 @@
    * the whole batch — the per-row confirm would be N dialogs.
    */
   async function handleDeleteSelectedModels() {
-    if (isCheckingAll) return
+    if (modelActionsBusy) return
     const pid = providerId
     const rows = filteredRows.filter((r) => selectedModelIds.has(r.id))
     if (rows.length === 0) return
@@ -4257,18 +4185,19 @@
             <span class="material-symbols-outlined text-[16px]">savings</span>{t('Import free only')}</button>
           <button
             type="button"
-            onclick={handleTestAllCompatibleModels}
-            disabled={compatibleRows.length === 0 || compatibleTestAllRunning}
+            onclick={handleCheckAllModels}
+            disabled={compatibleRows.length === 0 || modelActionsBusy}
+            aria-live="polite"
             title={t('Test all sends a real completion per model and consumes account quota')}
             class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-border bg-surface-2 px-3 text-xs font-medium text-text-main transition-colors hover:bg-surface-3 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
           >
-            <span class="material-symbols-outlined text-[16px]">{compatibleTestAllRunning ? 'progress_activity' : 'science'}</span>
-            {compatibleTestAllRunning ? `Checking ${compatibleTestSummary.total}/${compatibleRows.length}...` : `Check All Models (${compatibleRows.length})`}
+            <span class="material-symbols-outlined text-[16px]">{isCheckingAll ? 'progress_activity' : 'science'}</span>
+            {isCheckingAll ? `Checking ${checkAllProgress.done}/${checkAllProgress.total}...` : `Check All Models (${compatibleRows.length})`}
           </button>
           <button
             type="button"
             onclick={handleRemoveAllCompatibleModels}
-            disabled={compatibleRows.length === 0 || isRemovingCompatibleModels || compatibleTestAllRunning}
+            disabled={compatibleRows.length === 0 || modelActionsBusy}
             title={t('Remove all deletes this node\'s imported models and the aliases pointing at them; models that ship with the build stay')}
             class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-border bg-surface-2 px-3 text-xs font-medium text-text-main transition-colors hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-500 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
           >
@@ -4278,11 +4207,11 @@
           <button
             type="button"
             onclick={handleAutoDisableDeadModels}
-            disabled={compatibleRows.length === 0}
+            disabled={modelActionsBusy || !deadModelIds.length}
             title={t('Disable every model whose last probe failed. Models in cooldown are left alone; disabled models stop appearing in /v1/models and every model picker, and leave the combos they were in.')}
             class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-amber-500/40 bg-amber-500/10 px-3 text-xs font-medium text-amber-600 transition-colors hover:bg-amber-500/20 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed dark:text-amber-400"
           >
-            <span class="material-symbols-outlined text-[16px]">heart_broken</span>{t('Disable dead models')}</button>
+            <span class="material-symbols-outlined text-[16px]">heart_broken</span><span class="capitalize">{t('Disable dead models')}</span></button>
         </div>
         <p class="text-xs text-text-muted">{t('Test all sends a real completion per model and consumes account quota.')}</p>
         <p class="text-xs text-text-muted">{t('Remove all deletes this node\'s imported models and the aliases pointing at them; models that ship with the build stay.')}</p>
@@ -4302,11 +4231,11 @@
         />
         <ModelBatchBar
           selection={currentSelection}
-          busy={compatibleTestAllRunning}
+          busy={modelActionsBusy}
           canDisable
           canDelete={selectedRowsHaveCustom}
           onToggleAll={handleToolbarToggleAll}
-          onTest={handleTestSelectedCompatibleModels}
+          onTest={handleTestSelectedModels}
           onDisable={handleDisableSelectedModels}
           onEnable={handleEnableSelectedModels}
           onDelete={handleDeleteSelectedModels}
@@ -4319,9 +4248,9 @@
       {#if compatibleRows.length > 0}
         <div class="flex flex-col gap-3">
           {#each filteredRows as row (row.id)}
-            {@const tStatus = compatibleTestResults[row.id]}
-            {@const tError = compatibleTestErrors[row.id]}
-            {@const isTestingRow = compatibleTesting[row.id]}
+            {@const tStatus = modelTestStatuses[row.id]}
+            {@const tError = modelTestErrors[row.id]}
+            {@const isTestingRow = tStatus === 'testing'}
             <div class="flex items-start gap-3 p-3 rounded-lg border {tStatus === 'ok' ? 'border-green-500/40' : tStatus === 'blocked' ? 'border-amber-500/40' : tStatus === 'error' ? 'border-red-500/40' : 'border-border'} hover:bg-sidebar/50">
               <input
                 type="checkbox"
@@ -4379,8 +4308,8 @@
                     <div class="relative group/btn">
                       <button
                         type="button"
-                        onclick={() => handleTestCompatibleModel(row.id)}
-                        disabled={isTestingRow}
+                        onclick={() => testModel(row.id)}
+                        disabled={modelActionsBusy}
                         aria-label={t('Test compatible model')}
                         class="p-0.5 hover:bg-sidebar rounded text-text-muted hover:text-primary transition-colors cursor-pointer"
                       >
@@ -4393,8 +4322,8 @@
                       </span>
                     </div>
                   {/if}
-                  {#if tStatus && compatibleTestLatency[row.id] !== undefined}
-                    <span class="text-xs text-text-muted font-mono">{compatibleTestLatency[row.id]} ms</span>
+                  {#if tStatus && modelTestLatency[row.id] !== undefined}
+                    <span class="text-xs text-text-muted font-mono">{modelTestLatency[row.id]} ms</span>
                   {/if}
                   <!-- Enable/disable this one row. A disabled row stops being
                        published by /v1/models and disappears from the pickers,
@@ -4404,6 +4333,7 @@
                   <div class="relative group/btn">
                     <button
                       type="button"
+                      disabled={isDisablingDead}
                       onclick={() => (row.disabled ? handleEnableModel(row.id) : handleDisableModel(row.id))}
                       class="p-0.5 rounded text-text-muted transition-colors hover:text-primary cursor-pointer {row.disabled ? 'text-amber-500' : ''}"
                       title={row.disabled ? 'Enable this model — it returns to /v1/models and the pickers' : 'Disable this model — it stops appearing in /v1/models and the pickers'}
@@ -4422,14 +4352,15 @@
                   </div>
                 {/if}
                 {#if tError}
-                  <div class="mt-2 flex items-start gap-1.5 text-xs text-red-500 bg-red-500/10 px-2.5 py-1.5 rounded-md border border-red-500/20">
-                    <span class="material-symbols-outlined text-sm shrink-0 mt-0.5">error</span>
+                  <div class="mt-2 flex items-start gap-1.5 text-xs px-2.5 py-1.5 rounded-md border {tStatus === 'error' ? 'text-red-500 bg-red-500/10 border-red-500/20' : 'text-amber-600 dark:text-amber-400 bg-amber-500/10 border-amber-500/20'}">
+                    <span class="material-symbols-outlined text-sm shrink-0 mt-0.5">{tStatus === 'error' ? 'error' : 'info'}</span>
                     <span class="break-words font-medium leading-relaxed">{tError}</span>
                   </div>
                 {/if}
               </div>
               <button
                 type="button"
+                disabled={modelActionsBusy}
                 onclick={() => handleDeleteCompatibleModel(row)}
                 class="p-1 hover:bg-red-50 rounded text-red-500 cursor-pointer"
                 title={t('Remove model')}
@@ -4474,6 +4405,7 @@
       <div class="flex gap-2">
         <button
           type="button"
+          disabled={isDisablingDead}
           onclick={handleToggleAllModels}
           class="inline-flex items-center justify-center gap-2 font-semibold transition-[color,background-color,border-color,transform] duration-150 ease-out cursor-pointer active:scale-[0.97] bg-surface-2 hover:bg-surface-3 text-text-main border border-border h-7 px-3 text-xs rounded-[8px]"
         >
@@ -4494,7 +4426,7 @@
             <button
               type="button"
               onclick={handleRetryBlockedModels}
-              disabled={isCheckingAll}
+              disabled={modelActionsBusy}
               class="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-700 dark:text-amber-300 font-semibold text-xs cursor-pointer disabled:opacity-50"
             >
               Retry blocked ({blockedCount})
@@ -4544,7 +4476,7 @@
       <ModelFilterChips filter={modelListFilter} onChange={(f) => (modelListFilter = f)} {availableCaps} />
       <ModelBatchBar
         selection={currentSelection}
-        busy={isCheckingAll}
+        busy={modelActionsBusy}
         canDisable
         canDelete={selectedRowsHaveCustom}
         onToggleAll={handleToolbarToggleAll}
@@ -4628,7 +4560,7 @@
               <button
                 type="button"
                 onclick={() => testModel(model.id)}
-                disabled={isTestingThis}
+                disabled={modelActionsBusy}
                 class="rounded p-0.5 text-text-muted transition-opacity hover:bg-sidebar hover:text-primary opacity-100 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
                 title={modelTestErrors[model.id] || (testStatus === 'ok' ? 'Test Passed' : 'Test')}
               >
@@ -4677,6 +4609,7 @@
             <!-- Disable button -->
             <button
               type="button"
+              disabled={isDisablingDead}
               onclick={() => handleDisableModel(model.id)}
               class="ml-auto rounded p-0.5 text-text-muted opacity-100 transition-opacity hover:bg-red-500/10 hover:text-red-500 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
               title={t('Disable this model')}
@@ -4689,6 +4622,7 @@
                    disabled instead (the closest equivalent). -->
               <button
                 type="button"
+                disabled={modelActionsBusy}
                 onclick={() => handleDeleteModel(model.id)}
                 class="rounded p-0.5 text-red-500 opacity-100 transition-opacity hover:bg-red-500/10 hover:text-red-600 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
                 title={model.isCustom ? 'Delete unusable model' : 'Unusable — disable this registry model'}
@@ -4726,27 +4660,28 @@
         </button>
       {/if}
 
-      {#if visibleModels.length > 0}
+      {#if allAvailableModels.length > 0}
         <button
           type="button"
           onclick={handleCheckAllModels}
-          disabled={isCheckingAll}
+          disabled={modelActionsBusy}
+          aria-live="polite"
           class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-2 hover:bg-surface-3 px-3 py-2 text-xs text-text-main transition-colors sm:w-auto cursor-pointer disabled:opacity-50"
-          title={t('Send a minimal request to every model and mark the ones that fail')}
+          title={t('Test all sends a real completion per model and consumes account quota')}
         >
           <span class="material-symbols-outlined text-sm">{isCheckingAll ? 'progress_activity' : 'troubleshoot'}</span>
           {isCheckingAll
             ? `Checking ${checkAllProgress.done}/${checkAllProgress.total}...`
-            : `Check All Models (${visibleModels.length})`}
+            : `Check All Models (${allAvailableModels.length})`}
         </button>
         <button
           type="button"
           onclick={handleAutoDisableDeadModels}
-          disabled={isCheckingAll}
+          disabled={modelActionsBusy || !deadModelIds.length}
           class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 px-3 py-2 text-xs text-amber-600 transition-colors sm:w-auto cursor-pointer disabled:opacity-50 dark:text-amber-400"
           title={t('Disable every model whose last probe failed. Models in cooldown are left alone; disabled models stop appearing in /v1/models and every model picker, and leave the combos they were in.')}
         >
-          <span class="material-symbols-outlined text-sm">heart_broken</span>{t('Disable dead models')}</button>
+          <span class="material-symbols-outlined text-sm">heart_broken</span><span class="capitalize">{t('Disable dead models')}</span></button>
       {/if}
 
       {#if canListLiveModels && providerConnections.some((c) => c.isActive !== 0)}
@@ -4825,14 +4760,20 @@
       <div class="w-full mt-4">
         <p class="text-xs text-text-muted mb-2">Disabled models ({disabledModelIds.length}):</p>
         <div class="flex flex-wrap gap-2">
-          {#each disabledModelIds as dId}
+          {#each disabledModelIds as dId (dId)}
+            {@const status = modelTestStatuses[dId]}
             <button
               type="button"
+              disabled={isDisablingDead}
+              title={`Enable ${dId}${modelTestErrors[dId] ? ' — ' + modelTestErrors[dId] : ''}`}
               onclick={() => handleEnableModel(dId)}
               class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-black/10 dark:border-white/10 text-xs text-text-muted hover:text-primary hover:border-primary/40 hover:bg-primary/5 transition-colors cursor-pointer"
             >
               <span class="material-symbols-outlined text-[13px]">add</span>
               {dId.split('/').pop()}
+              {#if status || modelTestErrors[dId]}
+                <span class="text-text-muted">{status === 'testing' ? 'Testing…' : status === 'error' ? 'Failed' : status === 'blocked' ? 'Blocked' : modelTestErrors[dId] ? 'See details' : 'Passed'}</span>
+              {/if}
             </button>
           {/each}
         </div>
@@ -5345,7 +5286,7 @@
   providerAlias={storageAlias}
   onClose={() => (showAddCustomModelModal = false)}
   onSave={submitAddCustomModel}
-  onBulkSaved={handleBulkModelsSaved}
+  onBulkSaved={handleModelsSaved}
 />
 
 <!-- 5a. Per-provider header overrides (upstream CustomConfigCard parity) -->
