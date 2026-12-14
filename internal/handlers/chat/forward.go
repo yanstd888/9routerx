@@ -97,6 +97,14 @@ func (h *ChatHandler) forwardRequest(
 	// goes through, so no lane can quietly bypass them.
 	release, allowed := h.resilienceAdmit(ctx, provider, cfg, apiKey)
 	if !allowed {
+		// Probes skip the breaker. A full queue says nothing about the
+		// provider, even if its production breaker happens to be open.
+		if handlerutil.IsProbeContext(ctx) {
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return context.Canceled
+			}
+			return resilience.ErrSemaphoreCapacity
+		}
 		state := h.Resilience.BreakerStatus(providers.ResolveAlias(provider))
 		reason, detail, retryAfter := "semaphore", "account concurrency limit", int64(0)
 		if state.State == resilience.StateOpen || state.State == resilience.StateHalfOpen {
@@ -116,6 +124,12 @@ func (h *ChatHandler) forwardRequest(
 			Body:       []byte(fmt.Sprintf(`{"error":{"message":%q,"type":"server_error","reason":%q,"retry_after":%d}}`, message, reason, retryAfter)),
 		}
 	}
+	// With an alias or combo the client name in ctx differs from the model
+	// the upstream can name in its error. Reuse the decoded outbound body.
+	model, _ := bodyMap["model"].(string)
+	if model == "" {
+		model = translator.RequestedModelFromContext(ctx)
+	}
 	resp, err := internalproxy.ForwardOpenAI(ctx, httpClient, cfg, apiKey, body, isStream)
 	if err != nil {
 		release()
@@ -125,7 +139,7 @@ func (h *ChatHandler) forwardRequest(
 		// or 429 - and for one model's 5xx, opening it for every other model.
 		var ue *upstreamError
 		if errors.As(err, &ue) {
-			if !isModelScopedError(ue.StatusCode, extractErrorText(ue.Body), translator.RequestedModelFromContext(ctx), ue.Body) {
+			if !isModelScopedError(ue.StatusCode, extractErrorText(ue.Body), model, ue.Body) {
 				h.resilienceReport(ctx, provider, cfg, ue.StatusCode, apiKey)
 			}
 			return fmt.Errorf("forward to upstream: %w", err)
@@ -162,7 +176,7 @@ func (h *ChatHandler) forwardRequest(
 		// One model's failure must not stop the provider's other models: a
 		// 5xx that names the requested model is charged to the per-model
 		// layer (the fallback locks it) and not to the provider breaker.
-		if !isModelScopedError(resp.StatusCode, extractErrorText(respBody), translator.RequestedModelFromContext(ctx), respBody) {
+		if !isModelScopedError(resp.StatusCode, extractErrorText(respBody), model, respBody) {
 			h.resilienceReport(ctx, provider, cfg, resp.StatusCode, apiKey)
 		}
 		return &upstreamError{StatusCode: resp.StatusCode, Body: respBody, Header: resp.Header}

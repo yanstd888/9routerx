@@ -785,7 +785,7 @@ func (h *MediaHandler) withUcSession(ctx context.Context, fn func(*ucSession) (s
 		}
 	}
 	if h.Repo != nil && conn != nil {
-		_ = h.Repo.UpdateConnectionLastUsed(conn.ID)
+		_ = h.Repo.RecordConnectionSuccess(conn)
 	}
 	return fn(session)
 }

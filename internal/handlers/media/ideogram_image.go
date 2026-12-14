@@ -187,7 +187,7 @@ func (h *MediaHandler) handleIdeogramImage(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(out)
 	if h.Repo != nil {
-		_ = h.Repo.UpdateConnectionLastUsed(conn.ID)
+		_ = h.Repo.RecordConnectionSuccess(conn)
 	}
 	return nil
 }

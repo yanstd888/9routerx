@@ -1,15 +1,20 @@
 ---
 bump: patch
 ---
-fix(dashboard): persist the round-robin toggle and default providers to round robin sticky 5
+fix(routing): restore saved provider settings and default to five requests per account
 
-- The provider detail read the raw fallbackStrategy key from the parsed
-  settings API, so the toggle always rendered off after a reload. It now
-  reads connRotateStrategy (the raw key is still accepted) and the sticky
-  limit from either shape. Saving folds the parsed entry back to the raw
-  shape, so the derived rotateStrategy no longer survives turning the
-  toggle off.
-- Turning the toggle off writes an explicit fill-first strategy instead of
-  deleting the key, which would fall back to the new default.
-- Round robin is now the default for every provider, including custom ones,
-  with a sticky limit of 5 (was 3, and 1 in the strategy switch).
+- The dashboard and gateway default to round robin with a sticky limit of 5.
+  Built-in and custom providers inherit the profile strategy and limit
+  independently. Saving unrelated profile edits leaves routing choices alone.
+- Provider and media detail pages restore account rotation, the sticky limit,
+  proxy pool and proxy rotation from raw settings on re-entry. They also
+  accept parsed settings. New connections show their assigned proxy pool.
+- Turning round robin off saves `fill-first` and clears both sticky keys.
+  The saved `fallbackStrategy` takes precedence over stale parsed values.
+- Each control patches only its own fields for one provider, preserving
+  unrelated edits. Failed saves restore the last confirmed values.
+- Looking up a custom prefix and recording a successful media response no
+  longer spend extra turns in the same account's rotation window.
+- Follows the provider and profile precedence in decolua/9router at
+  `467e8ed`. 9RouterX uses round robin and 5 in place of upstream's
+  `fill-first` and 3 defaults.

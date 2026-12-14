@@ -403,6 +403,11 @@ func sanitizeProviderConnection(c *models.ProviderConnection) map[string]any {
 			safe["providerSpecificData"] = out
 		}
 	}
+	// The add-key modal stores the binding at the top level. Mirror the
+	// resolver's precedence in the nested field the dashboard reads.
+	if poolID, _ := data["proxyPoolId"].(string); poolID != "" && poolID != "__none__" {
+		mergeMapField(safe, "providerSpecificData", map[string]any{"proxyPoolId": poolID})
+	}
 	// Effective status: the toggle being on is not evidence the account
 	// works. Derived from testStatus + live cooldown + stored lastError with
 	// the same vocabulary the request path uses, so the dashboard stops

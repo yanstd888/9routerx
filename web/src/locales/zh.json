@@ -2128,6 +2128,7 @@
   "Show USD next to the converted amount": "在转换后的金额旁显示 USD",
   "Show all": "显示全部",
   "Show key": "显示密钥",
+  "Show less": "收起",
   "Show only selected models": "仅显示已选模型",
   "Show the on/off switch on each provider card permanently on desktop instead of revealing it on hover.": "在桌面端为每张提供商卡片永久显示开关，而非悬停时才显示。",
   "Show the selected models again": "再次显示所选模型",

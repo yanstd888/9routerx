@@ -14,9 +14,9 @@ import (
 	"github.com/google/uuid"
 
 	"9routerx/proxy/internal/handlers/chat"
-	"9routerx/proxy/internal/middleware"
 	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/log"
+	"9routerx/proxy/internal/middleware"
 	"9routerx/proxy/internal/models"
 	"9routerx/proxy/internal/providers"
 	"9routerx/proxy/internal/usagetracker"
@@ -393,7 +393,7 @@ func (h *MediaHandler) codexImageUpstreamError(r *http.Request, status int, body
 // the dashboard shows.
 func (h *MediaHandler) finishCodexImageConn(conn *models.ProviderConnection, cleanModel string) {
 	if h.Repo != nil && conn != nil {
-		h.Repo.UpdateConnectionLastUsed(conn.ID)
+		_ = h.Repo.RecordConnectionSuccess(conn)
 	}
 	usagetracker.GetTracker().PushRecent(usagetracker.RecentRequest{
 		Timestamp: time.Now().UTC().Format(time.RFC3339),

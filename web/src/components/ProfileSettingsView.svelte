@@ -2,6 +2,7 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from 'svelte'
   import { notifications } from '../lib/notifications'
+  import { DEFAULT_CONNECTION_STRATEGY, DEFAULT_STICKY_LIMIT, stickyLimitOf } from '../lib/providerStrategy'
   import {
     Check,
     Download,
@@ -154,8 +155,18 @@
     '[CRITICAL CODE INTEGRITY & ANTI-POISONING RULE]\n' +
     'Never substitute, rename, or alias technical provider names (e.g. opencode, opencode-zen, opencode-go, antigravity, codex, cline). Always preserve their exact original identifiers in all code, tests, and documentation.'
 
-  // Routing Strategy State
-  let fallbackStrategy = $state('failover')
+  // Only save routing choices the operator changed. Other profile edits must
+  // leave inherited defaults and existing wire values (such as fill-first) intact.
+  let fallbackStrategy = $state<string>(DEFAULT_CONNECTION_STRATEGY)
+  let stickyRoundRobinLimit = $state<number>(DEFAULT_STICKY_LIMIT)
+  let routingEdited = false
+
+  function hydrateRouting(s: Settings) {
+    if (routingEdited) return
+    fallbackStrategy = s.fallbackStrategy === 'fill-first' ? 'failover' : s.fallbackStrategy || DEFAULT_CONNECTION_STRATEGY
+    stickyRoundRobinLimit = stickyLimitOf(undefined, s.stickyRoundRobinLimit)
+  }
+
   // Unit abbreviation is a localStorage-only preference (compactUnits key);
   // there is no server-side setting for it.
   // Provider card on/off switch visibility (providerTogglePersistent,
@@ -274,7 +285,6 @@
     apply()
     markUnsaved()
   }
-  let stickyRoundRobinLimit = $state(3)
   let comboStrategy = $state('first-model')
   let forceFallback = $state(false)
 
@@ -353,8 +363,7 @@
         usageHistoryRetentionDays = settings.usageHistoryRetentionDays
       }
       if (typeof settings.sessionTimeout === 'string') sessionTimeout = settings.sessionTimeout
-      if (typeof settings.fallbackStrategy === 'string') fallbackStrategy = settings.fallbackStrategy
-      if (typeof settings.stickyRoundRobinLimit === 'number') stickyRoundRobinLimit = settings.stickyRoundRobinLimit
+      hydrateRouting(settings)
       if (typeof settings.comboStrategy === 'string') comboStrategy = settings.comboStrategy
       if (typeof settings.forceFallback === 'boolean') forceFallback = settings.forceFallback
 
@@ -394,8 +403,7 @@
         if (typeof s.proxyHarvestTarget === 'number' && s.proxyHarvestTarget > 0) proxyHarvestTarget = s.proxyHarvestTarget
         if (typeof s.proxyHarvestLoopMinutes === 'number' && s.proxyHarvestLoopMinutes >= 1) proxyHarvestLoopMinutes = s.proxyHarvestLoopMinutes
         if (s.sessionTimeout) sessionTimeout = String(s.sessionTimeout)
-        if (s.fallbackStrategy) fallbackStrategy = String(s.fallbackStrategy)
-        if (typeof s.stickyRoundRobinLimit === 'number') stickyRoundRobinLimit = s.stickyRoundRobinLimit
+        hydrateRouting(s)
         // Feature Visibility
         hiddenNav = orderHiddenNav(s.navVisibility)
         navOrder = normalizeNavOrder(s.navVisibility)
@@ -552,9 +560,8 @@
         observabilityMode,
         retentionDays,
         maxRequestRecords,
-        fallbackStrategy,
+        ...(routingEdited ? { fallbackStrategy, stickyRoundRobinLimit } : {}),
         usageHistoryRetentionDays,
-        stickyRoundRobinLimit,
         comboStrategy,
         forceFallback,
         systemPromptEnabled: enableSystemPrompt,
@@ -576,6 +583,7 @@
       // the settings it was edited alongside have been kept.
       if (usagePanelsDirty()) saveUsagePanels()
       if (loginRevision === requireLoginRevision) requireLoginEdited = false
+      routingEdited = false
       saveSuccess = true
       showSaveHint = false
       if (saveHintTimer) clearTimeout(saveHintTimer)
@@ -1241,6 +1249,7 @@
           <select
             id="fallback-strat"
             bind:value={fallbackStrategy}
+            onchange={() => (routingEdited = true)}
             class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs text-text-main focus:outline-none focus:border-brand-500"
           >
             <option value="failover">{t('Failover (Try next on error/rate-limit)')}</option>
@@ -1249,13 +1258,14 @@
           </select>
         </div>
 
-        {#if fallbackStrategy === 'sticky-round-robin'}
+        {#if fallbackStrategy === DEFAULT_CONNECTION_STRATEGY || fallbackStrategy === 'sticky-round-robin'}
           <div class="space-y-1">
             <label for="sticky-limit" class="block font-semibold text-text-main">{t('Sticky Request Limit')}</label>
             <input
               id="sticky-limit"
               type="number"
               bind:value={stickyRoundRobinLimit}
+              oninput={() => (routingEdited = true)}
               min="1"
               max="100"
               class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs font-mono text-text-main focus:outline-none focus:border-brand-500"

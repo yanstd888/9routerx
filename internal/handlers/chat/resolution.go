@@ -537,8 +537,7 @@ func codexOnlyModelSlug(model string) bool {
 	return strings.HasPrefix(lower, "gpt-daybreak-") || strings.HasPrefix(lower, "gpt-reserve")
 }
 
-// resolvePrefixProvider checks if a provider name is a providerNode prefix.
-// If so, it finds the matching connection and returns a pinned ModelInfo.
+// resolvePrefixProvider resolves a node prefix, pinning only a sole account.
 func (h *ChatHandler) resolvePrefixProvider(prefix string, model string) *ModelInfo {
 	if h.Repo == nil {
 		return nil
@@ -546,6 +545,16 @@ func (h *ChatHandler) resolvePrefixProvider(prefix string, model string) *ModelI
 	node, _, err := h.Repo.GetProviderNodeByPrefix(prefix)
 	if err != nil || node == nil {
 		return nil
+	}
+
+	// Access checks and combo expansion also resolve prefixes. Picking one of
+	// several accounts here would spend a sticky turn before dispatch.
+	conns, err := h.Repo.GetProviderConnections(node.ID, true)
+	if err != nil || len(conns) == 0 {
+		return nil
+	}
+	if len(conns) > 1 {
+		return &ModelInfo{Provider: node.ID, Model: model}
 	}
 
 	conn, _, err := h.getBestConnection(node.ID, "", nil, model)

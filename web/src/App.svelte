@@ -333,7 +333,9 @@
     connections.filter((c) => c.isActive === 1 && !!c.lastError).length
   )
   let selectedMediaCatalogItem = $derived.by(() => {
-    if (!selectedMedia) return null
+    // On a direct reload the header reads this before the catalog is populated.
+    // The catalog is a plain array, so track the end of the initial load.
+    if (isLoading || !selectedMedia) return null
     return PROVIDER_CATALOG.find((p) => p.id === selectedMedia!.providerId) || null
   })
   let selectedProviderMeta = $derived.by(() => {

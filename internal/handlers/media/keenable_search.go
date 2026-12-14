@@ -262,7 +262,7 @@ func (h *MediaHandler) runKeenable(r *http.Request, endpoint string, payload map
 	out["_latency_ms"] = time.Since(start).Milliseconds()
 
 	if conn != nil && h.Repo != nil {
-		_ = h.Repo.UpdateConnectionLastUsed(conn.ID)
+		_ = h.Repo.RecordConnectionSuccess(conn)
 		if !handlerutil.IsProbeContext(r.Context()) {
 			_ = h.Repo.UnlockConnectionModel(conn.ID, model)
 		}
