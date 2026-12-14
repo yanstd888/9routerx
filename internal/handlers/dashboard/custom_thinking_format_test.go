@@ -31,6 +31,11 @@ func TestSaveCustomModelThinkingFormat(t *testing.T) {
 	if !bytes.Contains(bad.Body.Bytes(), []byte("INVALID_THINKING_FORMAT")) {
 		t.Errorf("400 must carry code INVALID_THINKING_FORMAT: %s", bad.Body)
 	}
+	// The dashboard sends the saved fields inside the key/value envelope.
+	wrapped := post(`{"key":"acme|m2|llm","value":{"providerAlias":"acme","id":"m2","type":"llm","thinkingFormat":"gibberish"}}`)
+	if wrapped.Code != http.StatusBadRequest || !bytes.Contains(wrapped.Body.Bytes(), []byte("INVALID_THINKING_FORMAT")) {
+		t.Errorf("invalid dashboard thinking format = %d, want typed 400: %s", wrapped.Code, wrapped.Body)
+	}
 
 	// A valid value is stored and read back.
 	ok := post(`{"providerAlias":"acme","id":"m1","type":"llm","thinkingFormat":"openai"}`)

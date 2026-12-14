@@ -128,6 +128,11 @@ func (h *MediaHandler) probeModel(r *http.Request, model, kind string) testModel
 	result := readProbeResult(rec, kind)
 	result.LatencyMs = time.Since(start).Milliseconds()
 	result.ConnectionID = connectionRecorder.ID()
+	if connectionRecorder.Busy() {
+		result.Note = "not tested: account concurrency limit reached, retry when a slot is free"
+		result.Error = ""
+		return result
+	}
 	// A probe that was refused before any upstream call is "not tested", not
 	// "model dead". The resolver answers a pinned-but-ineligible or a
 	// zero-candidate provider with an error and zero network I/O; without this

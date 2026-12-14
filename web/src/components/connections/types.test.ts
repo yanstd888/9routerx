@@ -1,11 +1,11 @@
 // 9RouterX — source port and modifications by https://github.com/yanstd888/ — https://t.me/aiclub_id
 import { describe, expect, test } from 'bun:test'
-import { getIconPath, getProviderStats, groupProviderConnections, providerAuthTypes } from './types'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { compareLiveModels, getIconPath, getProviderStats, groupProviderConnections, providerAuthTypes } from './types'
+import type { ProviderConnection } from '../../api/client'
 import { __setProviderCatalogForTest } from '../../lib/providers'
 import { parseProviderRegistry } from '../../lib/providers.registry-test'
-import type { ProviderConnection } from '../../api/client'
 
 function conn(overrides: Partial<ProviderConnection> = {}): ProviderConnection {
   return {
@@ -20,6 +20,25 @@ function conn(overrides: Partial<ProviderConnection> = {}): ProviderConnection {
     ...overrides,
   } as ProviderConnection
 }
+
+describe('compareLiveModels', () => {
+  test('compares exact IDs in both directions, keeping one Add action per new model', () => {
+    const saved = [{ id: 'Keep' }, { id: 'local-only' }]
+    const live = [{ id: 'Keep' }, { id: 'org/New', name: 'New' }, { id: 'org/New' }, 'alpha', { model: 'beta' }]
+    const { added, missing } = compareLiveModels(live, saved)
+    expect(added.map(m => m.id)).toEqual(['alpha', 'beta', 'org/New'])
+    expect(added[2].name).toBe('New')
+    expect(missing).toEqual(['local-only'])
+    expect(compareLiveModels(live, [...saved, ...added])).toEqual({ added: [], missing: ['local-only'] })
+    expect(saved.map(m => m.id)).toEqual(['Keep', 'local-only'])
+  })
+
+  test('distinguishes an empty response from a matching catalog', () => {
+    const saved = [{ id: 'local-only' }]
+    expect(compareLiveModels([], saved)).toEqual({ added: [], missing: ['local-only'] })
+    expect(compareLiveModels(saved, saved)).toEqual({ added: [], missing: [] })
+  })
+})
 
 describe('providerAuthTypes', () => {
   test('counts a cookie connection rendered in the API key section', () => {
@@ -119,9 +138,8 @@ describe('getProviderStats', () => {
 
 describe('getIconPath', () => {
   test('resolves a catalog alias to the id its artwork is filed under', () => {
-    __setProviderCatalogForTest(
-      parseProviderRegistry(readFileSync(resolve(import.meta.dirname, '../../../../internal/providers/provider_registry.go'), 'utf8')),
-    )
+    const registry = resolve(import.meta.dirname, '../../../../internal/providers/provider_registry.go')
+    __setProviderCatalogForTest(parseProviderRegistry(readFileSync(registry, 'utf8')))
     expect(getIconPath('ag')).toBe('/providers/antigravity.png')
     expect(getIconPath('antigravity')).toBe('/providers/antigravity.png')
   })

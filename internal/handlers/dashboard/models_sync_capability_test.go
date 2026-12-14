@@ -86,14 +86,9 @@ func TestSyncPassthroughSkipsInvalidModelIDs(t *testing.T) {
 	t.Cleanup(cleanup)
 	h := NewDashboardHandler(repo)
 	conn := &models.ProviderConnection{ID: "conn-dahl", Provider: "dahl"}
-	live := map[string]bool{
-		providers.DeprecationKey("dahl", "good-model"):             true,
-		providers.DeprecationKey("dahl", "bad|model"):              true,
-		providers.DeprecationKey("dahl", "with space"):             true,
-		providers.DeprecationKey("dahl", strings.Repeat("x", 201)): true,
-	}
+	ids := []string{"good-model", "bad|model", "with space", strings.Repeat("x", 201)}
 
-	added, err := h.upsertPassthroughRows(conn, live)
+	added, err := h.upsertPassthroughRows(t.Context(), conn, ids)
 	if err != nil {
 		t.Fatalf("upsertPassthroughRows: %v", err)
 	}

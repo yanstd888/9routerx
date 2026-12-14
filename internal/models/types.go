@@ -29,6 +29,7 @@ type ProviderConnection struct {
 	// rotation survives a restart and behaves the same in every process.
 	LastUsedAt          *string `json:"lastUsedAt,omitempty"`
 	ConsecutiveUseCount *int    `json:"consecutiveUseCount,omitempty"`
+	RotationStamped     bool    `json:"-"` // This selection already advanced the persisted count.
 	DisabledReason      string  `json:"disabledReason,omitempty"`
 	DisabledAt          string  `json:"disabledAt,omitempty"`
 	CreatedAt           string  `json:"createdAt"`

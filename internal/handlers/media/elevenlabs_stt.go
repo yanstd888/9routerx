@@ -341,7 +341,7 @@ func (h *MediaHandler) tryElevenLabsSTTConn(w http.ResponseWriter, r *http.Reque
 	writeElevenLabsSTTResponse(w, form.get("response_format"), respBody)
 
 	if h.Repo != nil {
-		h.Repo.UpdateConnectionLastUsed(conn.ID)
+		_ = h.Repo.RecordConnectionSuccess(conn)
 		// Probes read production state; they never clear it.
 		if !handlerutil.IsProbeContext(r.Context()) {
 			_ = h.Repo.UnlockConnectionModel(conn.ID, form.Model)

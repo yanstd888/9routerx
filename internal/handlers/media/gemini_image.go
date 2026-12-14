@@ -139,7 +139,7 @@ func (h *MediaHandler) handleGeminiImage(w http.ResponseWriter, r *http.Request,
 	_, _ = w.Write(formatted)
 
 	if h.Repo != nil {
-		_ = h.Repo.UpdateConnectionLastUsed(conn.ID)
+		_ = h.Repo.RecordConnectionSuccess(conn)
 	}
 	return nil
 }

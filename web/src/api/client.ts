@@ -851,6 +851,7 @@ export interface CustomModelBatchEntry {
   type?: string
   vision?: boolean
   reasoning?: boolean
+  jailbreak?: boolean
   contextWindow?: number
   maxOutput?: number
   /** '' auto · 'openai' reasoning_effort · 'none' no thinking levels. */
@@ -2213,9 +2214,10 @@ export const api = {
    * answers on /v1/systemone, and a chat probe on it returns 500. Omit `kind`
    * for a plain LLM model.
    */
-  testModel: (model: string, kind?: string) =>
+  testModel: (model: string, kind?: string, signal?: AbortSignal) =>
     request<{ ok: boolean; error?: string; note?: string; latencyMs?: number; status?: number; blocked?: boolean; resetAt?: string; connectionId?: string; locked?: boolean; lockedUntil?: string }>('/api/models/test', {
       method: 'POST',
+      signal,
       body: JSON.stringify({ model, kind }),
     }),
 
@@ -2228,7 +2230,7 @@ export const api = {
       body: JSON.stringify(settings),
     }),
   patchSettings: (settings: Partial<Settings> | Record<string, unknown>) =>
-    request<Record<string, unknown>>('/api/settings', {
+    request<Settings>('/api/settings', {
       method: 'PATCH',
       body: JSON.stringify(settings),
     }),

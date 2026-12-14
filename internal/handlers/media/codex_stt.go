@@ -332,7 +332,7 @@ func (h *MediaHandler) lockCodexSTTAccount(r *http.Request, status int, respBody
 
 func (h *MediaHandler) finishCodexSTTConn(conn *models.ProviderConnection) {
 	if h.Repo != nil && conn != nil {
-		_ = h.Repo.UpdateConnectionLastUsed(conn.ID)
+		_ = h.Repo.RecordConnectionSuccess(conn)
 	}
 	usagetracker.GetTracker().PushRecent(usagetracker.RecentRequest{
 		Timestamp: time.Now().UTC().Format(time.RFC3339),

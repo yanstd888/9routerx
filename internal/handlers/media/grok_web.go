@@ -105,7 +105,7 @@ func (h *MediaHandler) grokCookie(ctx context.Context) (string, *http.Client, er
 		return "", nil, err
 	}
 	if h.Repo != nil && conn != nil {
-		_ = h.Repo.UpdateConnectionLastUsed(conn.ID)
+		_ = h.Repo.RecordConnectionSuccess(conn)
 	}
 	return chat.ExtractAPIKey(connData), client, nil
 }

@@ -3,13 +3,14 @@ package dashboard
 
 import (
 	"bytes"
+	"cmp"
 	"context"
-	json "encoding/json/v2"
 	"fmt"
 	"net/http"
 	"strings"
 
 	"9routerx/proxy/internal/db"
+	json "9routerx/proxy/internal/fastjson"
 	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/log"
 	"9routerx/proxy/internal/models"
@@ -59,7 +60,7 @@ func (h *DashboardHandler) HandleSyncProviderModels(w http.ResponseWriter, r *ht
 			skippedProviders = append(skippedProviders, conn.Provider)
 			continue
 		}
-		live, fetchErr := h.fetchLiveModelIDs(r, conn)
+		live, ids, fetchErr := h.fetchLiveModelIDs(r, conn)
 		if fetchErr != nil {
 			failed++
 			lastErr = fetchErr
@@ -75,7 +76,6 @@ func (h *DashboardHandler) HandleSyncProviderModels(w http.ResponseWriter, r *ht
 			lastErr = clearErr
 			continue
 		}
-		synced++
 		revived += cleared
 		// A provider with no built-in list (PassthroughModels, e.g. WorkBuddy)
 		// has nothing for RetainLiveModels to retain rows FOR: the live roster
@@ -84,14 +84,15 @@ func (h *DashboardHandler) HandleSyncProviderModels(w http.ResponseWriter, r *ht
 		// every successful sync instead of staying empty (W-5). Providers WITH
 		// a curated catalog keep RetainLiveModels only — a sync must never
 		// widen a curated catalog.
-		created, upsertErr := h.upsertPassthroughRows(conn, live)
-		added += created
+		created, upsertErr := h.upsertPassthroughRows(r.Context(), conn, ids)
 		if upsertErr != nil {
 			failed++
 			lastErr = upsertErr
 			log.Warn("models-sync", "passthrough row upsert failed", "provider", conn.Provider, "conn", conn.ID, "error", upsertErr)
 			continue
 		}
+		synced++
+		added += created
 		log.Info("models-sync", "catalogue refreshed", "provider", conn.Provider, "models", len(live), "revived", cleared, "added", added)
 	}
 
@@ -142,9 +143,8 @@ func errText(err error) string {
 // Providers WITH a curated catalog never reach here — RetainLiveModels alone
 // handles them, because a sync must never widen a curated catalog.
 //
-// A model that drops off the live roster is deprecated rather than deleted, so
-// a combo referencing it keeps a visible reason instead of a dangling id.
-func (h *DashboardHandler) upsertPassthroughRows(conn *models.ProviderConnection, live map[string]bool) (int, error) {
+// Missing models stay untouched because a connection's catalogue can be partial.
+func (h *DashboardHandler) upsertPassthroughRows(ctx context.Context, conn *models.ProviderConnection, ids []string) (int, error) {
 	if !providers.ProviderRegistry[conn.Provider].PassthroughModels {
 		return 0, nil
 	}
@@ -153,13 +153,8 @@ func (h *DashboardHandler) upsertPassthroughRows(conn *models.ProviderConnection
 		return 0, err
 	}
 	alias := conn.Provider
-	writes := make([]db.KVEntry, 0, len(live))
-	added := 0
-	for depKey := range live {
-		_, modelID, ok := providers.SplitDeprecationKey(depKey)
-		if !ok || modelID == "" || !live[depKey] {
-			continue
-		}
+	writes := make([]db.KVEntry, 0, len(ids))
+	for _, modelID := range ids {
 		// The upstream controls this id. An id the dashboard's own save paths
 		// would reject (a "|" that breaks the key split, whitespace, reserved
 		// characters, over-length) must not be persisted here either.
@@ -181,56 +176,68 @@ func (h *DashboardHandler) upsertPassthroughRows(conn *models.ProviderConnection
 			"maxOutput":     0,
 		})
 		if err != nil {
-			return added, err
+			return 0, fmt.Errorf("encode synced model: %w", err)
 		}
 		writes = append(writes, db.KVEntry{Key: key, Value: string(value)})
-		added++
+		existing[key] = "" // Also skip repeats within this response.
 	}
-	if len(writes) == 0 {
-		return 0, nil
+	if err := h.Repo.SetKVMany(ctx, "customModels", writes); err != nil {
+		return 0, fmt.Errorf("save synced models: %w", err)
 	}
-	if err := h.Repo.SetKVMany(context.Background(), "customModels", writes); err != nil {
-		return added, err
-	}
-	return added, nil
+	return len(writes), nil
 }
 
-// fetchLiveModelIDs returns the set of model ids a connection's upstream
-// currently publishes, keyed the way deprecations are keyed.
+// Catalogs may return a bare ID or an object. Decode only the fields used
+// by Check Latest Models, even when the provider returns large metadata blocks.
+type catalogModelID string
+
+func (id *catalogModelID) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && data[0] == '"' {
+		return json.Unmarshal(data, (*string)(id))
+	}
+	var row struct {
+		ID    string `json:"id"`
+		Model string `json:"model"`
+		Name  string `json:"name"`
+	}
+	if err := json.Unmarshal(data, &row); err != nil {
+		return fmt.Errorf("decode catalog model: %w", err)
+	}
+	*id = catalogModelID(cmp.Or(row.ID, row.Model, row.Name))
+	return nil
+}
+
+// fetchLiveModelIDs keeps case-insensitive deprecation keys separate from the
+// exact upstream IDs used for storage and routing.
 //
 // The caller checks canListConnectionModels first, so a non-200 here is a real
 // failure: a 400 means the connection is misconfigured (no base URL, no
 // credential), not that the provider cannot list models. Folding that into
 // "skipped" hid an actionable misconfiguration behind a success response.
-func (h *DashboardHandler) fetchLiveModelIDs(r *http.Request, conn *models.ProviderConnection) (map[string]bool, error) {
+func (h *DashboardHandler) fetchLiveModelIDs(r *http.Request, conn *models.ProviderConnection) (map[string]bool, []string, error) {
 	capture := newModelsCapture()
 	h.writeConnectionModels(capture, r, conn.ID)
 	if capture.status != http.StatusOK {
-		return nil, fmt.Errorf("catalogue unavailable (%d): %s", capture.status, strings.TrimSpace(capture.body.String()))
+		return nil, nil, fmt.Errorf("catalogue unavailable (%d): %s", capture.status, strings.TrimSpace(capture.body.String()))
 	}
 
 	var resp struct {
-		Models []struct {
-			ID    string `json:"id"`
-			Model string `json:"model"`
-		} `json:"models"`
+		Models []catalogModelID `json:"models"`
 	}
 	if err := json.Unmarshal(capture.body.Bytes(), &resp); err != nil {
-		return nil, fmt.Errorf("invalid catalogue response: %w", err)
+		return nil, nil, fmt.Errorf("invalid catalogue response: %w", err)
 	}
 
 	live := make(map[string]bool, len(resp.Models))
+	ids := make([]string, 0, len(resp.Models))
 	for _, m := range resp.Models {
-		id := m.ID
-		if id == "" {
-			id = m.Model
-		}
-		if id == "" {
+		if m == "" {
 			continue
 		}
-		live[providers.DeprecationKey(conn.Provider, id)] = true
+		live[providers.DeprecationKey(conn.Provider, string(m))] = true
+		ids = append(ids, string(m))
 	}
-	return live, nil
+	return live, ids, nil
 }
 
 // modelsCapture is a ResponseWriter that keeps what the discovery handler wrote
