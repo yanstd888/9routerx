@@ -6,14 +6,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	json "encoding/json/v2"
+
+	"github.com/chromedp/chromedp"
 )
 
 // TestFlattenMessagesParity pins prompt.js: single user turn verbatim, richer
@@ -295,6 +300,50 @@ func TestMusatBrowserTurnMedia(t *testing.T) {
 	}
 }
 
+func TestMusatOpenUsesFetchedBrowser(t *testing.T) {
+	resolve, allocate := musatResolveBrowser, musatNewAllocator
+	t.Cleanup(func() { musatResolveBrowser, musatNewAllocator = resolve, allocate })
+	path := filepath.Join(t.TempDir(), "chrome.exe")
+	musatResolveBrowser = func(context.Context) (string, error) { return path, nil }
+	var commands [][]string
+	musatNewAllocator = func(ctx context.Context, opts ...chromedp.ExecAllocatorOption) (context.Context, context.CancelFunc) {
+		// Inspect the actual command assembled by chromedp, then stop before exec.
+		opts = append(opts, chromedp.ModifyCmdFunc(func(cmd *exec.Cmd) {
+			commands = append(commands, cmd.Args)
+			cmd.Err = errors.New("offline fixture")
+		}))
+		return chromedp.NewExecAllocator(ctx, opts...)
+	}
+	r := newMusatCDPRunner(time.Minute)
+	for _, account := range []string{"first", "second"} {
+		_, err := r.Open(t.Context(), account, "")
+		if musatStatusForError(err) != http.StatusBadGateway || len(commands) == 0 {
+			t.Fatalf("expected synthetic launch failure after resolution, got %v", err)
+		}
+		args := commands[len(commands)-1]
+		if args[0] != path {
+			t.Fatalf("exec path = %q, want %q", args[0], path)
+		}
+		for _, flag := range []string{"--headless", "--no-sandbox", "--disable-dev-shm-usage"} {
+			if !slices.Contains(args, flag) {
+				t.Errorf("missing %s in %v", flag, args)
+			}
+		}
+	}
+	musatResolveBrowser = func(context.Context) (string, error) {
+		return "", errors.New("automatic download disabled by BROWSER_AUTO_DOWNLOAD=false")
+	}
+	_, err := r.Open(t.Context(), "third", "")
+	if musatStatusForError(err) != http.StatusServiceUnavailable || musatCodeForError(err) != "muse_web_browser_unavailable" || len(commands) != 2 {
+		t.Fatalf("unavailable error = %v, launch attempts = %d", err, len(commands))
+	}
+	for _, hint := range []string{"CHROME_PATH", "PATH", "browser-runtime", "Chrome for Testing", "BROWSER_AUTO_DOWNLOAD=false"} {
+		if !strings.Contains(err.Error(), hint) {
+			t.Errorf("missing %q in %v", hint, err)
+		}
+	}
+}
+
 // TestMusatCDPRunnerSweepsIdleContexts pins the reduced-footprint rule: an
 // idle context past the TTL is closed, an in-use one survives.
 func TestMusatCDPRunnerSweepsIdleContexts(t *testing.T) {
@@ -315,6 +364,52 @@ func TestMusatCDPRunnerSweepsIdleContexts(t *testing.T) {
 	}
 	if _, ok := r.entries["live"]; !ok {
 		t.Error("live entry removed")
+	}
+}
+
+func TestMusatProvisioningGates(t *testing.T) {
+	oldResolve := musatResolveBrowser
+	global, enabled := webExecutorsGloballyEnabled.Load(), musatWebEnabled.Load()
+	t.Cleanup(func() {
+		musatResolveBrowser = oldResolve
+		SetWebExecutorsEnabled(global)
+		SetMusatWebEnabled(enabled)
+	})
+	SetWebExecutorsEnabled(false)
+	for _, tt := range []struct {
+		name, master, provider string
+		toggle                 bool
+		status, calls          int
+	}{
+		{"defaults", "", "", false, 403, 0},
+		{"provider only", "", "true", false, 403, 0},
+		{"global only", "true", "", false, 403, 0},
+		{"kill switch", "true", "false", true, 403, 0},
+		{"both enabled", "true", "true", false, 503, 1},
+		{"dashboard enabled", "true", "", true, 503, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("ENABLE_WEB_EXECUTORS", tt.master)
+			t.Setenv("MUSE_WEB_ENABLED", tt.provider)
+			SetMusatWebEnabled(tt.toggle)
+			calls := 0
+			musatResolveBrowser = func(context.Context) (string, error) {
+				calls++
+				return "", errors.New("offline resolver")
+			}
+			client := &http.Client{Transport: roundTripFunc(func(*http.Request) *http.Response {
+				return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader(""))}
+			})}
+			rec := httptest.NewRecorder()
+			err := ForwardMusatWeb(rec, &Request{Ctx: t.Context(), Client: client, APIKey: "fixture", ConnectionID: t.Name(),
+				Body: []byte(`{"messages":[{"role":"user","content":"hi"}]}`)})
+			if err == nil || rec.Code != tt.status || calls != tt.calls {
+				t.Fatalf("status %d, resolver calls %d, error %v", rec.Code, calls, err)
+			}
+			if calls == 1 && !strings.Contains(rec.Body.String(), "muse_web_browser_unavailable") {
+				t.Errorf("unexpected error response %s", rec.Body)
+			}
+		})
 	}
 }
 

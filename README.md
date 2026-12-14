@@ -591,8 +591,6 @@ Do not replace the key casually. Losing it can make sealed credentials unrecover
 
 9RouterX can also drive claude.ai's web interface with the `sessionKey` browser cookie through a provider named `claude-web`. **It is disabled by default and it is not part of the free-tier catalog.** Enable it with `CLAUDE_WEB_ENABLED=true` or the toggle in Dashboard → Web Cookie Providers; `CLAUDE_WEB_ENABLED=false` is the operator kill-switch that always wins.
 
-The `musat-web` provider (muse.ai) follows the same opt-in policy, gated twice: `ENABLE_WEB_EXECUTORS` and `MUSE_WEB_ENABLED` (or the dashboard toggle), both off by default, with `MUSE_WEB_ENABLED=false` as the kill-switch. `MUSE_WEB_CDP_WS_URL` optionally points at an already-running Chromium DevTools endpoint; otherwise the local browser is discovered. It automates the consumer web app with your own session cookies, so it may break anytime and is used at your own risk.
-
 Be clear about what this lane is before enabling it:
 
 - It violates [Anthropic's terms of service](https://www.anthropic.com/legal/consumer-terms) — the account you paste the cookie from risks restriction or ban.
@@ -601,6 +599,14 @@ Be clear about what this lane is before enabling it:
 - Usage is estimated locally (characters per token); claude.ai reports no counts on this lane.
 
 If you enable it anyway: paste the `sessionKey` cookie from a logged-in claude.ai browser into the connection's API-key field, keep the toggle on, and point your client's model at `claude-web`.
+
+### Musat Web (muse.ai, opt-in)
+
+The `musat-web` provider automates the consumer web app with your own session cookies. Use it at your own risk. Both gates default to off. Enable `ENABLE_WEB_EXECUTORS` and either set `MUSE_WEB_ENABLED=true` or turn on the dashboard toggle. `MUSE_WEB_ENABLED=false` overrides the toggle.
+
+**Chromium provisioning.** On the first enabled browser request, 9RouterX checks `CHROME_PATH`, then the system PATH and standard install locations, then the newest verified copy in `<data dir>/browser-runtime/chrome-<version>/`. If none is available, it downloads Google Chrome for Testing Stable, checks `--version` and marks the installation `READY`. Installing `google-chrome-stable` on PATH avoids the download. Set `BROWSER_AUTO_DOWNLOAD=false` to use only existing browsers or `BROWSER_DOWNLOAD_TIMEOUT` to change the 600-second timeout.
+
+The cache is shared across accounts and never checks for updates in the background. To refresh it, stop 9RouterX, run `rm -rf browser-runtime` from the resolved data directory (`DATA_DIR` if configured), then restart. After a failed download, restart to retry.
 
 ## Frequently Asked Questions (FAQ)
 

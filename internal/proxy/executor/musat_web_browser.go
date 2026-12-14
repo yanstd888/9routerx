@@ -20,7 +20,7 @@ import (
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
 
-	"9routerx/proxy/internal/browserlogin"
+	"9routerx/proxy/internal/browserfetch"
 	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/log"
 	"9routerx/proxy/internal/proxy"
@@ -245,11 +245,19 @@ func newMusatCDPRunner(ttl time.Duration) *musatCDPRunner {
 	}
 }
 
+var (
+	musatResolveBrowser = browserfetch.Resolve
+	musatNewAllocator   = chromedp.NewExecAllocator
+)
+
 func (r *musatCDPRunner) Open(ctx context.Context, key, cookieHeader string) (musatBrowserPage, error) {
-	executable := browserlogin.FindBrowser()
-	if executable == "" {
+	executable, err := musatResolveBrowser(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, musatErrorf(musatErrUnavailable,
-			"Muse Web needs a Chrome/Chromium binary; install Google Chrome or set CHROME_PATH to an existing Chrome")
+			"Muse Web could not resolve Chrome via CHROME_PATH, system PATH or standard locations, browser-runtime, or Chrome for Testing download (opt out with BROWSER_AUTO_DOWNLOAD=false): %v", err)
 	}
 
 	now := r.now()
@@ -265,10 +273,11 @@ func (r *musatCDPRunner) Open(ctx context.Context, key, cookieHeader string) (mu
 	r.mu.Unlock()
 
 	entry.once.Do(func() {
-		allocCtx, cancelAlloc := chromedp.NewExecAllocator(context.Background(),
+		allocCtx, cancelAlloc := musatNewAllocator(context.Background(),
 			chromedp.ExecPath(executable),
 			chromedp.Headless,
 			chromedp.NoSandbox,
+			chromedp.Flag("disable-dev-shm-usage", true),
 			chromedp.UserAgent(musatUserAgent),
 		)
 		browserCtx, cancelTab := chromedp.NewContext(allocCtx)

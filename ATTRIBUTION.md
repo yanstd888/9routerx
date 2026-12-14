@@ -39,6 +39,7 @@ appears:
 | Telegram webhook + team/tenant cost centers | OmniRoute webhooks/teams concepts | `internal/webhooks/telegram.go`, `internal/teams/` |
 | Web executors (chatgpt-web, gemini-web DOM capture/browser lease, deepseek-web PoW, muse-web) | serenhope/9router patterns | `internal/proxy/executor/*_web*.go` |
 | muse.ai browser executor + media lanes (musat-web) | decolua/9router `open-sse/executors/muse-web*` + `handlers/imageProviders/muse-web.js` (MIT, execute at pin 1742745) | `internal/proxy/executor/musat_web*.go`, `internal/handlers/media/musat_web.go` |
+| Chromium provisioning for musat-web | First-use installation and browser discovery follow decolua/9router `open-sse/services/lazyRuntime.js` and `open-sse/executors/browserExecutableCheck.js` (MIT, 1742745). Google supplies Chrome for Testing through its [public Stable metadata](https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json). | `internal/browserfetch/`, `internal/proxy/executor/musat_web_browser.go` |
 | A2A protocol surface | Public A2A spec (Agent-to-Agent protocol) | `internal/a2a/` |
 | Webhooks multi-target (Telegram/Discord/Slack/Generic) | OmniRoute webhooks concept | `internal/webhooks/` |
 | MCP server | Public MCP spec (Anthropic) | `internal/mcpserver/` |
