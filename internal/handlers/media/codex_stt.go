@@ -85,7 +85,9 @@ func (h *MediaHandler) handleCodexSTT(w http.ResponseWriter, r *http.Request, bo
 		if attemptErr == nil {
 			return nil
 		}
-		lastErr = attemptErr
+		if !handlerutil.ProbeConnectionRecorderFrom(r.Context()).KeepPreviousFailure() {
+			lastErr = attemptErr
+		}
 		if usePinned {
 			return lastErr
 		}
@@ -94,7 +96,7 @@ func (h *MediaHandler) handleCodexSTT(w http.ResponseWriter, r *http.Request, bo
 		// burning the remaining accounts on the same refused body.
 		var stErr *codexSTTError
 		if errors.As(attemptErr, &stErr) && (stErr.status == 400 || stErr.status == 413 || stErr.status == 504) {
-			return attemptErr
+			return lastErr
 		}
 		excludeIDs = append(excludeIDs, conn.ID)
 	}
@@ -105,8 +107,12 @@ func (h *MediaHandler) handleCodexSTT(w http.ResponseWriter, r *http.Request, bo
 // client errors (bad audio, unsupported parameters) are answered as-is
 // because they say nothing about the account's health.
 func (h *MediaHandler) tryCodexSTTConn(w http.ResponseWriter, r *http.Request, body []byte, conn *models.ProviderConnection, connData *chat.ConnectionData) error {
+	markProbeNotAttempted := func(reason string) {
+		handlerutil.ProbeConnectionRecorderFrom(r.Context()).MarkNotAttempted(reason)
+	}
 	apiKey := chat.ExtractAPIKey(connData)
 	if apiKey == "" {
+		markProbeNotAttempted("Codex connection has no API key")
 		return fmt.Errorf("no API key found for codex connection %s", conn.ID)
 	}
 	refreshed, _, err := h.ChatH.RefreshOAuthTokenIfExpired(conn.ID, apiKey)
@@ -116,9 +122,11 @@ func (h *MediaHandler) tryCodexSTTConn(w http.ResponseWriter, r *http.Request, b
 
 	form, err := parseCodexSTTForm(body, r.Header.Get("Content-Type"))
 	if err != nil {
+		markProbeNotAttempted("local transcription request was rejected: " + err.Error())
 		return err
 	}
 	if err := validateCodexSTTForm(form); err != nil {
+		markProbeNotAttempted("local transcription request was rejected: " + err.Error())
 		return err
 	}
 
@@ -132,6 +140,7 @@ func (h *MediaHandler) tryCodexSTTConn(w http.ResponseWriter, r *http.Request, b
 		}
 	}
 	if !codexTokenRE.MatchString(apiKey) || !codexAccountRE.MatchString(accountID) {
+		markProbeNotAttempted("Codex account credentials are incomplete")
 		return codexSTTFailure(401, "A valid Codex OAuth account is required")
 	}
 
@@ -139,11 +148,13 @@ func (h *MediaHandler) tryCodexSTTConn(w http.ResponseWriter, r *http.Request, b
 	case codexSTTSlots <- struct{}{}:
 		defer func() { <-codexSTTSlots }()
 	default:
+		markProbeNotAttempted("Codex transcription capacity reached, retry when a slot is free")
 		return codexSTTFailure(503, "Transcription capacity reached")
 	}
 
 	wav, err := codexConvertAudio(form.file)
 	if err != nil {
+		markProbeNotAttempted("local audio conversion failed: " + err.Error())
 		return err
 	}
 

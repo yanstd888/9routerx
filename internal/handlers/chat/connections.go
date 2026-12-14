@@ -264,6 +264,14 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 	var conn *models.ProviderConnection
 	var err error
 	isProbe := handlerutil.IsProbeContext(ctx)
+	// After an attempt, a media retry can exhaust its remaining candidates.
+	// Preserve the result returned by the account it already tried.
+	selectionError := func(err error) error {
+		if isProbe && len(excludeIDs) == 0 {
+			handlerutil.ProbeConnectionRecorderFrom(ctx).MarkNotAttempted(err.Error())
+		}
+		return err
+	}
 
 	if connectionID != "" {
 		conn, err = h.Repo.GetProviderConnectionByID(connectionID)
@@ -271,7 +279,7 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 			return nil, nil, fmt.Errorf("failed to fetch connection %s: %w", connectionID, err)
 		}
 		if conn == nil {
-			return nil, nil, fmt.Errorf("connection %s not found", connectionID)
+			return nil, nil, selectionError(fmt.Errorf("connection %s not found", connectionID))
 		}
 		// A pinned connection must still belong to the requested provider:
 		// callers forward x-connection-id straight from the client, so without
@@ -286,23 +294,12 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 		// row never matches and the request falls through to the configured
 		// strategy. Honouring the pin unconditionally made the dashboard's
 		// enable/disable toggle a no-op for every pinned request.
-		ineligible, reason := h.pinnedConnectionIneligible(conn, excludeIDs, model)
-		if ineligible && isProbe && conn.IsActive == 1 && !slices.Contains(excludeIDs, conn.ID) {
-			if strings.HasPrefix(reason, "account cooldown") || strings.HasPrefix(reason, "model lock") || reason == "quota cache" {
-				// Probes bypass cooldown / locks to test actual upstream reachability,
-				// but must still honor model enablement, disabled accounts, and strict assignment.
-				ineligible = false
-			}
-		}
-		if ineligible && isProbe && reason == "disabled" {
-			// A probe is pinned to ONE account on purpose: a scheduled ping exists
-			// to start that account's quota window. Dropping the pin let the
-			// strategy answer with a different, active connection, so the ping
-			// spent a healthy account's window and left the disabled one exactly
-			// as closed as it was. Upstream never pings an inactive account at
-			// all (quotaAutoPing.js filters isActive: true), so this refuses
-			// rather than redirects.
-			return nil, nil, fmt.Errorf("connection %s is disabled; a probe is not redirected to another account", connectionID)
+		ineligible, reason := h.pinnedConnectionIneligible(conn, excludeIDs, model, isProbe)
+		if ineligible && isProbe {
+			// A scheduled ping targets one account. A dashboard sweep already
+			// walks the candidates, so redirecting a pin here can spend the
+			// same account twice after a retryable failure.
+			return nil, nil, selectionError(fmt.Errorf("connection %s unavailable (%s), probe cannot use this account", connectionID, reason))
 		}
 		if ineligible {
 			log.Warn("connections", "pinned connection ineligible, falling back to strategy",
@@ -342,14 +339,14 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 				handlerutil.ProbeConnectionRecorderFrom(ctx).Set(conn.ID)
 				return conn, connData, nil
 			}
-			return nil, nil, fmt.Errorf("no active connections for provider: %s", provider)
+			return nil, nil, selectionError(fmt.Errorf("no active connections for provider: %s", provider))
 		}
 
 		settings, settingsErr := h.Repo.GetSettings()
 		connections = filterConnectionsForModel(provider, connections, model, settings)
 
 		if len(connections) == 0 {
-			return nil, nil, fmt.Errorf("no connection assigned to model %s for provider %s under strict assignment", model, provider)
+			return nil, nil, selectionError(fmt.Errorf("no connection assigned to model %s for provider %s under strict assignment", model, provider))
 		}
 
 		// A codex account only serves the models it was granted. The pin is
@@ -359,7 +356,7 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 		// src/sse/services/auth.js:86-89, :100-148).
 		connections = filterConnectionsByEnabledModels(provider, connections, model)
 		if len(connections) == 0 {
-			return nil, nil, fmt.Errorf("no connection for provider %s has model %s enabled", provider, model)
+			return nil, nil, selectionError(fmt.Errorf("no connection for provider %s has model %s enabled", provider, model))
 		}
 
 		// Node state before rotation: a node whose contract has ended, or whose
@@ -372,6 +369,9 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 		if refusal, blocked := h.providerNodeBlocked(ctx, nodeState, provider, h.providerLimitsFor(ctx, nodeState, provider)); blocked {
 			log.Warn("connections", "provider node unusable",
 				"provider", provider, "model", model, "axis", refusal.Axis)
+			if isProbe && len(excludeIDs) == 0 {
+				handlerutil.ProbeConnectionRecorderFrom(ctx).MarkNotAttempted(providerRefusalMessage(provider, refusal))
+			}
 			return nil, nil, h.providerLimitError(ctx, provider, refusal)
 		}
 
@@ -532,7 +532,7 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 					"no available connections for provider: %s (all in cooldown, earliest reset %s)",
 					provider, cooldownUntil.UTC().Format(time.RFC3339))
 			}
-			return nil, nil, fmt.Errorf("no available connections for provider: %s (all excluded)", provider)
+			return nil, nil, selectionError(fmt.Errorf("no available connections for provider: %s (all excluded)", provider))
 		}
 	}
 
@@ -622,7 +622,7 @@ func (h *ChatHandler) applyProviderProxyPool(connData *ConnectionData, provider 
 // before it looks for a preferred connection (src/sse/services/auth.js:100-148):
 // disabled rows, explicitly excluded rows, active model locks, and connections
 // the provider's strict model assignment does not bind to this model.
-func (h *ChatHandler) pinnedConnectionIneligible(conn *models.ProviderConnection, excludeIDs []string, model string) (bool, string) {
+func (h *ChatHandler) pinnedConnectionIneligible(conn *models.ProviderConnection, excludeIDs []string, model string, isProbe bool) (bool, string) {
 	if conn == nil {
 		return true, "nil connection"
 	}
@@ -632,23 +632,29 @@ func (h *ChatHandler) pinnedConnectionIneligible(conn *models.ProviderConnection
 	if slices.Contains(excludeIDs, conn.ID) {
 		return true, "excluded"
 	}
-	if until, ok := db.ConnectionBlockedUntil(conn.Data); ok && until.After(time.Now()) {
-		return true, "account cooldown until " + until.UTC().Format(time.RFC3339)
+	// Bypass only temporary locks. Clearing the first ineligibility reason
+	// after the fact also bypassed the model restrictions below it.
+	if !isProbe {
+		if until, ok := db.ConnectionBlockedUntil(conn.Data); ok && until.After(time.Now()) {
+			return true, "account cooldown until " + until.UTC().Format(time.RFC3339)
+		}
 	}
 	if model == "" {
 		return false, ""
 	}
-	lockKey := canonicalLockModel(conn.Provider, model)
-	if locked, _ := h.Repo.IsConnectionModelLocked(conn.ID, lockKey); locked {
-		return true, "model lock " + lockKey
-	}
-	if lockKey != model {
-		if locked, _ := h.Repo.IsConnectionModelLocked(conn.ID, model); locked {
-			return true, "model lock " + model
+	if !isProbe {
+		lockKey := canonicalLockModel(conn.Provider, model)
+		if locked, _ := h.Repo.IsConnectionModelLocked(conn.ID, lockKey); locked {
+			return true, "model lock " + lockKey
 		}
-	}
-	if quotaCacheBlocked(conn.Provider, conn.ID, model) {
-		return true, "quota cache"
+		if lockKey != model {
+			if locked, _ := h.Repo.IsConnectionModelLocked(conn.ID, model); locked {
+				return true, "model lock " + model
+			}
+		}
+		if quotaCacheBlocked(conn.Provider, conn.ID, model) {
+			return true, "quota cache"
+		}
 	}
 
 	if !codexAccountServesModel(conn, model) {

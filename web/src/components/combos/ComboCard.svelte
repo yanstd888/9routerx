@@ -13,7 +13,7 @@
     Wand2,
     X
   } from 'lucide-svelte'
-  import type { Combo } from '../../api/client'
+  import type { ComboModelTestResult, Combo } from '../../api/client'
   import Card from '../../lib/ui/Card.svelte'
   import {
     comboStrategyOptions,
@@ -52,8 +52,8 @@
     onTest?: (combo: Combo) => void
     isTesting?: boolean
     testData?: {
-      results?: Record<string, { ok: boolean; latencyMs: number; error?: string }>
-      summary?: { total: number; alive: number; dead: number }
+      results?: Record<string, ComboModelTestResult>
+      summary?: { total: number; alive: number; dead: number; skipped: number }
       activeModel?: string | null
     } | null
     isSelected?: boolean
@@ -153,14 +153,14 @@
               {@const res = testData?.results?.[model]}
               {@const isModelActive = isTesting && (testData?.activeModel ? testData.activeModel === model : !res)}
               <code
-                class="inline-flex min-w-0 max-w-full items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-xs transition-colors {res ? (res.ok ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-medium' : 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-400 font-medium') : 'border-transparent bg-black/5 dark:bg-white/5 text-text-muted'}"
-                title={res ? (res.ok ? `Alive · ${res.latencyMs}ms` : `Dead · ${res.error || 'Failed'}`) : isModelActive ? 'Testing...' : undefined}
+                class="inline-flex min-w-0 max-w-full items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-xs transition-colors {res?.skipped ? 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400' : res ? (res.ok ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-medium' : 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-400 font-medium') : 'border-transparent bg-black/5 dark:bg-white/5 text-text-muted'}"
+                title={res?.skipped ? 'Skipped · ' + (res.note || res.error || 'Unverified') : res ? (res.ok ? `Alive · ${res.latencyMs}ms` : `Dead · ${res.error || 'Failed'}`) : isModelActive ? 'Testing...' : undefined}
               >
                 {#if isModelActive}
                   <span class="material-symbols-outlined animate-spin text-[12px] text-brand-500">progress_activity</span>
                 {:else if res}
-                  <span class="material-symbols-outlined text-[13px] {res.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">
-                    {res.ok ? 'check_circle' : 'cancel'}
+                  <span class="material-symbols-outlined text-[13px] {res.skipped ? 'text-amber-600 dark:text-amber-400' : res.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">
+                    {res.skipped ? 'help' : res.ok ? 'check_circle' : 'cancel'}
                   </span>
                 {/if}
                 <!-- PASS-2 (pattern 7): a 60+ char model id used to wrap the pill
@@ -168,7 +168,7 @@
                      full name to the tooltip, while the capability icons stay
                      pinned at the pill's right edge. -->
                 <span class="min-w-0 max-w-[28rem] truncate" title={model}>{model}</span>
-                {#if res?.ok}
+                {#if res?.ok && !res.skipped}
                   <span class="text-[10px] opacity-75 font-sans font-normal">{res.latencyMs}ms</span>
                 {/if}
                 {#if isAutoMember(combo, model)}
@@ -199,8 +199,8 @@
             {/if}
             {#if testData?.summary}
               <span class="inline-flex items-center gap-1 ml-1">
-                <span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium {testData.summary.dead > 0 ? 'bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/30' : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30'}">
-                  {testData.summary.alive}/{testData.summary.total} Alive
+                <span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium {testData.summary.dead > 0 ? 'bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/30' : testData.summary.skipped ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400' : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30'}">
+                  {testData.summary.alive}/{testData.summary.total} Alive{#if testData.summary.skipped} · {testData.summary.skipped} skipped{/if}
                 </span>
               </span>
             {/if}

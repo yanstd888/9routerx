@@ -152,6 +152,14 @@ describe("applyModelListFilter — status groups", () => {
     deepStrictEqual(ids(applyModelListFilter(rows, filter({ status: { available: false, disabled: false, error: false, untested: true, deprecated: false } }))), ["fresh", "off", "gone"]);
   });
 
+  test("a skipped check stays untested until a fresh pass", () => {
+    const untested = filter({ status: { ...EMPTY_MODEL_LIST_FILTER.status, untested: true } });
+    const retry = row({ testStatus: "skipped" });
+    deepStrictEqual(ids(applyModelListFilter([retry], untested)), [retry.id]);
+    retry.testStatus = "ok";
+    deepStrictEqual(ids(applyModelListFilter([retry], untested)), []);
+  });
+
   test("deprecated selects badged rows", () => {
     deepStrictEqual(ids(applyModelListFilter(rows, filter({ status: { available: false, disabled: false, unavailable: false, error: false, untested: false, deprecated: true } }))), ["gone"]);
   });

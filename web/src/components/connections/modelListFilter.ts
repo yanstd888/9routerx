@@ -13,11 +13,12 @@
 
 import { matchesSearch, parseSearchQuery, type ParsedSearchQuery } from '../../lib/modelSearchFilter'
 
+import type { ModelTestStatus } from './modelCheckAll'
+export type { ModelTestStatus } from './modelCheckAll'
+
 export type ModelSource = 'registry' | 'custom' | 'legacyAlias'
 
 export type SortMode = 'registry' | 'az' | 'za' | 'latency-asc' | 'latency-desc' | 'added-desc' | 'added-asc'
-
-export type ModelTestStatus = 'ok' | 'error' | 'blocked' | 'testing'
 
 /** One row as the toolbar sees it. The caller maps its own list into this. */
 export interface ModelRowView {
@@ -155,7 +156,7 @@ function matchesGroups(filter: ModelListFilter, row: ModelRowView): boolean {
       (filter.status.disabled && row.disabled) ||
       (filter.status.unavailable && isRowUnavailable(row)) ||
       (filter.status.error && (row.testStatus === 'error' || row.testStatus === 'blocked')) ||
-      (filter.status.untested && row.testStatus === undefined) ||
+      (filter.status.untested && (row.testStatus === undefined || row.testStatus === 'skipped')) ||
       (filter.status.deprecated && row.deprecated)
     if (!statusOk) return false
   }

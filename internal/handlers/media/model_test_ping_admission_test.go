@@ -84,9 +84,21 @@ func TestModelProbeRecheckWhileAccountBusy(t *testing.T) {
 		t.Fatal("busy request never reached upstream")
 	}
 	got := probe(model)
-	if got.OK || got.Blocked || got.Error != "" || got.Status == http.StatusServiceUnavailable ||
+	if got.OK || got.Blocked || !got.Skipped || got.Error != "" || got.Status == http.StatusServiceUnavailable ||
 		!strings.Contains(got.Note, "not tested: account concurrency limit") || hits.Load() != 1 {
 		t.Errorf("busy re-check = %+v, hits = %d, want untested", got, hits.Load())
+	}
+	// A missing key on an earlier candidate must not turn a busy account
+	// into a hard failure when neither account could send the probe.
+	priority := 0
+	if err := repo.CreateProviderConnectionFull("empty", provider, "apikey", "empty", &priority, `{}`); err != nil {
+		t.Fatal(err)
+	}
+	if got := probe(model); !got.Skipped || got.OK || got.Status != 0 || got.Error != "" || hits.Load() != 1 {
+		t.Errorf("missing key then busy account = %+v, hits = %d, want skipped", got, hits.Load())
+	}
+	if err := repo.SetConnectionStatus("empty", false); err != nil {
+		t.Fatal(err)
 	}
 	// A second account can still serve the re-check. A real upstream 503
 	// on that account must survive a later local refusal on the busy one.
@@ -112,5 +124,115 @@ func TestModelProbeRecheckWhileAccountBusy(t *testing.T) {
 	}
 	if got := probe(model); !got.OK || got.ConnectionID != "conn-recheck" || hits.Load() != 3 {
 		t.Errorf("re-check after release = %+v, hits = %d", got, hits.Load())
+	}
+}
+
+func TestCodexSTTModelProbeSkipsLocalRefusals(t *testing.T) {
+	t.Run("a locally unusable account cannot mask the next account", func(t *testing.T) {
+		h := newCodexSTTHandler(t)
+		priority := 0
+		if err := h.Repo.CreateProviderConnectionFull("missing", "codex", "oauth", "missing", &priority, `{"apiKey":"no-account-id"}`); err != nil {
+			t.Fatal(err)
+		}
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"text":"hello"}`))
+		}))
+		t.Cleanup(up.Close)
+		withCodexSTTUpstream(t, up.URL)
+		got := h.probeModel(newProbeRequest(t), "codex/transcribe", "stt")
+		if !got.OK || got.Skipped || got.ConnectionID != "conn-cx-stt" {
+			t.Fatalf("probe with a spare transcription account = %+v", got)
+		}
+	})
+
+	t.Run("transcription capacity", func(t *testing.T) {
+		h := newCodexSTTHandler(t)
+		for range cap(codexSTTSlots) {
+			codexSTTSlots <- struct{}{}
+		}
+		t.Cleanup(func() {
+			for range cap(codexSTTSlots) {
+				<-codexSTTSlots
+			}
+		})
+
+		got := h.probeModel(httptest.NewRequest(http.MethodPost, "/api/models/test", nil), "codex/transcribe", "stt")
+		if got.OK || !got.Skipped || got.Status != 0 || got.Error != "" || !strings.Contains(got.Note, "capacity reached") {
+			t.Fatalf("Codex STT probe under local capacity pressure = %+v, want skipped", got)
+		}
+	})
+
+	t.Run("audio converter unavailable", func(t *testing.T) {
+		h := newCodexSTTHandler(t)
+		previous := codexConvertAudio
+		codexConvertAudio = func([]byte) ([]byte, error) {
+			return nil, codexSTTFailure(http.StatusServiceUnavailable, "ffmpeg is required for transcription")
+		}
+		t.Cleanup(func() { codexConvertAudio = previous })
+
+		got := h.probeModel(httptest.NewRequest(http.MethodPost, "/api/models/test", nil), "codex/transcribe", "stt")
+		if got.OK || !got.Skipped || got.Status != 0 || got.Error != "" || !strings.Contains(got.Note, "ffmpeg is required") {
+			t.Fatalf("Codex STT probe without local ffmpeg = %+v, want skipped", got)
+		}
+	})
+}
+
+func TestModelProbeMediaFallback(t *testing.T) {
+	t.Run("all image accounts lack entitlement", func(t *testing.T) {
+		h := newCodexSTTHandler(t)
+		if err := h.Repo.UpdateConnectionData("conn-cx-stt", `{"providerSpecificData":{"chatgptPlanType":"free"}}`); err != nil {
+			t.Fatal(err)
+		}
+		got := h.probeModel(newProbeRequest(t), "codex/gpt-image-1", "image")
+		if !got.Skipped || got.OK || got.Error != "" || got.Status != 0 || !strings.Contains(got.Note, "paid ChatGPT plan") {
+			t.Fatalf("no eligible image account = %+v, want skipped", got)
+		}
+	})
+	t.Run("transcription refusal before an unusable spare", func(t *testing.T) {
+		h := newCodexSTTHandler(t)
+		priority := 2
+		if err := h.Repo.CreateProviderConnectionFull("missing", "codex", "oauth", "missing", &priority, `{}`); err != nil {
+			t.Fatal(err)
+		}
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		}))
+		t.Cleanup(up.Close)
+		withCodexSTTUpstream(t, up.URL)
+		got := h.probeModel(newProbeRequest(t), "codex/transcribe", "stt")
+		if got.Skipped || got.OK || got.Error == "" || got.Status != http.StatusServiceUnavailable || got.ConnectionID != "conn-cx-stt" {
+			t.Fatalf("transcription failure = %+v, want a real 503 via conn-cx-stt", got)
+		}
+	})
+	t.Run("speech refusal then recovery", func(t *testing.T) {
+		h, repo, _, _, _ := setupNvidiaTTS(t)
+		var calls atomic.Int32
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if calls.Add(1) == 1 {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			_, _ = w.Write(silentWAV())
+		}))
+		t.Cleanup(up.Close)
+		if err := repo.UpdateConnectionData("conn-nv", `{"apiKey":"test-key","baseUrl":"`+up.URL+`"}`); err != nil {
+			t.Fatal(err)
+		}
+		first := h.probeModel(newProbeRequest(t), "nvidia/magpie", "tts")
+		second := h.probeModel(newProbeRequest(t), "nvidia/magpie", "tts")
+		if first.Skipped || first.OK || first.Status != http.StatusServiceUnavailable || !strings.Contains(first.Error, "unavailable") ||
+			!second.OK || second.Skipped || calls.Load() != 2 {
+			t.Fatalf("speech checks = %+v then %+v after %d calls, want 503 then pass", first, second, calls.Load())
+		}
+	})
+}
+
+func TestModelProbeCanceledIsSkipped(t *testing.T) {
+	h := newCodexSTTHandler(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	got := h.ProbeModelForHealth(ctx, "ds/deepseek-chat")
+	if got.OK || !got.Skipped || got.Error != "" || got.Status != 0 || !strings.Contains(got.Note, "cancel") {
+		t.Fatalf("canceled probe = %+v, want skipped", got)
 	}
 }

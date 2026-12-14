@@ -11,7 +11,7 @@
     Plus,
     X
   } from 'lucide-svelte'
-  import type { Combo, ComboRulesPreview, SmartRule } from '../../api/client'
+  import type { ComboModelTestResult, Combo, ComboRulesPreview, SmartRule } from '../../api/client'
   import { api } from '../../api/client'
   import { getModelCaps } from '../../lib/models'
   import Button from '../../lib/ui/Button.svelte'
@@ -204,7 +204,7 @@
 
   // Draft model testing state
   let isTestingDraft = $state(false)
-  let draftTestResults = $state<Record<string, { ok: boolean; latencyMs: number; error?: string }>>({})
+  let draftTestResults = $state<Record<string, ComboModelTestResult>>({})
   let draftActiveModel = $state<string | null>(null)
   // Four of the options need data the editor does not already hold, so it is
   // fetched lazily on first use rather than on every open.
@@ -255,12 +255,12 @@
           const res = await api.testComboModels(editingCombo?.id || 'draft', { models: [model], kind: 'llm' })
           const r = res.results?.find((x) => x.model === model)
           if (r) {
-            draftTestResults[model] = { ok: r.ok, latencyMs: r.latencyMs, error: r.error }
+            draftTestResults[model] = r
           } else {
-            draftTestResults[model] = { ok: false, latencyMs: 0, error: 'No result' }
+            draftTestResults[model] = { ok: false, skipped: true, latencyMs: 0, error: 'No result' }
           }
         } catch (e) {
-          draftTestResults[model] = { ok: false, latencyMs: 0, error: e instanceof Error ? e.message : String(e) }
+          draftTestResults[model] = { ok: false, skipped: true, latencyMs: 0, error: e instanceof Error ? e.message : String(e) }
         }
       }
     } finally {
@@ -720,10 +720,11 @@
             <span class="hidden sm:inline">{isTestingDraft ? "Testing..." : "Test Models"}</span>
           </button>
           {#if Object.keys(draftTestResults).length > 0}
-            {@const alive = Object.values(draftTestResults).filter((r) => r.ok).length}
+            {@const alive = Object.values(draftTestResults).filter((r) => !r.skipped && r.ok).length}
+            {@const skipped = Object.values(draftTestResults).filter((r) => r.skipped).length}
             {@const total = Object.keys(draftTestResults).length}
             <span class="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 shrink-0 whitespace-nowrap">
-              {alive}/{total} Alive
+              {alive}/{total} Alive{#if skipped} · {skipped} skipped{/if}
             </span>
           {/if}
         </div>
@@ -772,18 +773,18 @@
                   title={t('Click to edit')}
                 >
                   <code
-                    class="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-xs transition-colors {res ? (res.ok ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-medium' : 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-400 font-medium') : 'border-transparent bg-transparent text-text-main'}"
-                    title={res ? (res.ok ? `Alive · ${res.latencyMs}ms` : `Dead · ${res.error || 'Failed'}`) : isModelActive ? 'Testing...' : 'Click to edit'}
+                    class="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-xs transition-colors {res?.skipped ? 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400' : res ? (res.ok ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-medium' : 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-400 font-medium') : 'border-transparent bg-transparent text-text-main'}"
+                    title={res?.skipped ? 'Skipped · ' + (res.note || res.error || 'Unverified') : res ? (res.ok ? `Alive · ${res.latencyMs}ms` : `Dead · ${res.error || 'Failed'}`) : isModelActive ? 'Testing...' : 'Click to edit'}
                   >
                     {#if isModelActive}
                       <span class="material-symbols-outlined animate-spin text-[12px] text-brand-500">progress_activity</span>
                     {:else if res}
-                      <span class="material-symbols-outlined text-[13px] {res.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">
-                        {res.ok ? 'check_circle' : 'cancel'}
+                      <span class="material-symbols-outlined text-[13px] {res.skipped ? 'text-amber-600 dark:text-amber-400' : res.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">
+                        {res.skipped ? 'help' : res.ok ? 'check_circle' : 'cancel'}
                       </span>
                     {/if}
                     <span>{model}</span>
-                    {#if res?.ok}
+                    {#if res?.ok && !res.skipped}
                       <span class="text-[10px] opacity-75 font-sans font-normal">{res.latencyMs}ms</span>
                     {/if}
                   </code>

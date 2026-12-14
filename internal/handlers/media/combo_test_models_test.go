@@ -83,6 +83,21 @@ func TestHandleComboTestModels(t *testing.T) {
 		}
 	})
 
+	t.Run("a model without an eligible account is skipped in the summary", func(t *testing.T) {
+		body := strings.NewReader(`{"models":["testprov/good-model","ds/no-account"]}`)
+		req := httptest.NewRequest(http.MethodPost, "/api/combos/draft/test-models", body)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		var resp comboTestModelsResponse
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &resp) != nil {
+			t.Fatalf("response %d %s", rec.Code, rec.Body.String())
+		}
+		s := resp.Summary
+		if s.Total != 2 || s.Alive != 1 || s.Dead != 0 || s.Skipped != 1 || len(resp.Results) != 2 || !resp.Results[0].OK || !resp.Results[1].Skipped {
+			t.Fatalf("want one pass and one skip, got %s", rec.Body.String())
+		}
+	})
+
 	t.Run("supports draft testing by providing models in the body directly", func(t *testing.T) {
 		reqBody := `{"models":["testprov/good-model"],"kind":"llm"}`
 		req := httptest.NewRequest(http.MethodPost, "/api/combos/draft/test-models", strings.NewReader(reqBody))

@@ -72,7 +72,7 @@ func (h *MediaHandler) handleAntigravityImage(w http.ResponseWriter, r *http.Req
 		}
 		if attemptErr := h.tryAntigravityImageConn(w, r, body, prompt, cleanModel, aspectRatio, conn, connData); attemptErr == nil {
 			return nil
-		} else {
+		} else if !handlerutil.ProbeConnectionRecorderFrom(r.Context()).KeepPreviousFailure() {
 			lastErr = attemptErr
 		}
 		if usePinned {
@@ -92,6 +92,7 @@ func imagePinnedConnectionID(r *http.Request) string {
 func (h *MediaHandler) tryAntigravityImageConn(w http.ResponseWriter, r *http.Request, body []byte, prompt, cleanModel, aspectRatio string, conn *models.ProviderConnection, connData *chat.ConnectionData) error {
 	apiKey := chat.ExtractAPIKey(connData)
 	if apiKey == "" {
+		handlerutil.ProbeConnectionRecorderFrom(r.Context()).MarkNotAttempted("connection has no API key")
 		return fmt.Errorf("no API key found for antigravity connection %s", conn.ID)
 	}
 

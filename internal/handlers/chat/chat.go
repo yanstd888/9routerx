@@ -323,16 +323,23 @@ func (h *ChatHandler) handleSingleModel(ctx context.Context, w http.ResponseWrit
 			return
 		}
 		if errors.Is(result, resilience.ErrSemaphoreCapacity) {
-			handlerutil.ProbeConnectionRecorderFrom(ctx).MarkBusy()
+			handlerutil.ProbeConnectionRecorderFrom(ctx).MarkNotAttempted(
+				"account concurrency limit reached, retry when a slot is free",
+			)
 			cw.WriteHeader(http.StatusTooManyRequests)
 			return
+		}
+		if handlerutil.IsProbeContext(ctx) {
+			if attempt, refused := providerLimitRefusal(result); refused {
+				handlerutil.ProbeConnectionRecorderFrom(ctx).MarkNotAttempted(providerRefusalMessage(modelInfo.Provider, attempt))
+			}
 		}
 		// Free-tier fallback chain: the provider's own accounts are
 		// exhausted, so a free-tier refusal here is a provider-level
 		// condition. Walk the healthy free providers that serve the same
 		// model. `body` is the client's pristine bytes, so each candidate
 		// gets its own model rewrite and jailbreak resolution.
-		if h.freeChainArmed(modelInfo.Provider) {
+		if !handlerutil.IsProbeContext(ctx) && h.freeChainArmed(modelInfo.Provider) {
 			if chainErr := h.runFreeFallbackChain(ctx, cw, body, modelInfo.Provider, modelInfo.Model, requestedModel, isStream, translateResponse, "/v1/chat/completions", result); chainErr == nil {
 				return
 			}

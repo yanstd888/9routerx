@@ -11,30 +11,54 @@ import (
 // one; without this holder a failed verdict cannot say which account was
 // tested, and an operator reads "model dead" where one account was cooldown.
 type ProbeConnectionRecorder struct {
-	mu   sync.Mutex
-	id   string
-	busy bool
+	mu                 sync.Mutex
+	id                 string
+	lastFailedID       string
+	notAttemptedReason string
 }
 
-// MarkBusy records a terminal local refusal separately from any upstream
-// response, which may carry the same status or message as the gateway.
-func (r *ProbeConnectionRecorder) MarkBusy() {
+// MarkNotAttempted records a local refusal that prevented the probe reaching
+// its provider. The same status or message can also come from an upstream.
+func (r *ProbeConnectionRecorder) MarkNotAttempted(reason string) {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.busy = true
+	if r.notAttemptedReason == "" {
+		r.notAttemptedReason = reason
+	}
 }
 
-// Busy reports whether the probe ran out of account slots before dispatch.
-func (r *ProbeConnectionRecorder) Busy() bool {
+// NotAttemptedReason returns the local reason the probe did not reach the
+// provider, or an empty string when no such refusal was recorded.
+func (r *ProbeConnectionRecorder) NotAttemptedReason() string {
+	if r == nil {
+		return ""
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.notAttemptedReason
+}
+
+// KeepPreviousFailure pairs the media retry loop's last error with the
+// account that returned it. A later local refusal cannot replace that reply.
+func (r *ProbeConnectionRecorder) KeepPreviousFailure() bool {
 	if r == nil {
 		return false
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.busy
+	if r.notAttemptedReason == "" {
+		r.lastFailedID = r.id
+		return false
+	}
+	if r.lastFailedID == "" {
+		return false
+	}
+	r.id = r.lastFailedID
+	r.notAttemptedReason = ""
+	return true
 }
 
 // Set records a connection id once the resolver has chosen one.
@@ -45,6 +69,7 @@ func (r *ProbeConnectionRecorder) Set(id string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.id = id
+	r.notAttemptedReason = ""
 }
 
 // ID returns the recorded connection id, empty when no connection was chosen.

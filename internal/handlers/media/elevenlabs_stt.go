@@ -261,7 +261,7 @@ func (h *MediaHandler) handleElevenLabsSTT(w http.ResponseWriter, r *http.Reques
 		}
 		if attemptErr := h.tryElevenLabsSTTConn(w, r, form, conn, connData); attemptErr == nil {
 			return nil
-		} else {
+		} else if !handlerutil.ProbeConnectionRecorderFrom(r.Context()).KeepPreviousFailure() {
 			lastErr = attemptErr
 		}
 		if usePinned {
@@ -274,6 +274,7 @@ func (h *MediaHandler) handleElevenLabsSTT(w http.ResponseWriter, r *http.Reques
 func (h *MediaHandler) tryElevenLabsSTTConn(w http.ResponseWriter, r *http.Request, form *elevenLabsSTTForm, conn *models.ProviderConnection, connData *chat.ConnectionData) error {
 	apiKey := chat.ExtractAPIKey(connData)
 	if apiKey == "" {
+		handlerutil.ProbeConnectionRecorderFrom(r.Context()).MarkNotAttempted("connection has no API key")
 		return fmt.Errorf("no API key found for %s connection %s", conn.Provider, conn.ID)
 	}
 

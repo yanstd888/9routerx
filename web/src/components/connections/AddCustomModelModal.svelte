@@ -2,6 +2,7 @@
 <script lang="ts">
   import { t } from '../../lib/i18n.svelte'
   // Port of upstream AddCustomModelModal.js (dashboard/providers/[id]).
+  import { parseModelTestVerdict, type ModelTestStatus } from './modelCheckAll'
   import Button from '../../lib/ui/Button.svelte'
   import Modal from '../../lib/ui/Modal.svelte'
   import Toggle from '../../lib/ui/Toggle.svelte'
@@ -47,7 +48,7 @@
   let limits = $state<ModelLimits>(defaultLimits())
   // '' = auto (detect from name), 'openai' = reasoning_effort, 'none' = no levels.
   let thinkingFormat = $state<'' | 'openai' | 'none'>('')
-  let testStatus = $state<'testing' | 'ok' | 'error' | null>(null)
+  let testStatus = $state<ModelTestStatus | null>(null)
   let testError = $state('')
   let saving = $state(false)
 
@@ -103,16 +104,27 @@
 
   let cleanId = $derived(plan.ids.length === 1 ? plan.ids[0] : stripAlias(modelId.trim()))
 
+  let currentTest: AbortController | undefined
+  $effect(() => {
+    if (!isOpen) return
+    return () => currentTest?.abort()
+  })
+
   async function handleTest() {
     if (!cleanId || testStatus === 'testing') return
+    currentTest = new AbortController()
+    const { signal } = currentTest
     testStatus = 'testing'
     testError = ''
     try {
-      const data = await api.testModel(`${providerAlias}/${cleanId}`)
-      testStatus = data.ok ? 'ok' : 'error'
-      testError = data.error || ''
+      const data = await api.testModel(`${providerAlias}/${cleanId}`, undefined, signal)
+      if (signal.aborted) return
+      const verdict = parseModelTestVerdict(data)
+      testStatus = verdict.status
+      testError = verdict.error || ''
     } catch (err) {
-      testStatus = 'error'
+      if (signal.aborted) return
+      testStatus = 'skipped'
       testError = err instanceof Error ? err.message : String(err)
     }
   }
@@ -173,6 +185,7 @@
           oninput={(e) => {
             modelId = (e.target as HTMLInputElement).value
             bulkResult = null
+            currentTest?.abort()
             testStatus = null
             testError = ''
           }}
@@ -325,7 +338,11 @@
       <div class="flex items-center gap-2 text-sm text-green-600">
         <span class="material-symbols-outlined text-base">check_circle</span>{t('Model is reachable')}</div>
     {/if}
-    {#if testStatus === 'error'}
+    {#if testStatus === 'skipped' || testStatus === 'blocked'}
+      <div class="flex items-start gap-2 text-sm text-amber-600 dark:text-amber-400">
+        <span>{testStatus === 'skipped' ? 'Skipped' : 'Blocked'} — {testError}</span>
+      </div>
+    {:else if testStatus === 'error'}
       <div class="flex items-start gap-2 text-sm text-red-500">
         <span class="material-symbols-outlined text-base shrink-0">cancel</span>
         <span>{testError || 'Model not reachable'}</span>

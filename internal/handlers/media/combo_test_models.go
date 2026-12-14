@@ -18,6 +18,7 @@ type comboTestModelsRequest struct {
 }
 
 type comboModelTestItem struct {
+	Skipped   bool   `json:"skipped,omitempty"`
 	Model     string `json:"model"`
 	OK        bool   `json:"ok"`
 	LatencyMs int64  `json:"latencyMs"`
@@ -39,6 +40,7 @@ func comboItemFromProbe(model string, res testModelResult) comboModelTestItem {
 	return comboModelTestItem{
 		Model:        model,
 		OK:           res.OK,
+		Skipped:      res.Skipped || res.Blocked,
 		LatencyMs:    res.LatencyMs,
 		Error:        res.Error,
 		Status:       res.Status,
@@ -52,9 +54,10 @@ func comboItemFromProbe(model string, res testModelResult) comboModelTestItem {
 }
 
 type comboTestSummary struct {
-	Total int `json:"total"`
-	Alive int `json:"alive"`
-	Dead  int `json:"dead"`
+	Skipped int `json:"skipped,omitempty"`
+	Total   int `json:"total"`
+	Alive   int `json:"alive"`
+	Dead    int `json:"dead"`
 }
 
 type comboTestModelsResponse struct {
@@ -132,20 +135,23 @@ func (h *MediaHandler) HandleComboTestModels(w http.ResponseWriter, r *http.Requ
 		results = append(results, comboItemFromProbe(cleanModel, probeRes))
 	}
 
-	alive := 0
+	alive, skipped := 0, 0
 	for _, res := range results {
-		if res.OK {
+		if res.Skipped {
+			skipped++
+		} else if res.OK {
 			alive++
 		}
 	}
-	dead := len(results) - alive
+	dead := len(results) - alive - skipped
 
 	resp := comboTestModelsResponse{
 		ComboID: comboID,
 		Summary: comboTestSummary{
-			Total: len(results),
-			Alive: alive,
-			Dead:  dead,
+			Total:   len(results),
+			Alive:   alive,
+			Dead:    dead,
+			Skipped: skipped,
 		},
 		Results: results,
 	}

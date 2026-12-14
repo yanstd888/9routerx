@@ -43,6 +43,15 @@ export interface ProviderConnection {
   providerSpecificData?: { assignedModel?: string | null; [key: string]: unknown }
 }
 
+export interface ComboModelTestResult {
+  ok: boolean
+  skipped?: boolean
+  latencyMs: number
+  error?: string
+  note?: string
+  status?: number
+}
+
 export interface Combo {
   id: string
   name: string
@@ -2215,7 +2224,7 @@ export const api = {
    * for a plain LLM model.
    */
   testModel: (model: string, kind?: string, signal?: AbortSignal) =>
-    request<{ ok: boolean; error?: string; note?: string; latencyMs?: number; status?: number; blocked?: boolean; resetAt?: string; connectionId?: string; locked?: boolean; lockedUntil?: string }>('/api/models/test', {
+    request<{ ok: boolean; skipped?: boolean; error?: string; note?: string; latencyMs?: number; status?: number; blocked?: boolean; resetAt?: string; connectionId?: string; locked?: boolean; lockedUntil?: string }>('/api/models/test', {
       method: 'POST',
       signal,
       body: JSON.stringify({ model, kind }),
@@ -3092,8 +3101,8 @@ export const api = {
   testComboModels: (id: string, opts?: { models?: string[]; kind?: string }) =>
     request<{
       comboId: string
-      summary: { total: number; alive: number; dead: number }
-      results: Array<{ model: string; ok: boolean; latencyMs: number; error?: string; status?: number }>
+      summary: { total: number; alive: number; dead: number; skipped?: number }
+      results: Array<ComboModelTestResult & { model: string }>
     }>(`/api/combos/${encodeURIComponent(id)}/test-models`, {
       method: 'POST',
       body: JSON.stringify(opts || {}),

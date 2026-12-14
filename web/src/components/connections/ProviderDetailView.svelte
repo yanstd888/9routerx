@@ -494,7 +494,7 @@
   // absent rather than default to 0.
   let modelTestLatency = $state<Record<string, number | undefined>>({})
   let activeModelTestError = $state<string | null>(null)
-  let checkAllSummary = $state<CheckAllSummary | null>(null)
+  let modelTestSeverity = $state<CheckAllSummary['severity']>(null)
 
   // Modals state
   let showRiskNoticeModal = $state(false)
@@ -2374,15 +2374,19 @@
       // measurement is cleared rather than left stale.
       modelTestLatency[modelId] = res.latencyMs
       if (!silent && verdict.error) {
+        modelTestSeverity = verdict.status === 'error' ? 'error' : verdict.status === 'blocked' ? 'blocked' : 'warning'
         activeModelTestError = `${modelId}: ${verdict.error}`
       }
     } catch (err) {
       if (signal.aborted) return
       // A failed dashboard request gives us no verdict from the model.
-      delete modelTestStatuses[modelId]
+      modelTestStatuses[modelId] = 'skipped'
       const msg = `Unverified — ${err instanceof Error ? err.message : 'Model test failed'}`
       modelTestErrors[modelId] = msg
-      if (!silent) activeModelTestError = `${modelId}: ${msg}`
+      if (!silent) {
+        modelTestSeverity = 'warning'
+        activeModelTestError = `${modelId}: ${msg}`
+      }
     }
   }
 
@@ -2797,7 +2801,7 @@
     checkAllProgress = { done: 0, total: 0 }
     modelTestStatuses = {}
     modelTestErrors = {}
-    checkAllSummary = null
+    modelTestSeverity = null
     activeModelTestError = null
     modelTestLatency = {}
     isDisablingDead = false
@@ -2901,7 +2905,7 @@
       modelTestStatuses = finalizeSweepStatuses(modelTestStatuses, ids)
       checkAllProgress = { done: ids.length, total: ids.length }
       const summary = formatCheckAllSummary(modelTestStatuses)
-      checkAllSummary = summary
+      modelTestSeverity = summary.severity
       activeModelTestError = summary.message
     } finally {
       if (!signal.aborted) isCheckingAll = false
@@ -2915,7 +2919,7 @@
     // failed verdicts it is not re-testing.
     modelTestStatuses = {}
     modelTestErrors = {}
-    checkAllSummary = null
+    modelTestSeverity = null
     modelTestLatency = {}
     activeModelTestError = null
     // The unfiltered rows include compatible aliases and disabled models.
@@ -4055,6 +4059,36 @@
   </div>
   {/if}
 
+  {#if activeModelTestError}
+    {@const isBlockedSeverity = modelTestSeverity === 'blocked'}
+    {@const isCautionSeverity = isBlockedSeverity || modelTestSeverity === 'warning'}
+    {@const blockedCount = getBlockedModelIds(modelTestStatuses).length}
+    <div class="mb-3 flex items-start gap-2.5 rounded-lg border {isCautionSeverity ? 'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400' : 'border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400'} p-3 text-xs">
+      <span class="material-symbols-outlined shrink-0 text-base">{isBlockedSeverity ? 'schedule' : isCautionSeverity ? 'info' : 'error'}</span>
+      <div class="flex-1 font-medium leading-relaxed flex items-center justify-between gap-2 flex-wrap">
+        <span>{activeModelTestError}</span>
+        {#if blockedCount > 0}
+          <button
+            type="button"
+            onclick={handleRetryBlockedModels}
+            disabled={modelActionsBusy}
+            class="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-700 dark:text-amber-300 font-semibold text-xs cursor-pointer disabled:opacity-50"
+          >
+            Retry blocked ({blockedCount})
+          </button>
+        {/if}
+      </div>
+      <button
+        type="button"
+        onclick={() => { activeModelTestError = null; modelTestSeverity = null; }}
+        class="hover:opacity-75 cursor-pointer shrink-0"
+        title={t('Dismiss')}
+      >
+        <span class="material-symbols-outlined text-sm">close</span>
+      </button>
+    </div>
+  {/if}
+
   <!-- 4. Models Card: compatible nodes use upstream CompatibleModelsSection layout -->
   {#if isCompatibleNode}
   <div class="bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-soft)] p-6">
@@ -4169,7 +4203,7 @@
             {@const tStatus = modelTestStatuses[row.id]}
             {@const tError = modelTestErrors[row.id]}
             {@const isTestingRow = tStatus === 'testing'}
-            <div class="flex items-start gap-3 p-3 rounded-lg border {tStatus === 'ok' ? 'border-green-500/40' : tStatus === 'blocked' ? 'border-amber-500/40' : tStatus === 'error' ? 'border-red-500/40' : 'border-border'} hover:bg-sidebar/50">
+            <div class="flex items-start gap-3 p-3 rounded-lg border {tStatus === 'ok' ? 'border-green-500/40' : tStatus === 'blocked' || tStatus === 'skipped' ? 'border-amber-500/40' : tStatus === 'error' ? 'border-red-500/40' : 'border-border'} hover:bg-sidebar/50">
               <input
                 type="checkbox"
                 checked={selectedModelIds.has(row.id)}
@@ -4179,9 +4213,9 @@
               />
               <span
                 class="material-symbols-outlined text-base text-text-muted mt-0.5"
-                style={tStatus === 'ok' ? 'color:#22c55e' : tStatus === 'blocked' ? 'color:#f59e0b' : tStatus === 'error' ? 'color:#ef4444' : undefined}
+                style={tStatus === 'ok' ? 'color:#22c55e' : tStatus === 'blocked' || tStatus === 'skipped' ? 'color:#f59e0b' : tStatus === 'error' ? 'color:#ef4444' : undefined}
               >
-                {tStatus === 'ok' ? 'check_circle' : tStatus === 'blocked' ? 'schedule' : tStatus === 'error' ? 'cancel' : 'smart_toy'}
+                {tStatus === 'ok' ? 'check_circle' : tStatus === 'blocked' ? 'schedule' : tStatus === 'skipped' ? 'help' : tStatus === 'error' ? 'cancel' : 'smart_toy'}
               </span>
               <div class="flex-1 min-w-0">
                 <p class="text-sm font-medium truncate">{row.id}</p>
@@ -4272,6 +4306,7 @@
                 {#if tError}
                   <div class="mt-2 flex items-start gap-1.5 text-xs px-2.5 py-1.5 rounded-md border {tStatus === 'error' ? 'text-red-500 bg-red-500/10 border-red-500/20' : 'text-amber-600 dark:text-amber-400 bg-amber-500/10 border-amber-500/20'}">
                     <span class="material-symbols-outlined text-sm shrink-0 mt-0.5">{tStatus === 'error' ? 'error' : 'info'}</span>
+                    {#if tStatus === 'skipped'}<strong>Skipped</strong>{/if}
                     <span class="break-words font-medium leading-relaxed">{tError}</span>
                   </div>
                 {/if}
@@ -4333,34 +4368,6 @@
       </div>
     </div>
 
-    {#if activeModelTestError}
-      {@const isBlockedSeverity = checkAllSummary?.severity === 'blocked'}
-      {@const blockedCount = getBlockedModelIds(modelTestStatuses).length}
-      <div class="mb-3 flex items-start gap-2.5 rounded-lg border {isBlockedSeverity ? 'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400' : 'border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400'} p-3 text-xs">
-        <span class="material-symbols-outlined shrink-0 text-base">{isBlockedSeverity ? 'schedule' : 'error'}</span>
-        <div class="flex-1 font-medium leading-relaxed flex items-center justify-between gap-2 flex-wrap">
-          <span>{activeModelTestError}</span>
-          {#if blockedCount > 0}
-            <button
-              type="button"
-              onclick={handleRetryBlockedModels}
-              disabled={modelActionsBusy}
-              class="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-700 dark:text-amber-300 font-semibold text-xs cursor-pointer disabled:opacity-50"
-            >
-              Retry blocked ({blockedCount})
-            </button>
-          {/if}
-        </div>
-        <button
-          type="button"
-          onclick={() => { activeModelTestError = null; checkAllSummary = null; }}
-          class="hover:opacity-75 cursor-pointer shrink-0"
-          title={t('Dismiss')}
-        >
-          <span class="material-symbols-outlined text-sm">close</span>
-        </button>
-      </div>
-    {/if}
     {#if isFreebuff}
       <div class="mb-4">
         <FreebuffSessionBanner
@@ -4418,7 +4425,7 @@
         {@const isTestingThis = testStatus === 'testing'}
         {@const isSessionActive = checkIsActiveSession(model.id)}
         <div
-          class="group min-w-0 max-w-full rounded-lg border px-3 py-2 {testStatus === 'ok' ? 'border-green-500/40' : testStatus === 'blocked' ? 'border-amber-500/40' : testStatus === 'error' ? 'border-red-500/40' : 'border-border'} hover:bg-sidebar/50 transition-colors"
+          class="group min-w-0 max-w-full rounded-lg border px-3 py-2 {testStatus === 'ok' ? 'border-green-500/40' : testStatus === 'blocked' || testStatus === 'skipped' ? 'border-amber-500/40' : testStatus === 'error' ? 'border-red-500/40' : 'border-border'} hover:bg-sidebar/50 transition-colors"
         >
           <div class="flex min-w-0 items-start gap-2 sm:items-center">
             <input
@@ -4428,7 +4435,7 @@
               class="mt-1 sm:mt-0 size-3.5 shrink-0 accent-brand-500 cursor-pointer"
               aria-label="Select {model.id}"
             />
-            <span class="material-symbols-outlined shrink-0 text-base text-text-muted">smart_toy</span>
+            <span class="material-symbols-outlined shrink-0 text-base {testStatus === 'ok' ? 'text-green-500' : testStatus === 'blocked' || testStatus === 'skipped' ? 'text-amber-500' : testStatus === 'error' ? 'text-red-500' : 'text-text-muted'}">{testStatus === 'ok' ? 'check_circle' : testStatus === 'blocked' ? 'schedule' : testStatus === 'skipped' ? 'help' : testStatus === 'error' ? 'cancel' : 'smart_toy'}</span>
             <div class="flex min-w-0 flex-1 flex-col gap-1">
               <div class="flex items-center gap-1.5 flex-wrap">
                 <code class="max-w-[72vw] truncate rounded bg-sidebar px-1.5 py-0.5 font-mono text-xs text-text-muted sm:max-w-[360px]">
@@ -4467,8 +4474,9 @@
                 </span>
               </span>
             </div>
+              {#if testStatus === 'skipped'}<span class="text-xs text-amber-600 dark:text-amber-400">Skipped</span>{/if}
               {#if modelTestErrors[model.id]}
-                <span class="text-[9px] {testStatus === 'blocked' ? 'text-amber-500 dark:text-amber-400' : 'text-red-500 dark:text-red-400'} font-medium pl-1 truncate max-w-[280px]" title={modelTestErrors[model.id]}>
+                <span class="text-[9px] {testStatus === 'error' ? 'text-red-500 dark:text-red-400' : 'text-amber-500 dark:text-amber-400'} font-medium pl-1 truncate max-w-[280px]" title={modelTestErrors[model.id]}>
                   {modelTestErrors[model.id]}
                 </span>
               {/if}
@@ -4480,7 +4488,7 @@
                 onclick={() => testModel(model.id)}
                 disabled={modelActionsBusy}
                 class="rounded p-0.5 text-text-muted transition-opacity hover:bg-sidebar hover:text-primary opacity-100 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
-                title={modelTestErrors[model.id] || (testStatus === 'ok' ? 'Test Passed' : 'Test')}
+                title={modelTestErrors[model.id] || (testStatus === 'ok' ? 'Test Passed' : testStatus === 'skipped' ? 'Test was inconclusive' : 'Test')}
               >
                 {#if isTestingThis}
                   <span class="material-symbols-outlined text-sm animate-spin text-primary">progress_activity</span>
@@ -4488,6 +4496,8 @@
                   <span class="material-symbols-outlined text-sm text-green-500">check</span>
                 {:else if testStatus === 'blocked'}
                   <span class="material-symbols-outlined text-sm text-amber-500">schedule</span>
+                {:else if testStatus === 'skipped'}
+                  <span class="material-symbols-outlined text-sm text-amber-500">help</span>
                 {:else if testStatus === 'error'}
                   <span class="material-symbols-outlined text-sm text-red-500">error</span>
                 {:else}
@@ -4501,6 +4511,8 @@
                   Passed
                 {:else if testStatus === 'blocked'}
                   {modelTestErrors[model.id] || 'Blocked — account in cooldown'}
+                {:else if testStatus === 'skipped'}
+                  {modelTestErrors[model.id] || 'Skipped — unverified'}
                 {:else if testStatus === 'error'}
                   {modelTestErrors[model.id] || 'Failed'}
                 {:else}
@@ -4705,7 +4717,7 @@
               <span class="material-symbols-outlined text-[13px]">add</span>
               {dId.split('/').pop()}
               {#if status || modelTestErrors[dId]}
-                <span class="text-text-muted">{status === 'testing' ? 'Testing…' : status === 'error' ? 'Failed' : status === 'blocked' ? 'Blocked' : modelTestErrors[dId] ? 'See details' : 'Passed'}</span>
+                <span class="text-text-muted">{status === 'testing' ? 'Testing…' : status === 'error' ? 'Failed' : status === 'blocked' ? 'Blocked' : status === 'skipped' ? 'Skipped' : modelTestErrors[dId] ? 'See details' : 'Passed'}</span>
               {/if}
             </button>
           {/each}

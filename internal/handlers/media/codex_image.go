@@ -126,6 +126,9 @@ func (h *MediaHandler) handleCodexImage(w http.ResponseWriter, r *http.Request, 
 		// they stay usable for chat. Unknown plan is allowed so accounts
 		// without plan claims keep working (upstream b08f12d5).
 		if !usePinned && codexPlanType(connData) == "free" {
+			recorder := handlerutil.ProbeConnectionRecorderFrom(r.Context())
+			recorder.MarkNotAttempted("image generation requires a paid ChatGPT plan")
+			recorder.KeepPreviousFailure()
 			planSkipped = true
 			excludeIDs = append(excludeIDs, conn.ID)
 			continue
@@ -134,7 +137,9 @@ func (h *MediaHandler) handleCodexImage(w http.ResponseWriter, r *http.Request, 
 		if attemptErr == nil {
 			return nil
 		}
-		lastErr = attemptErr
+		if !handlerutil.ProbeConnectionRecorderFrom(r.Context()).KeepPreviousFailure() {
+			lastErr = attemptErr
+		}
 		if usePinned {
 			return lastErr
 		}
@@ -304,6 +309,7 @@ func codexImageBody(req *codexImageRequest, responsesModel, toolModel string) ([
 func (h *MediaHandler) tryCodexImageConn(w http.ResponseWriter, r *http.Request, req *codexImageRequest, cleanModel, responsesModel, toolModel string, conn *models.ProviderConnection, connData *chat.ConnectionData) error {
 	apiKey := chat.ExtractAPIKey(connData)
 	if apiKey == "" {
+		handlerutil.ProbeConnectionRecorderFrom(r.Context()).MarkNotAttempted("connection has no API key")
 		return fmt.Errorf("no API key found for codex connection %s", conn.ID)
 	}
 	refreshed, _, err := h.ChatH.RefreshOAuthTokenIfExpired(conn.ID, apiKey)

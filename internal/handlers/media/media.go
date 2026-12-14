@@ -117,6 +117,7 @@ func (h *MediaHandler) HandleEmbeddings(w http.ResponseWriter, r *http.Request) 
 
 	apiKey := chat.ExtractAPIKey(connData)
 	if apiKey == "" {
+		handlerutil.ProbeConnectionRecorderFrom(r.Context()).MarkNotAttempted("connection has no API key")
 		handlerutil.WriteJSONError(w, http.StatusUnauthorized, "no API key found")
 		return
 	}
@@ -382,6 +383,7 @@ func (h *MediaHandler) forwardSystemoneRequest(w http.ResponseWriter, r *http.Re
 			if apiKey == "" {
 				apiKey = "public"
 			}
+			handlerutil.ProbeConnectionRecorderFrom(r.Context()).Set("noauth")
 			connData = &chat.ConnectionData{
 				APIKey:      apiKey,
 				ProxyPoolID: h.ChatH.ResolveProviderProxyPoolID(modelInfo.Provider),
@@ -406,6 +408,7 @@ func (h *MediaHandler) forwardSystemoneRequest(w http.ResponseWriter, r *http.Re
 		if providerCfg != nil && providerCfg.DefaultAPIKey != "" {
 			apiKey = providerCfg.DefaultAPIKey
 		} else {
+			handlerutil.ProbeConnectionRecorderFrom(r.Context()).MarkNotAttempted("connection has no API key")
 			handlerutil.WriteJSONError(w, http.StatusUnauthorized, "no API key found")
 			return
 		}
@@ -610,6 +613,7 @@ func (h *MediaHandler) forwardMiMoSpeech(w http.ResponseWriter, r *http.Request,
 	}
 	apiKey := chat.ExtractAPIKey(connData)
 	if apiKey == "" {
+		handlerutil.ProbeConnectionRecorderFrom(r.Context()).MarkNotAttempted("connection has no API key")
 		handlerutil.WriteJSONError(w, http.StatusUnauthorized, "no API key found")
 		return
 	}
@@ -1433,6 +1437,7 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 			if apiKey == "" {
 				apiKey = "public"
 			}
+			handlerutil.ProbeConnectionRecorderFrom(r.Context()).Set("noauth")
 			connData = &chat.ConnectionData{
 				APIKey:      apiKey,
 				ProxyPoolID: h.ChatH.ResolveProviderProxyPoolID(modelInfo.Provider),
@@ -1461,6 +1466,7 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 				connIDStr = conn.ID[:min(8, len(conn.ID))]
 			}
 			log.Warn("media", "no api key", "endpoint", endpoint, "provider", modelInfo.Provider, "conn", connIDStr)
+			handlerutil.ProbeConnectionRecorderFrom(r.Context()).MarkNotAttempted("connection has no API key")
 			handlerutil.WriteJSONError(w, http.StatusUnauthorized, "no API key found")
 			return
 		}

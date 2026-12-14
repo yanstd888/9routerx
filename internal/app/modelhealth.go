@@ -73,7 +73,7 @@ func probeFuncFromHandlers(mediaH *media.MediaHandler) modelhealth.ProbeFunc {
 	return func(ctx context.Context, provider, model string) modelhealth.Verdict {
 		res := mediaH.ProbeModelForHealth(ctx, provider+"/"+model)
 		return modelhealth.Verdict{
-			OK:      res.OK,
+			OK:      res.OK && !res.Skipped,
 			Error:   res.Error,
 			Blocked: res.Blocked,
 			ResetAt: res.ResetAt,

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"9routerx/proxy/internal/db"
+	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/log"
 	"9routerx/proxy/internal/middleware"
 	"9routerx/proxy/internal/observ"
@@ -334,7 +335,7 @@ func (h *ChatHandler) recordProviderLimit(ctx context.Context, state *providerLi
 		"retryAfter_s", attempt.RetryAfter, "conn", shortConnID(connectionID), "apiKeyId", keyID)
 	observ.IncRateLimitReject(providerLimitScope, provider)
 	state.recordRefusal(attempt)
-	if connectionID == "" || h.Repo == nil {
+	if connectionID == "" || h.Repo == nil || handlerutil.IsProbeContext(ctx) {
 		return
 	}
 	// The row must carry the status the client received, not a fixed one: an

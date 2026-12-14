@@ -21,11 +21,14 @@ import (
 // "blocked", which tells the operator to wait for a reset that cannot come.
 
 type probeVerdict struct {
-	OK      bool   `json:"ok"`
-	Status  int    `json:"status"`
-	Error   string `json:"error"`
-	Blocked bool   `json:"blocked"`
-	ResetAt string `json:"resetAt"`
+	OK           bool   `json:"ok"`
+	Skipped      bool   `json:"skipped"`
+	Status       int    `json:"status"`
+	Error        string `json:"error"`
+	Note         string `json:"note"`
+	ConnectionID string `json:"connectionId"`
+	Blocked      bool   `json:"blocked"`
+	ResetAt      string `json:"resetAt"`
 }
 
 func runProbe(t *testing.T, env *Env, model, kind string) probeVerdict {

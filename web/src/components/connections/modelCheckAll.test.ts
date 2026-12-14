@@ -13,6 +13,7 @@ describe('isDeadProbeStatus', () => {
   test('only a hard error disables a model', () => {
     expect(isDeadProbeStatus('error')).toBe(true)
     expect(isDeadProbeStatus('blocked')).toBe(false)
+    expect(isDeadProbeStatus('skipped')).toBe(false)
     expect(isDeadProbeStatus('testing')).toBe(false)
     expect(isDeadProbeStatus('ok')).toBe(false)
     expect(isDeadProbeStatus(undefined)).toBe(false)
@@ -161,21 +162,27 @@ describe('formatCheckAllSummary', () => {
 })
 
 describe('finalizeSweepStatuses', () => {
-  test('a stuck probe becomes an error so the summary counts every visible row', () => {
+  test('a stuck probe becomes skipped so the summary counts every visible row', () => {
     const statuses = finalizeSweepStatuses(
       { m1: 'ok', m2: 'testing', m3: 'blocked' },
       ['m1', 'm2', 'm3'],
     )
-    expect(statuses.m2).toBe('error')
+    expect(statuses.m2).toBe('skipped')
     const summary = formatCheckAllSummary(statuses)
     expect(summary.total).toBe(3)
-    expect(summary.failed).toBe(1)
+    expect(summary.failed).toBe(0)
+    expect(summary.skipped).toBe(1)
     expect(summary.blocked).toBe(1)
+  })
+
+  test('includes a row whose worker never started', () => {
+    const statuses = finalizeSweepStatuses({ m1: 'ok' }, ['m1', 'm2'])
+    expect(statuses).toEqual({ m1: 'ok', m2: 'skipped' })
   })
 
   test('leaves statuses outside the sweep untouched', () => {
     const statuses = finalizeSweepStatuses({ other: 'testing', m1: 'testing' }, ['m1'])
-    expect(statuses.m1).toBe('error')
+    expect(statuses.m1).toBe('skipped')
     expect(statuses.other).toBe('testing')
   })
 })
@@ -199,12 +206,17 @@ describe('parseModelTestVerdict not-attempted note', () => {
   test('a not-attempted verdict is unverified, not a hard failure', () => {
     const v = parseModelTestVerdict({
       ok: false,
+      skipped: true,
       note: 'not tested: no active connections for provider deepseek',
       connectionId: 'c9',
     })
-    assert.notStrictEqual(v.status, 'error')
+    assert.strictEqual(v.status, 'skipped')
     assert.match(v.error ?? '', /not tested/)
     assert.strictEqual(v.connectionId, 'c9')
+  })
+  test('legacy not-tested notes are also skipped', () => {
+    const v = parseModelTestVerdict({ ok: false, note: 'Not tested: no active connection' })
+    assert.strictEqual(v.status, 'skipped')
   })
   test('a real failure with an error keeps the error', () => {
     const v = parseModelTestVerdict({ ok: false, error: 'HTTP 500: boom', note: 'ignored' })
@@ -221,11 +233,13 @@ describe('parseModelTestVerdict locked sibling', () => {
     const v = parseModelTestVerdict({
       ok: true,
       locked: true,
+      note: 'ok (another account cooling)',
       lockedUntil: '2099-01-01T00:00:00Z',
       connectionId: 'conn-ok',
     })
     assert.strictEqual(v.status, 'ok')
-    assert.match(v.error ?? '', /[Ll]ocked|cooling/)
+    assert.match(v.error ?? '', /cooling until/)
+    assert.doesNotMatch(v.error ?? '', /unverified/)
   })
   test('stays a plain green badge with no locked sibling', () => {
     const v = parseModelTestVerdict({ ok: true, connectionId: 'conn-ok' })
@@ -240,8 +254,8 @@ describe('parseModelTestVerdict locked sibling', () => {
 // green badge.
 describe('parseModelTestVerdict inconclusive note', () => {
   test('surfaces an inconclusive note on an ok verdict', () => {
-    const v = parseModelTestVerdict({ ok: true, note: 'inconclusive (no response body)' })
-    assert.strictEqual(v.status, 'ok')
+    const v = parseModelTestVerdict({ ok: true, skipped: true, note: 'inconclusive (no response body)' })
+    assert.strictEqual(v.status, 'skipped')
     assert.match(v.error ?? '', /inconclusive/)
     assert.match(v.error ?? '', /unverified/)
   })
@@ -249,5 +263,20 @@ describe('parseModelTestVerdict inconclusive note', () => {
     const v = parseModelTestVerdict({ ok: true })
     assert.strictEqual(v.status, 'ok')
     assert.strictEqual(v.error, null)
+  })
+  test('a legacy inconclusive note is skipped even without the explicit flag', () => {
+    const v = parseModelTestVerdict({ ok: true, note: 'Inconclusive (no response body)' })
+    assert.strictEqual(v.status, 'skipped')
+  })
+})
+
+describe('formatCheckAllSummary skipped verdicts', () => {
+  test('reports untested rows separately instead of counting them as passed', () => {
+    const summary = formatCheckAllSummary({ m1: 'ok', m2: 'skipped' })
+    expect(summary.passed).toBe(1)
+    expect(summary.skipped).toBe(1)
+    expect(summary.total).toBe(2)
+    expect(summary.severity).toBe('warning')
+    expect(summary.message).toBe('1 passed · 1 skipped — see per-row status.')
   })
 })

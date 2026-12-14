@@ -157,9 +157,15 @@ func (h *MediaHandler) forwardNvidiaTTS(w http.ResponseWriter, r *http.Request, 
 		}
 		status, msg, done := h.tryNvidiaTTSConn(w, r, body, modelInfo, input, voice, respFmt, conn, connData)
 		if done {
+			// Only a successful synthesis has already written its response.
+			if status != 0 && handlerutil.IsProbeContext(r.Context()) {
+				handlerutil.WriteJSONError(w, status, msg)
+			}
 			return
 		}
-		lastStatus, lastMsg = status, msg
+		if !handlerutil.ProbeConnectionRecorderFrom(r.Context()).KeepPreviousFailure() {
+			lastStatus, lastMsg = status, msg
+		}
 		if usePinned {
 			handlerutil.WriteJSONError(w, status, msg)
 			return
@@ -171,6 +177,7 @@ func (h *MediaHandler) forwardNvidiaTTS(w http.ResponseWriter, r *http.Request, 
 func (h *MediaHandler) tryNvidiaTTSConn(w http.ResponseWriter, r *http.Request, body []byte, modelInfo *chat.ModelInfo, input, voice, respFmt string, conn *models.ProviderConnection, connData *chat.ConnectionData) (int, string, bool) {
 	apiKey := chat.ExtractAPIKey(connData)
 	if apiKey == "" {
+		handlerutil.ProbeConnectionRecorderFrom(r.Context()).MarkNotAttempted("connection has no API key")
 		return http.StatusUnauthorized, "no API key found for nvidia", false
 	}
 

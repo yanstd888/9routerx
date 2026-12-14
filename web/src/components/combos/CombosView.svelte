@@ -3,7 +3,7 @@
   import { t } from '../../lib/i18n.svelte'
   import { Layers, Search, X } from 'lucide-svelte'
   import { notifications } from '../../lib/notifications'
-  import { api, type Combo, type ProviderConnection, type ProviderNode, type SmartRule } from '../../api/client'
+  import { api, type ComboModelTestResult, type Combo, type ProviderConnection, type ProviderNode, type SmartRule } from '../../api/client'
   import {
     clearJudgeModel,
     comboStrategyOptions,
@@ -119,8 +119,8 @@
     Record<
       string,
       {
-        results?: Record<string, { ok: boolean; latencyMs: number; error?: string }>
-        summary?: { total: number; alive: number; dead: number }
+        results?: Record<string, ComboModelTestResult>
+        summary?: { total: number; alive: number; dead: number; skipped: number }
         activeModel?: string | null
       }
     >
@@ -132,7 +132,8 @@
     if (models.length === 0) return
 
     testingCombos[combo.id] = true
-    const currentResults: Record<string, { ok: boolean; latencyMs: number; error?: string }> = {}
+    comboTestResults[combo.id] = {}
+    const currentResults: Record<string, ComboModelTestResult> = {}
 
     try {
       for (const model of models) {
@@ -148,6 +149,7 @@
           } else {
             currentResults[model] = {
               ok: false,
+              skipped: true,
               latencyMs: 0,
               error: 'Failed',
             }
@@ -155,19 +157,22 @@
         } catch (err) {
           currentResults[model] = {
             ok: false,
+            skipped: true,
             latencyMs: 0,
             error: err instanceof Error ? err.message : String(err),
           }
         }
 
-        const alive = Object.values(currentResults).filter((r) => r.ok).length
-        const totalTested = Object.values(currentResults).length
+        const results = Object.values(currentResults)
+        const alive = results.filter((r) => !r.skipped && r.ok).length
+        const skipped = results.filter((r) => r.skipped).length
         comboTestResults[combo.id] = {
           results: { ...currentResults },
           summary: {
             total: models.length,
             alive,
-            dead: totalTested - alive,
+            skipped,
+            dead: results.length - alive - skipped,
           },
         }
       }

@@ -154,6 +154,9 @@ func TestReadProbeResult_MidStreamTimeoutInconclusive(t *testing.T) {
 	if res2.Error != "" {
 		t.Errorf("expected no hard error for an inconclusive probe, got %q", res2.Error)
 	}
+	if !res2.Skipped {
+		t.Error("an inconclusive probe must be reported as skipped, not passed")
+	}
 }
 
 func TestReadProbeResult_ReviewerFindingsAndRequirements(t *testing.T) {

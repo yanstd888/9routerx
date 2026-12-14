@@ -123,7 +123,7 @@ func (h *MediaHandler) handleAntigravitySTT(w http.ResponseWriter, r *http.Reque
 		}
 		if attemptErr := h.tryAntigravitySTTConn(w, r, body, fileBytes, filename, model, language, prompt, responseFormat, conn, connData); attemptErr == nil {
 			return nil
-		} else {
+		} else if !handlerutil.ProbeConnectionRecorderFrom(r.Context()).KeepPreviousFailure() {
 			lastErr = attemptErr
 		}
 		if usePinned {
@@ -136,6 +136,7 @@ func (h *MediaHandler) handleAntigravitySTT(w http.ResponseWriter, r *http.Reque
 func (h *MediaHandler) tryAntigravitySTTConn(w http.ResponseWriter, r *http.Request, body, fileBytes []byte, filename, model, language, prompt, responseFormat string, conn *models.ProviderConnection, connData *chat.ConnectionData) error {
 	apiKey := chat.ExtractAPIKey(connData)
 	if apiKey == "" {
+		handlerutil.ProbeConnectionRecorderFrom(r.Context()).MarkNotAttempted("connection has no API key")
 		return fmt.Errorf("no API key found for antigravity connection %s", conn.ID)
 	}
 

@@ -108,6 +108,14 @@ test('Check All respects node limits and only confirmed failures are disabled, r
   for (const message of ['Model retired', '37 ms', 'Cooling down', 'Not tested — treat as unverified', 'Unverified — Dashboard offline']) {
     expect(await page.getByText(message, { exact: true }).isVisible()).toBe(true)
   }
+  for (const [id, message] of [
+    ['d-unverified', 'Not tested — treat as unverified'],
+    ['e-offline', 'Unverified — Dashboard offline'],
+  ]) {
+    const row = page.getByRole('checkbox', { name: 'Select ' + id }).locator('..')
+    expect(await row.getByText('Skipped', { exact: true }).isVisible()).toBe(true)
+    expect(await row.getByText(message, { exact: true }).isVisible()).toBe(true)
+  }
   const prompt = page.waitForEvent('dialog').then(async (dialog) => {
     await dialog.dismiss()
     return dialog.message()
@@ -136,7 +144,7 @@ test('a registered provider checks disabled entries too and a fresh pass replace
   const { page, baseURL } = app
   const model = 'disabled-custom'
   const saved = await page.request.post(baseURL + '/api/models/custom', {
-    data: { providerAlias: 'ds', models: [model, 'retry-me'] },
+    data: { providerAlias: 'ds', models: [model, 'retry-me', 'check-again'] },
   })
   expect(saved.ok()).toBe(true)
   const disabled = await page.request.put(baseURL + '/api/models/disabled/ds', { data: [model] })
@@ -146,6 +154,9 @@ test('a registered provider checks disabled entries too and a fresh pass replace
     const { model } = route.request().postDataJSON()
     const first = !probes.includes(model)
     probes.push(model)
+    if (first && model === 'ds/check-again') {
+      return route.fulfill({ json: { ok: false, skipped: true, note: 'Account busy' } })
+    }
     const failed = model === 'ds/disabled-custom' || (first && model === 'ds/retry-me')
     await route.fulfill({ json: failed ? { ok: false, error: 'Refused' } : { ok: true } })
   })
@@ -159,10 +170,18 @@ test('a registered provider checks disabled entries too and a fresh pass replace
   await check.waitFor()
   expect(probes).toContain('ds/disabled-custom')
   expect(probes.length).toBe(new Set(probes).size)
+  const skippedRow = page.locator('div.group').filter({ has: page.getByText('ds/check-again', { exact: true }) })
+  expect(await skippedRow.getByText('Skipped', { exact: true }).isVisible()).toBe(true)
   expect(await disable.isEnabled()).toBe(true)
   await retry.click()
   const retryRow = page.locator('div.group').filter({ has: page.getByText('ds/retry-me', { exact: true }) })
   await retryRow.getByTitle('Test Passed', { exact: true }).waitFor()
   expect(await disable.isDisabled()).toBe(true)
   expect(probes.filter((id) => id === 'ds/retry-me')).toHaveLength(2)
+  await check.click()
+  await skippedRow.getByTitle('Test Passed', { exact: true }).waitFor()
+  await check.waitFor()
+  expect(probes.filter((id) => id === 'ds/check-again')).toHaveLength(2)
+  expect(await skippedRow.getByText('Skipped', { exact: true }).count()).toBe(0)
+  expect(await disable.isDisabled()).toBe(true)
 }, 30_000)
