@@ -2,10 +2,11 @@
 package db
 
 import (
-	json "encoding/json/v2"
 	"fmt"
 	"strings"
 	"time"
+
+	json "9routerx/proxy/internal/fastjson"
 )
 
 // OAuth rejection cooldown (OmniRoute #14917).

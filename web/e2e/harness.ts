@@ -36,6 +36,8 @@ const BINARY = join(REPO_ROOT, process.platform === 'win32' ? '9routerx.exe' : '
 export interface Dashboard {
   page: Page
   baseURL: string
+  /** Restarts the gateway while preserving the temporary database. */
+  restart: () => Promise<void>
   /** Closes the browser and deletes the throwaway SQLite database. */
   stop: () => Promise<void>
 }
@@ -58,21 +60,35 @@ export async function startDashboard(port: number): Promise<Dashboard> {
   }
 
   const dataDir = mkdtempSync(join(tmpdir(), '9routerx-e2e-'))
-  const server = spawn(BINARY, [], {
+  const serverEnvironment = {
+    ...process.env,
+    DATA_DIR: dataDir,
+    PORT: String(port),
+    INITIAL_PASSWORD: PASSWORD,
+    // Token savers rewrite the prompt upstream, which would make byte-level
+    // assertions on proxied bodies fail for reasons unrelated to this suite.
+    RTK_ENABLED: 'false',
+    CAVEMAN_ENABLED: 'false',
+    PONYTAIL_ENABLED: 'false',
+  }
+  const startServer = () => spawn(BINARY, [], {
     cwd: REPO_ROOT,
-    env: {
-      ...process.env,
-      DATA_DIR: dataDir,
-      PORT: String(port),
-      INITIAL_PASSWORD: PASSWORD,
-      // Token savers rewrite the prompt upstream, which would make byte-level
-      // assertions on proxied bodies fail for reasons unrelated to this suite.
-      RTK_ENABLED: 'false',
-      CAVEMAN_ENABLED: 'false',
-      PONYTAIL_ENABLED: 'false',
-    },
+    env: serverEnvironment,
     stdio: 'ignore',
   })
+  let server = startServer()
+
+  async function stopServer() {
+    if (server.exitCode !== null || server.signalCode !== null) return
+    await new Promise<void>((resolveExit, reject) => {
+      const timer = setTimeout(() => reject(new Error('gateway did not exit within 10s')), 10_000)
+      server.once('exit', () => {
+        clearTimeout(timer)
+        resolveExit()
+      })
+      server.kill()
+    })
+  }
 
   const baseURL = `http://127.0.0.1:${port}`
   await waitForServer(baseURL, server)
@@ -93,9 +109,14 @@ export async function startDashboard(port: number): Promise<Dashboard> {
   return {
     page,
     baseURL,
+    restart: async () => {
+      await stopServer()
+      server = startServer()
+      await waitForServer(baseURL, server)
+    },
     stop: async () => {
       await browser.close()
-      server.kill()
+      await stopServer()
       // Windows keeps the SQLite file locked briefly after the process exits,
       // so the delete is best-effort: a leftover temp dir is not a test failure.
       try {

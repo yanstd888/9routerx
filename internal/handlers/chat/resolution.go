@@ -4,6 +4,7 @@ package chat
 import (
 	"9routerx/proxy/internal/budget"
 	"9routerx/proxy/internal/db"
+	json "9routerx/proxy/internal/fastjson"
 	"9routerx/proxy/internal/freeresilience"
 	"9routerx/proxy/internal/handlers/shared"
 	"9routerx/proxy/internal/middleware"
@@ -16,7 +17,7 @@ import (
 	"9routerx/proxy/internal/resilience"
 	"9routerx/proxy/internal/shutdown"
 	"9routerx/proxy/internal/thinking"
-	json "encoding/json/v2"
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
@@ -547,40 +548,31 @@ func (h *ChatHandler) resolvePrefixProvider(prefix string, model string) *ModelI
 		return nil
 	}
 
-	// Access checks and combo expansion also resolve prefixes. Picking one of
-	// several accounts here would spend a sticky turn before dispatch.
-	conns, err := h.Repo.GetProviderConnections(node.ID, true)
-	if err != nil || len(conns) == 0 {
+	// Access checks and combo expansion resolve prefixes too. Leave the
+	// rotation counter to dispatch, even when a second account is disabled.
+	conns, err := h.Repo.GetProviderConnections(node.ID, false)
+	if err != nil {
 		return nil
 	}
-	if len(conns) > 1 {
-		return &ModelInfo{Provider: node.ID, Model: model}
-	}
-
-	conn, _, err := h.getBestConnection(node.ID, "", nil, model)
-	if err != nil || conn == nil {
-		// A provider refusal is the one failure this must not swallow into a
-		// bare-prefix lookup: the prefix is not a provider any connection is
-		// registered under, so the client would read "no active connections for
-		// provider: <prefix>" and never see the reason the node gave — an expired
-		// contract, a spent lifetime quota, or a node at its own capacity.
-		// Pinning the node lets the dispatch path answer with its own typed
-		// refusal, which is what it does for every other caller.
-		//
-		// Every other failure keeps the previous behaviour: resolution falls
-		// through to the bare prefix and the connection error surfaces from the
-		// path that owns it.
-		if _, refused := providerLimitRefusal(err); refused {
-			return &ModelInfo{Provider: node.ID, Model: model}
+	for _, conn := range conns {
+		if conn.IsActive != 1 {
+			continue
 		}
-		return nil
+		info := &ModelInfo{Provider: node.ID, Model: model}
+		if len(conns) > 1 {
+			return info
+		}
+		// Keep the node ID on a refusal so dispatch can report the cause.
+		ctx := context.Background()
+		if _, blocked := h.providerNodeBlocked(ctx, nil, node.ID, h.providerLimitsFor(ctx, nil, node.ID)); blocked {
+			return info
+		}
+		if ineligible, _ := h.pinnedConnectionIneligible(conn, nil, model, false); !ineligible {
+			info.ConnectionID = conn.ID
+		}
+		return info
 	}
-
-	return &ModelInfo{
-		Provider:     node.ID,
-		Model:        model,
-		ConnectionID: conn.ID,
-	}
+	return nil
 }
 
 // wireModelForNode rewrites a client-facing model id onto the id the node's

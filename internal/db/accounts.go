@@ -4,10 +4,11 @@ package db
 import (
 	"context"
 	"database/sql"
-	json "encoding/json/v2"
 	"fmt"
 	"strings"
 	"time"
+
+	json "9routerx/proxy/internal/fastjson"
 )
 
 const modelLockPrefix = "modelLock_"
@@ -207,25 +208,7 @@ func (r *Repo) IsConnectionModelLocked(connID, model string) (bool, error) {
 		return false, fmt.Errorf("get connection data %s: %w", connID, err)
 	}
 
-	var raw map[string]any
-	if err := json.Unmarshal([]byte(rawData), &raw); err != nil {
-		return false, nil // malformed data — treat as unlocked
-	}
-
-	key := modelLockPrefix + model
-	val, ok := raw[key]
-	if !ok {
-		return false, nil
-	}
-	str, ok := val.(string)
-	if !ok || str == "" {
-		return false, nil
-	}
-	t, err := time.Parse(time.RFC3339, str)
-	if err != nil {
-		return false, nil
-	}
-	return time.Now().UTC().Before(t), nil
+	return ConnectionModelLocked(rawData, model), nil
 }
 
 // UnlockConnectionModel removes a per-connection model lock by setting
@@ -317,8 +300,7 @@ func (r *Repo) IsProviderAvailable(provider, model string) bool {
 		return true
 	}
 	for _, c := range conns {
-		locked, err := r.IsConnectionModelLocked(c.ID, model)
-		if err == nil && !locked {
+		if !ConnectionModelLocked(c.Data, model) {
 			return true
 		}
 	}
@@ -402,7 +384,7 @@ func (r *Repo) clearSpecificModelLock(provider, model string) error {
 		return err
 	}
 	for _, p := range pairs {
-		locked := checkConnectionModelLock(p.data, model)
+		locked := ConnectionModelLocked(p.data, model)
 		if !locked {
 			continue
 		}
@@ -436,26 +418,15 @@ func (r *Repo) clearConnectionModelLocks(id, data string) error {
 	return err
 }
 
-// checkConnectionModelLock parses connection data to check if modelLock_<model> is active.
-func checkConnectionModelLock(data string, model string) bool {
-	var raw map[string]any
-	if err := json.Unmarshal([]byte(data), &raw); err != nil {
+// ConnectionModelLocked checks the connection snapshot without a SQLite read
+// per candidate. Most rows have no lock keys. Allow for escaped JSON keys.
+func ConnectionModelLocked(data, model string) bool {
+	if !strings.Contains(data, modelLockPrefix) && !strings.Contains(data, "\\u") {
 		return false
 	}
-	key := modelLockPrefix + model
-	val, ok := raw[key]
-	if !ok {
-		return false
-	}
-	str, ok := val.(string)
-	if !ok || str == "" {
-		return false
-	}
-	t, err := time.Parse(time.RFC3339, str)
-	if err != nil {
-		return false
-	}
-	return time.Now().UTC().Before(t)
+	raw, _ := parseConnData(data)
+	until, ok := readTimestampField(raw, modelLockPrefix+model)
+	return ok && time.Now().Before(until)
 }
 
 // listModelLockJSONKeys returns all top-level JSON keys starting with modelLockPrefix.

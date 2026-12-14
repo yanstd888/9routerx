@@ -1,8 +1,10 @@
 // 9RouterX — ported & modified by https://github.com/yanstd888/ — https://t.me/aiclub_id
-import type { ProviderStrategyConfig, Settings } from '../api/client'
+import type { Settings } from '../api/client'
+import type { ProviderCatalogItem } from './providers'
 import { notifications } from './notifications'
 import {
   connectionRotationPatch,
+  DEFAULT_CONNECTION_STRATEGY,
   isConnectionRoundRobin,
   loadProviderSettings,
   patchProviderStrategy,
@@ -11,31 +13,37 @@ import {
   type ProviderStrategyEntry,
 } from './providerStrategy'
 
-function controls(entry?: ProviderStrategyConfig) {
+type Provider = Pick<ProviderCatalogItem, 'id' | 'alias' | 'noAuth'>
+
+function controls(settings: Settings = {}, provider?: Provider) {
+  const strategies = settings.providerStrategies
+  const entry = provider && (strategies?.[provider.id] ?? (provider.alias ? strategies?.[provider.alias] : undefined))
   const { rotateStrategy } = rawStrategyEntry(entry)
+  // Only keyed providers use rotateStrategy for legacy account rotation.
+  const legacy = !provider?.noAuth && typeof rotateStrategy === 'string' && rotateStrategy
   return {
-    roundRobin: isConnectionRoundRobin(entry),
-    sticky: stickyLimitOf(entry),
+    roundRobin: isConnectionRoundRobin(entry, legacy || settings.fallbackStrategy || DEFAULT_CONNECTION_STRATEGY),
+    sticky: stickyLimitOf(entry, settings.stickyRoundRobinLimit),
     pool: entry?.proxyPoolId && entry.proxyPoolId !== '__none__' ? entry.proxyPoolId : 'none',
-    rotation: rotateStrategy === 'random' || rotateStrategy === 'round-robin' ? rotateStrategy : 'none',
+    rotation: provider?.noAuth && (rotateStrategy === 'random' || rotateStrategy === 'round-robin') ? rotateStrategy : 'none',
   }
 }
 
 // Each detail page owns its controls. Only the current visit can apply a
 // response, and a failed edit restores the last confirmed settings.
-export function createProviderStrategy(getId: () => string, onLoad?: (settings: Settings) => void) {
+export function createProviderStrategy(getProvider: () => Provider, onLoad?: (settings: Settings) => void) {
   let confirmed = controls()
   const state = $state({ ...confirmed, busy: true, saved: false })
   let visit = 0
   let flash: ReturnType<typeof setTimeout>
 
   $effect(() => {
-    const id = getId()
+    const provider = getProvider()
     const current = ++visit
     Object.assign(state, controls(), { busy: true, saved: false })
-    loadProviderSettings(id).then((settings) => {
+    loadProviderSettings(provider.id).then((settings) => {
       if (current !== visit) return
-      confirmed = controls(settings.providerStrategies?.[id])
+      confirmed = controls(settings, provider)
       Object.assign(state, confirmed, { busy: false })
       onLoad?.(settings)
     }).catch(() => {
@@ -49,19 +57,19 @@ export function createProviderStrategy(getId: () => string, onLoad?: (settings: 
 
   async function save(fields: ProviderStrategyEntry) {
     if (state.busy) return
-    const id = getId()
+    const provider = getProvider()
     const current = visit
     state.busy = true
     state.saved = false
     clearTimeout(flash)
     try {
-      const settings = await patchProviderStrategy(id, fields)
+      const settings = await patchProviderStrategy(provider.id, fields)
       if (current !== visit) return
-      confirmed = controls(settings.providerStrategies?.[id])
+      confirmed = controls(settings, provider)
       state.saved = true
       flash = setTimeout(() => { state.saved = false }, 1500)
     } catch {
-      notifications.error(`Failed to save rotation or proxy settings for ${id}.`)
+      notifications.error(`Failed to save rotation or proxy settings for ${provider.id}.`)
     } finally {
       if (current === visit) Object.assign(state, confirmed, { busy: false })
     }
