@@ -5,6 +5,7 @@
   import { notifications } from '../../lib/notifications'
   import {
     api,
+    formatApiError,
     normalizeLastError,
     type ConnectionUsageResponse,
     type CreateConnectionPayload,
@@ -2381,7 +2382,7 @@
       if (signal.aborted) return
       // A failed dashboard request gives us no verdict from the model.
       modelTestStatuses[modelId] = 'skipped'
-      const msg = `Unverified — ${err instanceof Error ? err.message : 'Model test failed'}`
+      const msg = `Unverified — ${formatApiError(err, 'Model test failed')}`
       modelTestErrors[modelId] = msg
       if (!silent) {
         modelTestSeverity = 'warning'
@@ -2672,7 +2673,7 @@
       else if (outcome.refused.length === 0 && freeOnly) notifications.info('No free models found in /models.')
       reportImportRefusals(outcome)
     } catch (err) {
-      notifications.error(err instanceof Error ? err.message : 'Failed to import models')
+      notifications.error(formatApiError(err, 'Failed to import models'))
     } finally {
       isImportingCompatibleModels = false
     }
@@ -2756,7 +2757,7 @@
       if (outcome.imported > 0) notifyCustomModelsChanged()
       reportImportRefusals(outcome)
     } catch (err) {
-      notifications.error(err instanceof Error ? err.message : 'Failed to import models')
+      notifications.error(formatApiError(err, 'Failed to import models'))
     } finally {
       isImportingLiveCatalogModels = false
     }
@@ -2842,7 +2843,7 @@
       latestCatalog = res.models || []
     } catch (err) {
       if (pid !== providerId || connectionId !== catalogConnectionId) return
-      latestError = err instanceof Error ? err.message : 'Failed to fetch models'
+      latestError = formatApiError(err, 'Failed to fetch models')
     } finally {
       if (pid === providerId && connectionId === catalogConnectionId) isCheckingLatest = false
     }
@@ -2863,7 +2864,7 @@
       customModels = modelsData.customModels
       notifyCustomModelsChanged()
     } catch (err) {
-      notifications.error(`Failed to add model: ${err instanceof Error ? err.message : String(err)}`)
+      notifications.error(`Failed to add model: ${formatApiError(err)}`)
     }
   }
 
@@ -3159,7 +3160,7 @@
       await reloadDeprecations()
       if (pid !== providerId) return
       if (res.failed > 0) {
-        notifications.error(`Sync added ${added} model(s). ${res.failed} connection(s) failed. ${res.lastError || ''}`)
+        notifications.error(`Sync added ${added} model(s). ${res.failed} connection(s) failed. ${formatApiError(res.lastError, '')}`)
       } else if (added > 0) {
         notifications.success(`Sync complete — ${added} model(s) added to Available Models.`)
       } else if (res.revived > 0) {
@@ -3180,7 +3181,7 @@
       }
     } catch (err) {
       if (pid !== providerId) return
-      notifications.error(`Model sync failed: ${err instanceof Error ? err.message : String(err)}`)
+      notifications.error(`Model sync failed: ${formatApiError(err)}`)
     } finally {
       if (pid === providerId) isSyncingModels = false
     }

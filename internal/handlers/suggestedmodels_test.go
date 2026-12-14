@@ -18,6 +18,9 @@ import (
 // to exclude.
 func TestSuggestedModelsVercelFree(t *testing.T) {
 	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.UserAgent() != "node" {
+			t.Errorf("catalogue User-Agent = %q, want node", r.UserAgent())
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"object":"list","data":[
 			{"id":"nvidia/nemotron-3.5-lightning-free","name":"Nemotron 3.5 Lightning","context_window":1000000,"pricing":{"input":"0","output":"0"}},

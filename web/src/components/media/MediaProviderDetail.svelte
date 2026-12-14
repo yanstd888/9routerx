@@ -4,7 +4,7 @@
   import { onMount } from 'svelte'
   import { parseModelTestVerdict, type ModelTestVerdict } from '../connections/modelCheckAll'
   import { notifications } from '../../lib/notifications'
-  import { api, getStoredAPIKey, type APIKey, type ProviderConnection, type Settings } from '../../api/client'
+  import { api, formatApiError, getStoredAPIKey, type APIKey, type ProviderConnection, type Settings } from '../../api/client'
   import { emailPrivacy, formatEmailLabel } from '../../lib/privacy'
   import { copyToClipboard } from '../../lib/clipboard'
   import { getModelKind, getModelsByProviderId, PROVIDER_ID_TO_ALIAS } from '../../lib/models'
@@ -254,7 +254,7 @@
       }
     } catch (err) {
       if (signal.aborted) return
-      modelTestResults[modelId] = { status: 'skipped', error: err instanceof Error ? err.message : 'Model test failed' }
+      modelTestResults[modelId] = { status: 'skipped', error: formatApiError(err, 'Model test failed') }
     } finally {
       if (!signal.aborted) delete testingModels[modelId]
     }
@@ -583,7 +583,7 @@
       if (err instanceof DOMException && err.name === 'AbortError') {
         exampleResponse = 'Test canceled.'
       } else {
-        exampleResponse = `Error: ${err instanceof Error ? err.message : String(err)}`
+        exampleResponse = `Error: ${formatApiError(err)}`
       }
       exampleLatency = Math.round(performance.now() - start)
     } finally {

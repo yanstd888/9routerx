@@ -132,3 +132,13 @@ func TestSyncReportsCatalogueRejectionAsFailure(t *testing.T) {
 		t.Fatalf("sync status = %d, want 502 (a rejected catalogue is a failure); body = %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestCatalogModelIDPreservesAliases(t *testing.T) {
+	var id catalogModelID
+	if err := json.Unmarshal([]byte(`{"id":"org/local","upstreamModelId":"org/base"}`), &id); err != nil {
+		t.Fatal(err)
+	}
+	if id != "org/local" {
+		t.Fatalf("alias replaced by %q", id)
+	}
+}

@@ -77,6 +77,13 @@ func TestSanitizeProviderConnection_LastErrorAttribution(t *testing.T) {
 			wantLastErrorSource: "chat",
 		},
 		{
+			name:                "nested provider error keeps attribution",
+			jsonData:            `{"lastError":{"error":{"message":"Quota exceeded","code":429},"model":"org/chat","source":"chat"}}`,
+			wantLastError:       "Quota exceeded",
+			wantLastErrorModel:  "org/chat",
+			wantLastErrorSource: "chat",
+		},
+		{
 			name:                "map lastError without model leaves lastErrorModel absent",
 			jsonData:            `{"lastError":{"message":"Invalid API key","status":401}}`,
 			wantLastError:       "Invalid API key",

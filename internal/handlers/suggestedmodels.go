@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"9routerx/proxy/internal/constants"
 	"9routerx/proxy/internal/handlerutil"
 	"9routerx/proxy/internal/pricing"
 	"9routerx/proxy/internal/providers"
@@ -380,6 +381,7 @@ func HandleSuggestedModels(w http.ResponseWriter, r *http.Request) {
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"data": []suggestedModel{}})
 		return
 	}
+	req.Header.Set(constants.HeaderUserAgent, constants.DefaultClientUserAgent)
 	client := &http.Client{
 		Timeout:   15 * time.Second,
 		Transport: proxy.NewSafeTransport(),

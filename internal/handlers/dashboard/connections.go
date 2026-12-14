@@ -351,10 +351,8 @@ func sanitizeProviderConnection(c *models.ProviderConnection) map[string]any {
 		if v, ok := data[f]; ok && v != nil {
 			if f == "lastError" {
 				if m, isMap := v.(map[string]any); isMap {
-					if msg, ok := m["message"].(string); ok && msg != "" {
+					if msg := providerErrorMessage(m); msg != "" {
 						safe[f] = msg
-					} else if errText, ok := m["error"].(string); ok && errText != "" {
-						safe[f] = errText
 					} else if b, err := json.Marshal(m); err == nil {
 						safe[f] = string(b)
 					} else {
@@ -1181,6 +1179,10 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 		h.writeDevinConnectionModels(w, r, conn)
 		return
 	}
+	if conn.Provider == "nous" {
+		h.writeNousModels(w, r, conn)
+		return
+	}
 	var connData struct {
 		APIKey               string         `json:"apiKey"`
 		AccessToken          string         `json:"accessToken"`
@@ -1209,7 +1211,7 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 			token = connData.APIKey
 		}
 		if token == "" {
-			handlerutil.WriteJSONError(w, http.StatusUnauthorized, "no valid token found")
+			handlerutil.WriteJSONError(w, http.StatusBadGateway, "no valid token found")
 			return
 		}
 		projectID := "antigravity"
@@ -1231,7 +1233,7 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 			return
 		}
 		if status != http.StatusOK {
-			handlerutil.WriteJSONError(w, status, fmt.Sprintf("failed to fetch models: %d", status))
+			writeCatalogError(w, status, body, token)
 			return
 		}
 		var agResp struct {
@@ -1285,7 +1287,7 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 			token = connData.APIKey
 		}
 		if token == "" {
-			handlerutil.WriteJSONError(w, http.StatusUnauthorized, "no valid token found")
+			handlerutil.WriteJSONError(w, http.StatusBadGateway, "no valid token found")
 			return
 		}
 		projectID := ""
@@ -1306,7 +1308,7 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 			return
 		}
 		if status != http.StatusOK {
-			handlerutil.WriteJSONError(w, status, fmt.Sprintf("failed to fetch models: %d", status))
+			writeCatalogError(w, status, body, token)
 			return
 		}
 		var resp struct {
@@ -1361,7 +1363,7 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 			token = connData.APIKey
 		}
 		if token == "" {
-			handlerutil.WriteJSONError(w, http.StatusUnauthorized, "no valid token found")
+			handlerutil.WriteJSONError(w, http.StatusBadGateway, "no valid token found")
 			return
 		}
 		// OAuth connections present the 9Router identity plus the WorkOS bearer
@@ -1386,7 +1388,7 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 			return
 		}
 		if status != http.StatusOK {
-			handlerutil.WriteJSONError(w, status, fmt.Sprintf("failed to fetch models: %d", status))
+			writeCatalogError(w, status, body, token)
 			return
 		}
 		var models []any
@@ -1441,7 +1443,7 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 			if errors.As(err, &usErr) && usErr.Status != 0 {
 				status = usErr.Status
 			}
-			handlerutil.WriteJSONError(w, status, "failed to fetch Copilot models: "+err.Error())
+			handlerutil.WriteJSONError(w, catalogErrorStatus(status), "failed to fetch Copilot models: "+err.Error())
 			return
 		}
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
@@ -1559,7 +1561,7 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 			token = connData.AccessToken
 		}
 		if token == "" {
-			handlerutil.WriteJSONError(w, http.StatusUnauthorized, "no API key configured")
+			handlerutil.WriteJSONError(w, http.StatusBadGateway, "no API key configured")
 			return
 		}
 		headers := map[string]string{"Authorization": "Bearer " + token}
@@ -1573,7 +1575,7 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 			return
 		}
 		if status != http.StatusOK {
-			handlerutil.WriteJSONError(w, status, fmt.Sprintf("failed to fetch models: %d", status))
+			writeCatalogError(w, status, body, connData.APIKey, connData.AccessToken, connData.RefreshToken)
 			return
 		}
 		var listResp struct {
@@ -1587,14 +1589,6 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 		}
 		if conn.Provider == "aimlapi" {
 			items = providers.FilterAimlapiChatModels(items)
-		}
-		if conn.Provider == "nous" {
-			handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
-				"provider":     conn.Provider,
-				"connectionId": conn.ID,
-				"models":       providers.NormalizeRoutedNousModels(items),
-			})
-			return
 		}
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 			"provider":     conn.Provider,
@@ -1660,7 +1654,7 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 		return
 	}
 	if status != http.StatusOK {
-		handlerutil.WriteJSONError(w, status, "failed to fetch models: "+http.StatusText(status))
+		writeCatalogError(w, status, body, connData.APIKey)
 		return
 	}
 	var parsed struct {

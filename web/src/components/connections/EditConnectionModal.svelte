@@ -8,7 +8,7 @@
   //
   // Credentials and the blocked-key rule are shared with credential.ts
   // (issue #154).
-  import { api, type ProviderConnection } from '../../api/client'
+  import { api, formatApiError, type ProviderConnection } from '../../api/client'
   import {
     credentialPlaceholder,
     credentialUpdate,
@@ -130,11 +130,11 @@
         testStatus = 'ok'
       } else {
         testStatus = 'error'
-        testError = res?.error || 'Test failed'
+        testError = formatApiError(res?.error, 'Test failed')
       }
     } catch (err) {
       testStatus = 'error'
-      testError = err instanceof Error ? err.message : 'Test failed'
+      testError = formatApiError(err, 'Test failed')
     } finally {
       isTesting = false
     }

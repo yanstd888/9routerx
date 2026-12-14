@@ -196,12 +196,18 @@ func (id *catalogModelID) UnmarshalJSON(data []byte) error {
 		return json.Unmarshal(data, (*string)(id))
 	}
 	var row struct {
-		ID    string `json:"id"`
-		Model string `json:"model"`
-		Name  string `json:"name"`
+		ID              string `json:"id"`
+		UpstreamModelID string `json:"upstreamModelId"`
+		Model           string `json:"model"`
+		Name            string `json:"name"`
 	}
 	if err := json.Unmarshal(data, &row); err != nil {
 		return fmt.Errorf("decode catalog model: %w", err)
+	}
+	// Only unwrap an explicitly routed ID. An alias can point at a different
+	// upstream ID and must keep its own name.
+	if _, local, routed := strings.Cut(row.ID, "/"); routed && local != "" && local == row.UpstreamModelID {
+		row.ID = local
 	}
 	*id = catalogModelID(cmp.Or(row.ID, row.Model, row.Name))
 	return nil
@@ -218,7 +224,7 @@ func (h *DashboardHandler) fetchLiveModelIDs(r *http.Request, conn *models.Provi
 	capture := newModelsCapture()
 	h.writeConnectionModels(capture, r, conn.ID)
 	if capture.status != http.StatusOK {
-		return nil, nil, fmt.Errorf("catalogue unavailable (%d): %s", capture.status, strings.TrimSpace(capture.body.String()))
+		return nil, nil, fmt.Errorf("catalogue unavailable (%d): %s", capture.status, probeProviderErrorMessage(capture.body.Bytes(), http.StatusText(capture.status)))
 	}
 
 	var resp struct {

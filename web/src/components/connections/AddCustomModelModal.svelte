@@ -6,7 +6,7 @@
   import Button from '../../lib/ui/Button.svelte'
   import Modal from '../../lib/ui/Modal.svelte'
   import Toggle from '../../lib/ui/Toggle.svelte'
-  import { api, type CustomModelBatchEntry } from '../../api/client'
+  import { api, formatApiError, type CustomModelBatchEntry } from '../../api/client'
   import { parseModelIds, summarizeBulkModels } from '../../lib/bulk-models'
 
   export interface ModelCaps {
@@ -125,7 +125,7 @@
     } catch (err) {
       if (signal.aborted) return
       testStatus = 'skipped'
-      testError = err instanceof Error ? err.message : String(err)
+      testError = formatApiError(err)
     }
   }
 
@@ -150,7 +150,7 @@
         onBulkSaved?.()
       } catch (err) {
         bulkResult = null
-        bulkError = err instanceof Error ? err.message : String(err)
+        bulkError = formatApiError(err)
       } finally {
         bulkSaving = false
       }

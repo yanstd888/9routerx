@@ -273,6 +273,9 @@ func (h *DashboardHandler) persistUsageTokens(conn *models.ProviderConnection, r
 	// its own key — that one is not ours to overwrite.
 	stored, _ := raw["accessToken"].(string)
 	oauth.SyncMirroredAPIKey(raw, conn.Provider, stored, result.AccessToken)
+	if result.APIKey != "" {
+		raw["apiKey"] = result.APIKey
+	}
 	if result.AccessToken != "" {
 		raw["accessToken"] = result.AccessToken
 	}

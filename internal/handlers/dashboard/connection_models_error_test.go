@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -100,6 +101,49 @@ func searchSubstr(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+func TestCatalogRejectionKeepsProviderMessage(t *testing.T) {
+	for _, provider := range []string{"nous", "tokenharbor"} {
+		t.Run(provider, func(t *testing.T) {
+			repo, cleanup := setupTestDB(t)
+			t.Cleanup(cleanup)
+			if err := repo.CreateProviderConnectionFull("c", provider, "apikey", "Test", nil, `{"apiKey":"placeholder"}`); err != nil {
+				t.Fatal(err)
+			}
+			original := validateProbeDo
+			t.Cleanup(func() { validateProbeDo = original })
+			validateProbeDo = func(context.Context, string, string, map[string]string, []byte) (int, []byte, error) {
+				return http.StatusUnauthorized, []byte(`{"error":{"message":"Account suspended for placeholder","code":"disabled"}}`), nil
+			}
+			h := NewDashboardHandler(repo)
+			router := chi.NewRouter()
+			router.Get("/api/providers/{id}/models", h.HandleGetConnectionModels)
+			router.Post("/api/models/sync", h.HandleSyncProviderModels)
+			for _, req := range []*http.Request{
+				httptest.NewRequest(http.MethodGet, "/api/providers/c/models", nil),
+				httptest.NewRequest(http.MethodPost, "/api/models/sync?provider="+provider, nil),
+			} {
+				rec := httptest.NewRecorder()
+				router.ServeHTTP(rec, req)
+				var out struct {
+					Error struct {
+						Message string `json:"message"`
+					} `json:"error"`
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+					t.Fatal(err)
+				}
+				message := out.Error.Message
+				if rec.Code != 502 || !strings.Contains(message, "401") || !strings.Contains(message, "Account suspended") {
+					t.Errorf("%s status %d, want 502 with upstream status and message", req.Method, rec.Code)
+				}
+				if strings.Contains(message, "placeholder") || strings.Contains(message, `{"error"`) {
+					t.Error("provider error leaked a credential or a raw envelope")
+				}
+			}
+		})
+	}
 }
 
 func TestConnectionModels_Nous(t *testing.T) {

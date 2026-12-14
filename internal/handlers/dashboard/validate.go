@@ -21,6 +21,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"9routerx/proxy/internal/constants"
 	"9routerx/proxy/internal/db"
 	"9routerx/proxy/internal/handlers/media"
 	"9routerx/proxy/internal/handlerutil"
@@ -160,6 +161,15 @@ func isProxyFailure(err error, resp *http.Response) bool {
 	return false
 }
 
+// Use the same default as chat for probes and catalogue reads. Nous rejects
+// Go's default identity on both endpoints. Provider-specific headers win.
+func setProbeHeaders(req *http.Request, headers map[string]string) {
+	req.Header.Set(constants.HeaderUserAgent, constants.DefaultClientUserAgent)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+}
+
 // validateProbeDo performs an outbound probe request and returns the status code
 // plus the (truncated) response body. Package-level so tests can stub the
 // upstream call instead of hitting the network.
@@ -174,9 +184,7 @@ var validateProbeDo = func(ctx context.Context, method, rawURL string, headers m
 	if err != nil {
 		return 0, nil, err
 	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
+	setProbeHeaders(req, headers)
 	client := defaultProbeClient
 	if c, ok := ctx.Value(probeClientKey{}).(*http.Client); ok && c != nil {
 		client = c
@@ -191,9 +199,7 @@ var validateProbeDo = func(ctx context.Context, method, rawURL string, headers m
 			directReader = bytes.NewReader(body)
 		}
 		if directReq, dErr := http.NewRequestWithContext(ctx, method, rawURL, directReader); dErr == nil {
-			for k, v := range headers {
-				directReq.Header.Set(k, v)
-			}
+			setProbeHeaders(directReq, headers)
 			if directResp, dErr2 := directProbeClient.Do(directReq); dErr2 == nil {
 				resp = directResp
 				err = nil

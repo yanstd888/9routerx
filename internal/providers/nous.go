@@ -22,7 +22,7 @@ const (
 	NousAgentKeyURL                    = "https://portal.nousresearch.com/api/oauth/agent-key"
 	NousOAuthClientID                  = "hermes-cli"
 	NousOAuthScope                     = "inference:invoke inference:mint_agent_key"
-	NousValidationModel                = "upstage/solar-mini-4-5"
+	NousValidationModel                = "upstage/solar-mini4:free"
 	NousAttributionHostname            = "inference-api.nousresearch.com"
 	NousAttributionChatCompletionsPath = "/v1/chat/completions"
 )
@@ -139,7 +139,10 @@ func isZeroPrice(val any) bool {
 // NormalizeNousModels filters and normalizes live /v1/models entries from Nous Research.
 func NormalizeNousModels(payload any) []NousCatalogModel {
 	raw := getRawModelList(payload)
-	var out []NousCatalogModel
+	if raw == nil {
+		return nil
+	}
+	out := make([]NousCatalogModel, 0, len(raw))
 
 	for _, m := range raw {
 		if !isTextCapable(m) {

@@ -3,7 +3,7 @@
   import { t } from '../../lib/i18n.svelte'
   import { Layers, Search, X } from 'lucide-svelte'
   import { notifications } from '../../lib/notifications'
-  import { api, type ComboModelTestResult, type Combo, type ProviderConnection, type ProviderNode, type SmartRule } from '../../api/client'
+  import { api, formatApiError, type ComboModelTestResult, type Combo, type ProviderConnection, type ProviderNode, type SmartRule } from '../../api/client'
   import {
     clearJudgeModel,
     comboStrategyOptions,
@@ -159,7 +159,7 @@
             ok: false,
             skipped: true,
             latencyMs: 0,
-            error: err instanceof Error ? err.message : String(err),
+            error: formatApiError(err),
           }
         }
 

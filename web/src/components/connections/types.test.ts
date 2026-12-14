@@ -22,6 +22,21 @@ function conn(overrides: Partial<ProviderConnection> = {}): ProviderConnection {
 }
 
 describe('compareLiveModels', () => {
+  test('keeps local aliases with independent upstream metadata intact', () => {
+    const live = [{ id: 'org/local', upstreamModelId: 'org/base' }]
+    expect(compareLiveModels(live, [{ id: 'org/local' }])).toEqual({ added: [], missing: [] })
+  })
+
+  test('compares and adds routed catalog rows using their local upstream IDs', () => {
+    const live = [
+      { id: 'nous/org/known', upstreamModelId: 'org/known' },
+      { id: 'nous/org/new', upstreamModelId: 'org/new', name: 'New' },
+    ]
+    expect(compareLiveModels(live, [{ id: 'org/known' }])).toEqual({
+      added: [{ id: 'org/new', name: 'New' }], missing: [],
+    })
+  })
+
   test('compares exact IDs in both directions, keeping one Add action per new model', () => {
     const saved = [{ id: 'Keep' }, { id: 'local-only' }]
     const live = [{ id: 'Keep' }, { id: 'org/New', name: 'New' }, { id: 'org/New' }, 'alpha', { model: 'beta' }]

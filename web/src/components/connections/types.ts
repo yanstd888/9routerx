@@ -235,7 +235,12 @@ export function compareLiveModels(
   const seen = new Set<string>()
   const added: Array<{ id: string; name?: string }> = []
   for (const model of live) {
-    const id = typeof model === 'string' ? model : model?.id || model?.model || model?.name
+    let id = typeof model === 'string' ? model : model?.id || model?.model || model?.name
+    // Match sync's routed-ID check without rewriting provider aliases.
+    if (typeof model !== 'string' && model?.upstreamModelId && typeof id === 'string' &&
+        id.includes('/') && id.slice(id.indexOf('/') + 1) === model.upstreamModelId) {
+      id = model.upstreamModelId
+    }
     if (typeof id !== 'string' || !id.trim() || seen.has(id)) continue
     seen.add(id)
     if (!missing.delete(id)) added.push({ id, name: typeof model === 'string' ? undefined : model.name })

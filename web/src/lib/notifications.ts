@@ -2,6 +2,7 @@
 // Port of upstream src/store/notificationStore.js (zustand) to a Svelte store.
 // Global toast notification system used across dashboard pages.
 import { writable } from 'svelte/store'
+import { formatApiError } from '../api/client'
 
 export type NotificationType = 'success' | 'error' | 'warning' | 'info'
 
@@ -25,7 +26,7 @@ function createNotificationStore() {
 
   function addNotification(opts: {
     type?: NotificationType
-    message: string
+    message: unknown
     title?: string | null
     duration?: number
     dismissible?: boolean
@@ -34,7 +35,7 @@ function createNotificationStore() {
     const entry: Notification = {
       id,
       type: opts.type || 'info',
-      message: opts.message,
+      message: typeof opts.message === 'string' ? opts.message : formatApiError(opts.message),
       title: opts.title || null,
       duration: opts.duration ?? 5000,
       dismissible: opts.dismissible ?? true,
@@ -53,7 +54,7 @@ function createNotificationStore() {
     clearAll: () => update(() => []),
     success: (message: string, title?: string | null) =>
       addNotification({ type: 'success', message, title }),
-    error: (message: string, title?: string | null) =>
+    error: (message: unknown, title?: string | null) =>
       addNotification({ type: 'error', message, title, duration: 8000 }),
     warning: (message: string, title?: string | null) =>
       addNotification({ type: 'warning', message, title }),

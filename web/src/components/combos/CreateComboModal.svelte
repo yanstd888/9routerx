@@ -12,7 +12,7 @@
     X
   } from 'lucide-svelte'
   import type { ComboModelTestResult, Combo, ComboRulesPreview, SmartRule } from '../../api/client'
-  import { api } from '../../api/client'
+  import { api, formatApiError } from '../../api/client'
   import { getModelCaps } from '../../lib/models'
   import Button from '../../lib/ui/Button.svelte'
   import Input from '../../lib/ui/Input.svelte'
@@ -260,7 +260,7 @@
             draftTestResults[model] = { ok: false, skipped: true, latencyMs: 0, error: 'No result' }
           }
         } catch (e) {
-          draftTestResults[model] = { ok: false, skipped: true, latencyMs: 0, error: e instanceof Error ? e.message : String(e) }
+          draftTestResults[model] = { ok: false, skipped: true, latencyMs: 0, error: formatApiError(e) }
         }
       }
     } finally {

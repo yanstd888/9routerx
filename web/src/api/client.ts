@@ -1139,7 +1139,7 @@ async function postLogin(
   let mustChangePassword = false
   try {
     const errJson = await res.json()
-    errText = errJson.error?.message || errJson.error || errJson.message || errText
+    errText = formatApiError(errJson, errText)
     if (typeof errJson.retryAfter === 'number') retryAfter = errJson.retryAfter
     else if (typeof errJson.retryAfter === 'string') retryAfter = Number(errJson.retryAfter) || undefined
     if (typeof errJson.resetHint === 'string') resetHint = errJson.resetHint
@@ -1417,30 +1417,27 @@ export function getAuthHeaders(): Record<string, string> {
 }
 
 export function formatApiError(value: unknown, fallback = 'Unknown error'): string {
+  return readApiError(value, fallback, new WeakSet())
+}
+
+function readApiError(value: unknown, fallback: string, seen: WeakSet<object>): string {
   if (typeof value === 'string' && value.trim()) return value
   if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-  if (Array.isArray(value)) {
-    for (const entry of value) {
-      const message = formatApiError(entry, '')
-      if (message) return message
-    }
-  } else if (value && typeof value === 'object') {
-    const record = value as Record<string, unknown>
-    for (const field of ['message', 'error', 'detail', 'details', 'errors']) {
-      if (field in record) {
-        const message = formatApiError(record[field], '')
-        if (message) return message
-      }
-    }
+  if (!value || typeof value !== 'object' || seen.has(value)) return fallback
+  seen.add(value)
+  const record = value as Record<string, unknown>
+  const entries = Array.isArray(value)
+    ? value
+    : [record.message, record.error, record.msg, record.detail, record.details, record.errors, record.code]
+  for (const entry of entries) {
+    const message = readApiError(entry, '', seen)
+    if (message) return message
   }
-  if (value && typeof value === 'object') {
-    try {
-      return JSON.stringify(value)
-    } catch {
-      // Fall through to the caller-provided message.
-    }
+  try {
+    return JSON.stringify(value) || fallback
+  } catch {
+    return fallback
   }
-  return fallback
 }
 
 export async function responseErrorMessage(
@@ -1554,19 +1551,13 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 export function normalizeLastError(err: unknown): string | null {
   if (err == null) return null
   if (typeof err === 'string') return err
-  if (typeof err === 'object') {
-    const obj = err as Record<string, unknown>
-    if (typeof obj.message === 'string' && obj.message) return obj.message
-    if (typeof obj.error === 'string' && obj.error) return obj.error
-    if (typeof obj.msg === 'string' && obj.msg) return obj.msg
-    if (typeof obj.details === 'string' && obj.details) return obj.details
-    try {
-      return JSON.stringify(err)
-    } catch {
-      return String(err)
-    }
-  }
-  return String(err)
+  return formatApiError(err)
+}
+
+// Probe endpoints can report a provider failure inside an HTTP 200 response.
+function normalizeProbeError<T extends { error?: string }>(result: T): T {
+  if (result?.error && typeof result.error !== 'string') result.error = formatApiError(result.error)
+  return result
 }
 
 function numberField(source: Record<string, unknown>, key: string): number | null {
@@ -1638,14 +1629,14 @@ export const api = {
     providerSpecificData?: Record<string, unknown>
   }): Promise<ValidateProviderResult> => {
     try {
-      const res = await request<{ valid?: boolean; supported?: boolean; error?: string | null }>(
+      const res = await request<{ valid?: boolean; supported?: boolean; error?: unknown }>(
         '/api/providers/validate',
         { method: 'POST', body: JSON.stringify(payload) }
       )
       return {
         supported: res.supported !== false,
         valid: res.valid === true,
-        error: typeof res.error === 'string' && res.error ? res.error : undefined,
+        error: normalizeLastError(res.error) || undefined,
       }
     } catch {
       // 400 "Provider validation not supported" and transport errors both land here.
@@ -1747,7 +1738,7 @@ export const api = {
   testConnection: (id: string) =>
     request<{ valid: boolean; error?: string }>(`/api/providers/${encodeURIComponent(id)}/test`, {
       method: 'POST',
-    }),
+    }).then(normalizeProbeError),
 
   // Provider Nodes (Custom Endpoints)
   getProviderNodes: async () => {
@@ -1816,7 +1807,7 @@ export const api = {
     ),
   /** List models from a connection's upstream (compatible nodes; upstream GET /api/providers/[id]/models). */
   getConnectionModels: (connectionId: string) =>
-    request<{ provider: string; connectionId: string; models: Array<{ id?: string; name?: string; model?: string } | string> }>(
+    request<{ provider: string; connectionId: string; models: Array<{ id?: string; upstreamModelId?: string; name?: string; model?: string } | string> }>(
       `/api/providers/${encodeURIComponent(connectionId)}/models`,
     ),
 
@@ -2228,7 +2219,7 @@ export const api = {
       method: 'POST',
       signal,
       body: JSON.stringify({ model, kind }),
-    }),
+    }).then(normalizeProbeError),
 
   // Settings
   getSettings: () => request<Settings>('/api/settings'),
@@ -3098,15 +3089,18 @@ export const api = {
     request<{ connections: Array<{ id: string; name: string; authType: string; key: string }> }>(
       `/api/providers/${encodeURIComponent(providerId)}/export-keys`,
     ),
-  testComboModels: (id: string, opts?: { models?: string[]; kind?: string }) =>
-    request<{
+  testComboModels: async (id: string, opts?: { models?: string[]; kind?: string }) => {
+    const result = await request<{
       comboId: string
       summary: { total: number; alive: number; dead: number; skipped?: number }
       results: Array<ComboModelTestResult & { model: string }>
     }>(`/api/combos/${encodeURIComponent(id)}/test-models`, {
       method: 'POST',
       body: JSON.stringify(opts || {}),
-    }),
+    })
+    result.results?.forEach(normalizeProbeError)
+    return result
+  },
 
   // Notifications (Bell feed)
   getNotifications: (limit?: number) =>

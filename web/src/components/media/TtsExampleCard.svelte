@@ -2,7 +2,7 @@
 <script lang="ts">
   import { t } from '../../lib/i18n.svelte'
   import { onMount } from 'svelte'
-  import { api, getStoredAPIKey, type APIKey, type ProviderConnection } from '../../api/client'
+  import { api, getStoredAPIKey, responseErrorMessage, type APIKey, type ProviderConnection } from '../../api/client'
   import { copyToClipboard } from '../../lib/clipboard'
   import { getModelKind, getModelsByProviderId } from '../../lib/models'
   import { TTS_PROVIDER_CONFIG } from '../../lib/ttsProviders'
@@ -109,8 +109,7 @@
           : `/api/media-providers/tts/voices?provider=${providerId === 'local-device' ? 'local-device' : 'edge-tts'}`
         const r = await fetch(url)
         if (!r.ok) {
-          const err = await r.json().catch(() => ({}))
-          throw new Error(err.error || `HTTP ${r.status}`)
+          throw new Error(await responseErrorMessage(r, `HTTP ${r.status}`))
         }
         const d = await r.json()
         languages = d.languages || []
@@ -199,13 +198,7 @@
       })
       latency = Math.round(performance.now() - start)
       if (!res.ok) {
-        const text = await res.text().catch(() => '')
-        let msg = `HTTP ${res.status}`
-        try {
-          const json = JSON.parse(text)
-          msg = json.error?.message || json.message || text || msg
-        } catch { if (text) msg = text }
-        throw new Error(msg)
+        throw new Error(await responseErrorMessage(res, `HTTP ${res.status}`))
       }
       if (responseFormat === 'json') {
         const json = await res.json()

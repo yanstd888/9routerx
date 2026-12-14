@@ -2,7 +2,7 @@
 <script lang="ts">
   import { t } from '../../lib/i18n.svelte'
   import { onMount } from 'svelte'
-  import { api, getStoredAPIKey, type APIKey, type ProviderConnection } from '../../api/client'
+  import { api, getStoredAPIKey, responseErrorMessage, type APIKey, type ProviderConnection } from '../../api/client'
   import { copyToClipboard } from '../../lib/clipboard'
   import { getModelKind, getModelsByProviderId, PROVIDER_ID_TO_ALIAS } from '../../lib/models'
   import { parseCustomModelsResponse, subscribeCustomModelsChanged } from '../../lib/customModels'
@@ -160,13 +160,12 @@
         body: fd,
       })
       latency = Math.round(performance.now() - start)
-      const ct = res.headers.get('content-type') || ''
-      const data = ct.includes('application/json') ? await res.json() : await res.text()
       if (!res.ok) {
-        error = data?.error?.message || data?.error || (typeof data === 'string' ? data : `HTTP ${res.status}`)
+        error = await responseErrorMessage(res, `HTTP ${res.status}`)
         return
       }
-      result = data
+      const ct = res.headers.get('content-type') || ''
+      result = ct.includes('application/json') ? await res.json() : await res.text()
     } catch (e: any) {
       error = e.message || 'Network error'
     } finally {

@@ -12,6 +12,12 @@ import {
 } from './connectionProbe'
 
 describe('probeOutcomeFrom', () => {
+  test('shows nested provider errors on failed connections', () => {
+    const error = { message: 'Account unavailable', code: 403 }
+    expect(probeOutcomeFrom({ valid: false, error }).error).toBe(error.message)
+    expect(probeOutcomeFromError({ error }).error).toBe(error.message)
+  })
+
   test('a valid probe is a success with no error', () => {
     expect(probeOutcomeFrom({ valid: true })).toEqual({ state: 'success', error: null })
   })

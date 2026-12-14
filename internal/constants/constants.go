@@ -17,6 +17,8 @@ const (
 	HeaderAccept        = "Accept"
 	HeaderXAPIKey       = "X-API-Key"
 	HeaderUserAgent     = "User-Agent"
+	// Match upstream's fetch default for providers without a custom identity.
+	DefaultClientUserAgent = "node"
 )
 
 // Auth token prefix for header value (includes trailing space)

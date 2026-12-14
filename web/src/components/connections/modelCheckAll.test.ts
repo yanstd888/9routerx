@@ -21,6 +21,15 @@ describe('isDeadProbeStatus', () => {
 })
 
 describe('parseModelTestVerdict', () => {
+  test('formats structured failures before adding account and verdict text', () => {
+    const error = { message: 'Model unavailable', code: 'unavailable' }
+    expect(parseModelTestVerdict({ ok: false, error, connectionId: 'a' }).error).toBe('Model unavailable (via a)')
+    expect(parseModelTestVerdict({ ok: false, error: { error }, skipped: true }).error)
+      .toBe('Model unavailable — treat as unverified')
+    expect(parseModelTestVerdict({ ok: false, blocked: true, error: new Error('Retry later') }).error)
+      .toBe('Retry later')
+  })
+
   test('returns ok when res.ok is true', () => {
     const res = parseModelTestVerdict({ ok: true })
     expect(res.status).toBe('ok')

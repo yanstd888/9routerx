@@ -8,6 +8,8 @@
  * classification lives here instead of being restated at each call site.
  */
 
+import { formatApiError } from '../../api/client'
+
 export type ProbeState = 'queued' | 'testing' | 'success' | 'failed'
 
 export interface ProbeStatus {
@@ -18,7 +20,7 @@ export interface ProbeStatus {
 /** The shape `api.testConnection` resolves with. */
 export interface ProbeResponse {
   valid?: boolean
-  error?: string
+  error?: unknown
 }
 
 /**
@@ -64,7 +66,7 @@ export function probeOutcomeFrom(res: ProbeResponse | null | undefined): ProbeSt
   if (res?.valid) {
     return { state: 'success', error: null }
   }
-  return { state: 'failed', error: res?.error || 'Test failed' }
+  return { state: 'failed', error: formatApiError(res?.error, 'Test failed') }
 }
 
 /**
@@ -75,7 +77,7 @@ export function probeOutcomeFrom(res: ProbeResponse | null | undefined): ProbeSt
 export function probeOutcomeFromError(err: unknown): ProbeStatus {
   return {
     state: 'failed',
-    error: err instanceof Error ? err.message : 'Test failed'
+    error: typeof err === 'object' ? formatApiError(err, 'Test failed') : 'Test failed'
   }
 }
 

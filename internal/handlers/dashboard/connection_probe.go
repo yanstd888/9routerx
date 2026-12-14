@@ -116,9 +116,7 @@ var connectionProbeDo = func(ctx context.Context, client *http.Client, method, r
 	if err != nil {
 		return 0, nil, err
 	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
+	setProbeHeaders(req, headers)
 	if client == nil {
 		client = defaultProbeClient
 	}
@@ -132,9 +130,7 @@ var connectionProbeDo = func(ctx context.Context, client *http.Client, method, r
 			directReader = bytes.NewReader(body)
 		}
 		if directReq, dErr := http.NewRequestWithContext(ctx, method, rawURL, directReader); dErr == nil {
-			for k, v := range headers {
-				directReq.Header.Set(k, v)
-			}
+			setProbeHeaders(directReq, headers)
 			if directResp, dErr2 := directProbeClient.Do(directReq); dErr2 == nil {
 				resp = directResp
 				err = nil
@@ -632,6 +628,9 @@ func (h *DashboardHandler) probeOAuthConnection(ctx context.Context, conn *model
 		}
 		return probeOutcome{message: "No access token"}
 	}
+	if provider == "nous" {
+		return h.probeNousOAuth(ctx, conn.ID, cfg, data, client)
+	}
 	if data.AccessToken == "" && data.APIKey != "" {
 		data.AccessToken = data.APIKey
 	}
@@ -642,9 +641,6 @@ func (h *DashboardHandler) probeOAuthConnection(ctx context.Context, conn *model
 		return probeOutcome{valid: true}
 	}
 	accessToken := data.AccessToken
-	if provider == "nous" && data.APIKey != "" {
-		accessToken = data.APIKey
-	}
 	refreshed := false
 	var tokens *oauth.TokenResult
 
@@ -655,9 +651,6 @@ func (h *DashboardHandler) probeOAuthConnection(ctx context.Context, conn *model
 			return probeOutcome{message: "Token expired and refresh failed"}
 		}
 		accessToken = tokens.AccessToken
-		if provider == "nous" && tokens.APIKey != "" {
-			accessToken = tokens.APIKey
-		}
 		refreshed = true
 	}
 
@@ -709,14 +702,8 @@ func (h *DashboardHandler) probeOAuthEndpoint(ctx context.Context, connectionID,
 	if attempt.status == http.StatusUnauthorized && cfg.refreshable && !refreshed && data.RefreshToken != "" {
 		retryTokens := h.refreshConnectionToken(ctx, connectionID, provider, data, client)
 		if retryTokens != nil {
-			retryToken := retryTokens.AccessToken
-			if provider == "nous" && retryTokens.APIKey != "" {
-				retryToken = retryTokens.APIKey
-			}
-			retry := runOAuthProbe(ctx, cfg, client, retryToken, data)
-			if retry.valid {
-				return probeOutcome{valid: true, message: retry.message, refreshed: true, tokens: retryTokens}
-			}
+			retry := runOAuthProbe(ctx, cfg, client, retryTokens.AccessToken, data)
+			return probeOutcome{valid: retry.valid, message: retry.message, refreshed: true, tokens: retryTokens}
 		}
 		return probeOutcome{message: "Token invalid or revoked"}
 	}
@@ -875,11 +862,17 @@ func runOAuthProbe(ctx context.Context, cfg oauthProbeConfig, client *http.Clien
 	if cfg.body != "" {
 		body = []byte(cfg.body)
 	}
-	status, _, err := connectionProbeDo(ctx, client, cfg.method, target, headers, body)
+	status, response, err := connectionProbeDo(ctx, client, cfg.method, target, headers, body)
 	if err != nil {
 		return oauthProbeAttempt{message: err.Error()}
 	}
-	return classifyOAuthProbe(status, cfg)
+	attempt := classifyOAuthProbe(status, cfg)
+	if !attempt.valid {
+		if detail := providerErrorDetail(response, accessToken, data.APIKey, data.AccessToken, data.RefreshToken); detail != "" {
+			attempt.message = detail
+		}
+	}
+	return attempt
 }
 
 // classifyOAuthProbe ports classifyOAuthProbeResult.
@@ -939,16 +932,8 @@ func probeProviderErrorMessage(body []byte, fallback string) string {
 	}
 	var parsed map[string]any
 	if err := json.Unmarshal(body, &parsed); err == nil {
-		if errObj, ok := parsed["error"].(map[string]any); ok {
-			if message, ok := errObj["message"].(string); ok && strings.TrimSpace(message) != "" {
-				return strings.TrimSpace(message)
-			}
-		}
-		if message, ok := parsed["message"].(string); ok && strings.TrimSpace(message) != "" {
-			return strings.TrimSpace(message)
-		}
-		if message, ok := parsed["error"].(string); ok && strings.TrimSpace(message) != "" {
-			return strings.TrimSpace(message)
+		if message := providerErrorMessage(parsed); message != "" {
+			return message
 		}
 	}
 	if trimmed := strings.TrimSpace(string(body)); trimmed != "" {

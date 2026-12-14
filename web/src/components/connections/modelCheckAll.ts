@@ -1,4 +1,6 @@
 // 9RouterX — all source code port and modification by https://github.com/yanstd888/ — https://t.me/aiclub_id
+import { formatApiError } from '../../api/client'
+
 export type ModelTestStatus = 'ok' | 'error' | 'blocked' | 'skipped' | 'testing'
 
 // Only a hard failure proves a model is dead. "blocked" is an account cooldown
@@ -18,7 +20,7 @@ export function parseModelTestVerdict(res: {
   ok: boolean
   skipped?: boolean
   status?: number
-  error?: string
+  error?: unknown
   note?: string
   blocked?: boolean
   resetAt?: string
@@ -35,7 +37,7 @@ export function parseModelTestVerdict(res: {
     (!res.ok && !!note && !res.error)
   )
   if (notAttempted) {
-    const detail = note || res.error || 'Model was not tested'
+    const detail = note || formatApiError(res.error, 'Model was not tested')
     return {
       status: 'skipped',
       error: detail + ' — treat as unverified',
@@ -57,7 +59,7 @@ export function parseModelTestVerdict(res: {
     }
     return { status: 'ok', error: note || null, connectionId: res.connectionId }
   }
-  const err = res.error || 'Model test failed'
+  const err = formatApiError(res.error, 'Model test failed')
   // The probe resolver may choose any healthy connection. Naming it lets an
   // operator tell a dead model from one account in cooldown.
   const via = res.connectionId ? ` (via ${res.connectionId})` : ''

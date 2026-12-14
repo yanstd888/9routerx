@@ -7,6 +7,7 @@ import {
   getStoredAPIKey,
   isUsableAPIKey,
   normalizeConnection,
+  normalizeLastError,
   onUnauthorized,
   responseErrorMessage,
   type ProviderConnection,
@@ -75,6 +76,41 @@ describe('dashboard API authentication and errors', () => {
     expect(formatApiError({ errors: [{ detail: { message: 'invalid upstream response' } }] })).toBe(
       'invalid upstream response',
     )
+  })
+
+  it('keeps the provider message across saved errors and validation responses', async () => {
+    const error = { error: { message: 'Quota exhausted', code: 'quota' } }
+    expect(normalizeLastError(error)).toBe('Quota exhausted')
+    expect(normalizeLastError({ msg: 'legacy' })).toBe('legacy')
+    expect(normalizeLastError(new Error('Timeout'))).toBe('Timeout')
+    expect(normalizeLastError(null)).toBeNull()
+    const original = globalThis.fetch
+    globalThis.fetch = async () => Response.json({ valid: false, ...error })
+    try {
+      expect((await api.validateProvider({ provider: 'nous' })).error).toBe('Quota exhausted')
+      expect((await api.testModel('example')).error).toBe('Quota exhausted')
+      expect((await api.testConnection('example')).error).toBe('Quota exhausted')
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+
+  it('falls back safely when an error includes a cycle', () => {
+    const err: { error?: unknown } = {}
+    err.error = err
+    expect(normalizeLastError(err)).toBe('Unknown error')
+  })
+
+  it('formats failures in a successful combo test response', async () => {
+    const original = globalThis.fetch
+    globalThis.fetch = async () => Response.json({
+      results: [{ model: 'example', ok: false, error: { message: 'Model unavailable', code: 404 } }],
+    })
+    try {
+      expect((await api.testComboModels('draft')).results[0].error).toBe('Model unavailable')
+    } finally {
+      globalThis.fetch = original
+    }
   })
 
   it('reads an error response body without producing an object literal', async () => {
