@@ -218,6 +218,25 @@ export async function fetchProviderModelsData(
   }
 }
 
+// Compare the full local list, including disabled models. An omission from a
+// scoped account's catalog is informational and never a reason to remove a row.
+export function compareLiveModels(
+  live: Awaited<ReturnType<typeof api.getConnectionModels>>['models'],
+  local: Array<{ id: string }>,
+) {
+  const missing = new Set(local.map(m => m.id))
+  const seen = new Set<string>()
+  const added: Array<{ id: string; name?: string }> = []
+  for (const model of live) {
+    const id = typeof model === 'string' ? model : model?.id || model?.model || model?.name
+    if (typeof id !== 'string' || !id.trim() || seen.has(id)) continue
+    seen.add(id)
+    if (!missing.delete(id)) added.push({ id, name: typeof model === 'string' ? undefined : model.name })
+  }
+  added.sort((a, b) => a.id.localeCompare(b.id))
+  return { added, missing: [...missing].sort((a, b) => a.localeCompare(b)) }
+}
+
 export interface SuggestedModel {
   id: string
   name: string

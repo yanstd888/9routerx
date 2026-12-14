@@ -51,6 +51,7 @@
   import MenuItem from '../../lib/ui/MenuItem.svelte'
   import {
     buildAvailableModels,
+    compareLiveModels,
     fetchProviderModelsData,
     fetchSuggestedModels,
     getIconPath,
@@ -2897,11 +2898,22 @@
 
   // --- Feature: check latest models / accessibility / prune unusable ----------
 
-  let latestModels = $state<Array<{ id: string; name?: string }>>([])
+  let latestCatalog = $state.raw<Awaited<ReturnType<typeof api.getConnectionModels>>['models'] | null>(null)
+  let latestDiff = $derived(latestCatalog && compareLiveModels(latestCatalog, allAvailableModels))
+  let syncAddsModels = $derived(!!selectedCatalogItem?.passthroughModels)
+  let catalogConnectionId = $derived(providerConnections.find(c => c.isActive !== 0)?.id)
   let isCheckingLatest = $state(false)
   let latestError = $state<string | null>(null)
   let isCheckingAll = $state(false)
   let checkAllProgress = $state({ done: 0, total: 0 })
+
+  // Changing account priority or disabling a key can change which catalog we see.
+  $effect.pre(() => {
+    void catalogConnectionId
+    latestCatalog = null
+    latestError = null
+    isCheckingLatest = false
+  })
 
   // ConnectionsView renders this panel without a {#key providerId}, so the
   // instance survives a provider switch. Everything computed for the old
@@ -2910,9 +2922,7 @@
   // provider A into provider B's store.
   $effect.pre(() => {
     if (!providerId) return
-    latestModels = []
-    latestError = null
-    isCheckingLatest = false
+    isSyncingModels = false
     isCheckingAll = false
     checkAllProgress = { done: 0, total: 0 }
     modelTestStatuses = {}
@@ -2947,44 +2957,27 @@
   )
 
   async function handleCheckLatestModels() {
-    if (isCheckingLatest) return
+    if (isCheckingLatest || isSyncingModels || !catalogConnectionId) return
     // Captured up front: a provider switch mid-fetch invalidates the response.
     const pid = providerId
-    const active = providerConnections.find((c) => c.isActive !== 0)
-    if (!active) {
-      notifications.success('Add an active connection first to fetch models.')
-      return
-    }
+    const connectionId = catalogConnectionId
     isCheckingLatest = true
     latestError = null
-    latestModels = []
+    latestCatalog = null
     try {
-      const res = await api.getConnectionModels(active.id)
-      if (pid !== providerId) return
-      const known = new Set<string>([
-        ...builtInModels.map((m) => m.id),
-        ...providerCustomModels.map((m) => m.id),
-      ])
-      for (const m of res.models || []) {
-        const item = typeof m === 'string'
-          ? { id: m }
-          : { id: (m.id || m.model || m.name || '') as string, name: (m.name || '') as string | undefined }
-        if (!item.id || known.has(item.id)) continue
-        latestModels.push(item)
-      }
-      latestModels.sort((a, b) => a.id.localeCompare(b.id))
-      if (latestModels.length === 0) {
-        latestError = 'Catalog is up to date — no new models found.'
-      }
+      const res = await api.getConnectionModels(connectionId)
+      if (pid !== providerId || connectionId !== catalogConnectionId) return
+      latestCatalog = res.models || []
     } catch (err) {
-      if (pid !== providerId) return
+      if (pid !== providerId || connectionId !== catalogConnectionId) return
       latestError = err instanceof Error ? err.message : 'Failed to fetch models'
     } finally {
-      if (pid === providerId) isCheckingLatest = false
+      if (pid === providerId && connectionId === catalogConnectionId) isCheckingLatest = false
     }
   }
 
   async function handleAddLatestModel(id: string, name?: string) {
+    const pid = providerId
     try {
       await api.saveCustomModel(`${storageAlias}|${id}|llm`, {
         id,
@@ -2992,8 +2985,9 @@
         type: 'llm',
         ...(name ? { name } : {}),
       })
-      latestModels = latestModels.filter((m) => m.id !== id)
-      const modelsData = await fetchProviderModelsData(providerId, storageAlias)
+      if (pid !== providerId) return
+      const modelsData = await fetchProviderModelsData(pid, storageAlias)
+      if (pid !== providerId) return
       customModels = modelsData.customModels
       notifyCustomModelsChanged()
     } catch (err) {
@@ -3287,24 +3281,26 @@
   }
 
   /**
-   * Re-reads the provider's live catalogue and clears the badge from any model
-   * it still serves. Only revival is decided here: a model missing from the
-   * catalogue is not badged on that evidence, because catalogues are routinely
-   * partial and a healthy model would be blacklisted with it.
+   * Refresh badges and import new models on providers without a built-in list.
+   * A partial catalogue never removes or disables an existing model.
    */
   async function handleSyncModelDeprecations() {
-    if (isSyncingModels) return
+    if (isSyncingModels || isCheckingLatest || !catalogConnectionId) return
     const pid = providerId
     isSyncingModels = true
     try {
-      const res = await api.syncProviderModels(providerId)
+      const res = await api.syncProviderModels(pid)
       if (pid !== providerId) return
+      latestError = null
+      latestCatalog = null
       await refreshDeprecations()
+      if (pid !== providerId) return
       // The sync may have CREATED custom-model rows (a PassthroughModels
       // provider like WorkBuddy has no built-in list), and the Available
       // Models panel reads from that list — so it has to be refetched or the
       // panel stays empty even though the sync succeeded (W-5b).
-      const modelsData = await fetchProviderModelsData(providerId, storageAlias).catch(() => null)
+      const modelsData = await fetchProviderModelsData(pid, storageAlias).catch(() => null)
+      if (pid !== providerId) return
       if (modelsData) {
         customModels = modelsData.customModels
         notifyCustomModelsChanged()
@@ -3312,27 +3308,30 @@
       const added = res.added ?? 0
       const synced = res.synced ?? 0
       const skipped = res.skipped ?? 0
-      if (added > 0) {
-        await reloadDeprecations()
+      await reloadDeprecations()
+      if (pid !== providerId) return
+      if (res.failed > 0) {
+        notifications.error(`Sync added ${added} model(s). ${res.failed} connection(s) failed. ${res.lastError || ''}`)
+      } else if (added > 0) {
         notifications.success(`Sync complete — ${added} model(s) added to Available Models.`)
       } else if (res.revived > 0) {
-        await reloadDeprecations()
         notifications.success(`Sync complete — ${res.revived} model(s) are serving again and no longer marked Deprecated.`)
       } else if (synced === 0) {
         // Nothing was read from upstream: say why instead of a success toast
         // over a no-op (a web-cookie provider has no listable catalogue).
-        await reloadDeprecations()
         notifications.info(
           res.message ||
             (skipped > 0
               ? 'Nothing synced: this provider has no listable model catalog.'
               : 'The catalogue returned no models to sync.')
         )
+      } else if (syncAddsModels) {
+        notifications.success('Sync complete. No new models to add.')
       } else {
-        await reloadDeprecations()
         notifications.success('Sync complete. Models the provider no longer serves stay marked until a live request confirms they are gone.')
       }
     } catch (err) {
+      if (pid !== providerId) return
       notifications.error(`Model sync failed: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       if (pid === providerId) isSyncingModels = false
@@ -4749,54 +4748,69 @@
           <span class="material-symbols-outlined text-sm">heart_broken</span>{t('Disable dead models')}</button>
       {/if}
 
-      {#if canListLiveModels && providerConnections.some((c) => c.isActive !== 0)}
+      {#if canListLiveModels && catalogConnectionId}
         <button
           type="button"
           onclick={handleCheckLatestModels}
-          disabled={isCheckingLatest}
+          disabled={isCheckingLatest || isSyncingModels}
           class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-2 hover:bg-surface-3 px-3 py-2 text-xs text-text-main transition-colors sm:w-auto cursor-pointer disabled:opacity-50"
-          title={t('Fetch the provider\'s live catalog and list models you have not added yet')}
+          title={t('Compare local models with the first active connection’s catalog')}
         >
           <span class="material-symbols-outlined text-sm">{isCheckingLatest ? 'progress_activity' : 'cached'}</span>
           {isCheckingLatest ? 'Checking...' : 'Check Latest Models'}
         </button>
-      {/if}
-
-      {#if canListLiveModels && providerConnections.some((c) => c.isActive !== 0)}
         <button
           type="button"
           onclick={handleSyncModelDeprecations}
-          disabled={isSyncingModels}
+          disabled={isCheckingLatest || isSyncingModels}
           class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-2 hover:bg-surface-3 px-3 py-2 text-xs text-text-main transition-colors sm:w-auto cursor-pointer disabled:opacity-50"
-          title={t('Re-read the provider\'s live catalog and clear the Deprecated badge from any model it still serves')}
+          title={syncAddsModels
+            ? t('Add new models from all active connections and keep existing models')
+            : t('Re-read the provider\'s live catalog and clear the Deprecated badge from any model it still serves')}
         >
           <span class="material-symbols-outlined text-sm {isSyncingModels ? 'animate-spin' : ''}">
             {isSyncingModels ? 'progress_activity' : 'sync'}
           </span>
           {isSyncingModels ? 'Syncing...' : 'Sync Models'}
         </button>
+      {:else if canListLiveModels && syncAddsModels}
+        <p class="self-center text-xs text-text-muted">{t('Add or enable a connection to check and sync models.')}</p>
       {/if}
     </div>
 
-    {#if latestModels.length > 0 || latestError}
-      <div class="w-full mt-2 rounded-lg border border-border bg-surface-2 p-3">
-        {#if latestModels.length > 0}
-          <p class="text-xs text-text-muted mb-2">{latestModels.length} new model(s) not yet added:</p>
-          <div class="flex flex-col gap-1.5">
-            {#each latestModels as m (m.id)}
+    {#if catalogConnectionId && latestError}
+      <p role="alert" class="mt-2 text-xs text-red-600 dark:text-red-400">{latestError}</p>
+    {:else if catalogConnectionId && latestDiff}
+      <div class="w-full mt-2 space-y-2 rounded-lg border border-border bg-surface-2 p-3 text-xs" aria-live="polite">
+        {#if latestDiff.added.length > 0}
+          <p class="font-medium">{t('New models')} ({latestDiff.added.length})</p>
+          <div class="flex max-h-64 flex-col gap-1.5 overflow-y-auto">
+            {#each latestDiff.added as m (m.id)}
               <div class="flex items-center gap-2">
-                <code class="flex-1 truncate text-xs font-mono bg-sidebar px-1.5 py-1 rounded">{m.id}</code>
+                <code class="flex-1 break-all font-mono bg-sidebar px-1.5 py-1 rounded">{m.id}</code>
                 <button
                   type="button"
                   onclick={() => handleAddLatestModel(m.id, m.name)}
+                  disabled={isSyncingModels}
                   class="shrink-0 inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-primary hover:bg-primary/10 border border-primary/40 cursor-pointer"
                 >
                   <span class="material-symbols-outlined text-[13px]">add</span>{t('Add')}</button>
               </div>
             {/each}
           </div>
+        {:else if !latestCatalog?.length}
+          <p class="text-text-muted">{t('This connection returned no models.')}</p>
         {:else}
-          <p class="text-xs text-text-muted">{latestError}</p>
+          <p class="text-text-muted">{t('No new models found.')}</p>
+        {/if}
+        {#if latestDiff.missing.length > 0}
+          <p class="font-medium">{t('Missing from this connection')} ({latestDiff.missing.length})</p>
+          <p class="text-text-muted">{t('Sync keeps these models. This connection may only list part of the catalog.')}</p>
+          <div class="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">
+            {#each latestDiff.missing as id (id)}
+              <code class="break-all rounded bg-sidebar px-1.5 py-1">{id}</code>
+            {/each}
+          </div>
         {/if}
       </div>
     {/if}
