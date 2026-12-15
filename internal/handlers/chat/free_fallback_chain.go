@@ -48,7 +48,9 @@ const (
 // entry files it under a free section. Paid providers answer false — the
 // chain never re-routes them, so their routing behaviour is unchanged.
 func isFreeRoutableProvider(provider string) bool {
-	if provider == "" {
+	// FreeMilk requires the selected account's mode. Its discovery seeds
+	// do not establish interchangeability with any other provider.
+	if provider == "" || providers.ResolveAlias(provider) == "freemilk" {
 		return false
 	}
 	if providers.ProviderHasFreeModels(provider) {
@@ -62,7 +64,7 @@ func isFreeRoutableProvider(provider string) bool {
 // model id: it is catalogued free there, or the provider's model list names
 // it. Both checks are registry/catalog reads — no network, no DB.
 func providerServesModel(provider, model string) bool {
-	if model == "" {
+	if model == "" || providers.ResolveAlias(provider) == "freemilk" {
 		return false
 	}
 	if providers.IsFreeModel(provider, providers.FreeModelCandidate{ID: model}) {

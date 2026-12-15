@@ -3009,6 +3009,11 @@ var KnownProviders = map[string]ProviderConfig{
 			"X-Grpc-Web":   "1",
 		},
 	},
+	"freemilk": {
+		BaseURL:    "https://ai.milq.ai/chat/completions",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	},
 	"zed": {
 		BaseURL:    "https://cloud.zed.dev/completions",
 		AuthHeader: "Authorization",

@@ -21,6 +21,7 @@ import (
 	"9routerx/proxy/internal/log"
 	"9routerx/proxy/internal/models"
 	"9routerx/proxy/internal/providers"
+	"9routerx/proxy/internal/providers/freemilk"
 	internalproxy "9routerx/proxy/internal/proxy"
 	"9routerx/proxy/internal/proxy/oauth"
 	"9routerx/proxy/internal/translator"
@@ -753,6 +754,9 @@ func (h *ChatHandler) GetProviderConfig(provider string, connData *ConnectionDat
 }
 
 func (h *ChatHandler) getProviderConfig(provider string, connData *ConnectionData) (*providers.ProviderConfig, error) {
+	if providers.ResolveAlias(provider) == "freemilk" && !freemilk.Enabled() {
+		return nil, internalproxy.UpstreamFailure(403, freemilk.ErrDisabled.Error())
+	}
 	var baseCfg *providers.ProviderConfig
 
 	if connData != nil && connData.BaseURL != "" {

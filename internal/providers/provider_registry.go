@@ -3321,6 +3321,16 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Website:      "https://github.com/google-gemini/gemini-cli",
 		Notice:       &Notice{SignupURL: "https://github.com/google-gemini/gemini-cli"},
 	},
+	"freemilk": {
+		ID: "freemilk", Name: "FreeMilk", Alias: "fm",
+		Category: CategoryFree, AuthType: "oauth",
+		Color: "#2D8C83", Icon: "water_drop", ServiceKinds: []string{"llm"},
+		Website: "https://freemilk.ai",
+		Notice: &Notice{
+			SignupURL: "https://freemilk.ai",
+			Text:      "Login Google memakai klien FreeMilk dan butuh FREEMILK_ENABLED=true. Jatah harian berlaku per akun. Mode chat mengikuti katalog akun.",
+		},
+	},
 	"kiro": {
 		ID:           "kiro",
 		Name:         "Kiro AI",

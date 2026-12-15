@@ -10,6 +10,7 @@ import (
 	"9routerx/proxy/internal/middleware"
 	"9routerx/proxy/internal/observ"
 	"9routerx/proxy/internal/providers"
+	"9routerx/proxy/internal/providers/freemilk"
 	"9routerx/proxy/internal/proxy/executor"
 	"9routerx/proxy/internal/resilience"
 	"9routerx/proxy/internal/reversiblerecall"
@@ -106,6 +107,9 @@ func (h *ChatHandler) handleAccountFallback(
 	translateResponse bool,
 	endpoint string,
 ) error {
+	if providers.ResolveAlias(provider) == "freemilk" && !freemilk.Enabled() {
+		return internalproxy.UpstreamFailure(http.StatusForbidden, freemilk.ErrDisabled.Error())
+	}
 	body = repairToolCallIDsInJSON(body)
 	isProbe := handlerutil.IsProbeContext(ctx)
 	// Budget breach downgrade: a refused decision marked by the middleware
@@ -820,7 +824,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		}
 	}
 
-	if connectionID != "" && provider != "ghe-copilot" {
+	if connectionID != "" && provider != "ghe-copilot" && provider != "freemilk" {
 		rekey, _, err := h.refreshOAuthTokenIfExpired(connectionID, apiKey)
 		if err == nil {
 			apiKey = rekey
@@ -1280,6 +1284,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 			ClaudeClient:   endpoint == "/v1/v1/messages" || endpoint == "/v1/messages",
 			TranslateResp:  translateResponse,
 			ConnectionID:   connectionID,
+			Connections:    h.Repo,
 			SessionID:      sessionID,
 			ToolNameMap:    claudeToolMap,
 			UpstreamClaude: upstreamClaude && !claudeNative,
@@ -1299,6 +1304,9 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		}
 		fwdErr = exec(w, execReq)
 		execReq.Release()
+	} else if provider == "freemilk" {
+		// The switch may have closed after configuration was resolved.
+		return internalproxy.UpstreamFailure(http.StatusForbidden, freemilk.ErrDisabled.Error())
 	} else if providerCfg.IsGeminiNative() {
 		fwdErr = h.forwardGeminiNativeRequest(ctx, w, provider, providerCfg, apiKey, connectionID, pipedBody, isStream, translateResponse, metrics, httpClient)
 	} else {
@@ -1311,7 +1319,7 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 	fwdErr = guardrailStreamOutcome(gtap, fwdErr)
 
 	var ue *upstreamError
-	if errors.As(fwdErr, &ue) && ue.StatusCode == http.StatusUnauthorized && connectionID != "" {
+	if errors.As(fwdErr, &ue) && ue.StatusCode == http.StatusUnauthorized && connectionID != "" && provider != "freemilk" {
 		var refreshedKey string
 		var rErr error
 		if provider == "ghe-copilot" {

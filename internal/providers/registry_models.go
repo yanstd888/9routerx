@@ -12,10 +12,20 @@ const CodexAutoPingModel = "gpt-5.6-terra"
 // with a ChatGPT account"); gpt-5.6-terra is accepted (upstream b08f12d5).
 const CodexImagesMainModel = "gpt-5.6-terra"
 
+// FreeMilk publishes display names before sign-in. These are discovery IDs
+// only. A chat request still needs an exact match in the account catalog.
+var freeMilkSeeds = []string{
+	"claude-opus-5.5-promo", "kimi-k3.1-pro-promo", "glm-5.3-flash",
+	"deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1214", "gpt-6-luna",
+}
+
 // ProviderModels maps provider aliases/IDs to their supported models in 9router.
 // Ported verbatim from open-sse/providers/registry (registry/{id}.js models arrays,
 // keyed by uiAlias/alias and by provider id so both lookups resolve).
 var ProviderModels = map[string][]string{
+	"freemilk": freeMilkSeeds,
+	"fm":       freeMilkSeeds,
+
 	"moonshot":               {"kimi-k3.1-pro", "kimi-k3.1-pro-highspeed", "kimi-k3", "kimi-k2.7-code", "kimi-k2.7-code-highspeed", "kimi-k2.6"},
 	"replicate":              {"meta/meta-llama-3-70b-instruct", "mistralai/mistral-7b-instruct-v0.2"},
 	"ghe-copilot":            gheCopilotModels,
