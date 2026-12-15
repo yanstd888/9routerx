@@ -58,7 +58,7 @@ func (s *freeMilkService) forward(w http.ResponseWriter, req *Request) error {
 	if err != nil {
 		return freeMilkFailure(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	forwardUpstreamResponseHeaders(w, resp.Header)
 	if !req.IsStream {
 		return jsonResponse(req.Ctx, w, resp.Body, req.TranslateResp, req.ResponseBuf)
