@@ -244,6 +244,20 @@ func instrumentedCheck(ctx context.Context, trigger string) (*UpdateInfo, error)
 // per request, and concurrent dashboard opens are collapsed into one in-flight
 // fetch by the atomic flag.
 func EnsureFreshCheck(ctx context.Context, trigger string) CheckOutcome {
+	return ensureCheck(ctx, trigger, false)
+}
+
+// RefreshCheck bypasses the freshness window: the dashboard banner asks for
+// the current release every time it mounts instead of trusting an answer that
+// may predate a release published minutes ago. Single-flight, the enabled
+// setting, the 5s fetch timeout and the cache fallback on failure are
+// unchanged; only the "cache is still fresh, skip the fetch" short-circuit is
+// dropped.
+func RefreshCheck(ctx context.Context, trigger string) CheckOutcome {
+	return ensureCheck(ctx, trigger, true)
+}
+
+func ensureCheck(ctx context.Context, trigger string, force bool) CheckOutcome {
 	channel, _ := DetectDistChannel()
 	out := CheckOutcome{
 		CheckEnabled: IsCheckEnabled(),
@@ -252,7 +266,7 @@ func EnsureFreshCheck(ctx context.Context, trigger string) CheckOutcome {
 	}
 	_, age, has := lastCheckAge()
 	out.Stale = has && age > checkFreshnessWindow()
-	if has && age <= checkFreshnessWindow() {
+	if !force && has && age <= checkFreshnessWindow() {
 		out.CacheHit = true
 		debugStep("update check cache hit", "age", age.Round(time.Second).String())
 		return out

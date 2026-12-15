@@ -97,7 +97,12 @@ is the fallback for Intel.
 | `autoUpdate` | settings key (pre-existing) | false | still governs the auto-APPLY flow (`PerformSelfUpdate`), untouched by the banner |
 
 The check itself: fetch timeout **5s**, single in-flight fetch process-wide,
-cache-first (`/api/update/check` never fetches per request). One background
+cache-first for the background/ticker path (`EnsureFreshCheck` answers from
+memory while the cache is inside the freshness window). The dashboard banner
+endpoint `/api/update/check` uses `RefreshCheck`, which bypasses that window so
+a release published minutes ago shows up on the next dashboard open; both
+paths share the same cache, single-flight flag, enabled setting and
+failure-fallback to the previous answer. One background
 ticker goroutine (`StartCheckLoop`), separate from the pre-existing
 auto-apply cycle (`StartBackgroundCheck`), both writing the same cache.
 

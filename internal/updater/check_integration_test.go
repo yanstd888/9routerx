@@ -323,6 +323,45 @@ func TestEnsureFreshCheck_CacheBehavior(t *testing.T) {
 	}
 }
 
+// TestRefreshCheck_BypassesFreshnessWindow pins the dashboard refresh path:
+// the banner endpoint must see a release published minutes ago even while the
+// 6h freshness window still holds an older answer, and a disabled check must
+// still refuse to dial.
+func TestRefreshCheck_BypassesFreshnessWindow(t *testing.T) {
+	resetCheckState(t)
+	CurrentVersion = "1.9.16"
+	srv, hits := manifestServer(t, http.StatusOK, `{"latestVersion":"1.9.17","downloadUrl":"https://x/y","sha256":"`+strings.Repeat("a", 64)+`"}`)
+	DefaultUpdateURL, DefaultGitHubRepo = srv.URL+"/version.json", ""
+
+	first := EnsureFreshCheck(context.Background(), "test")
+	if first.CacheHit || first.Info == nil || !first.Info.HasUpdate {
+		t.Fatalf("first call must fetch: %+v", first)
+	}
+	if second := EnsureFreshCheck(context.Background(), "test"); !second.CacheHit {
+		t.Fatalf("second call inside the window must be a cache hit: %+v", second)
+	}
+
+	forced := RefreshCheck(context.Background(), "dashboard")
+	if forced.CacheHit {
+		t.Errorf("refresh inside the freshness window must fetch: %+v", forced)
+	}
+	if forced.Info == nil || !forced.Info.HasUpdate {
+		t.Errorf("refresh must return the fetched answer: %+v", forced)
+	}
+	if n := hits.Load(); n != 2 {
+		t.Errorf("channel hit %d times, want 2 (first call + forced refresh)", n)
+	}
+
+	SetCheckEnabled(false)
+	off := RefreshCheck(context.Background(), "dashboard")
+	if off.CheckEnabled {
+		t.Errorf("disabled refresh reported the check as enabled: %+v", off)
+	}
+	if n := hits.Load(); n != 2 {
+		t.Errorf("disabled refresh dialed the channel: %d hits", n)
+	}
+}
+
 // TestEnsureFreshCheck_SingleFlight pins the single-goroutine discipline: N
 // concurrent dashboard opens while a slow fetch runs must collapse into ONE
 // channel request.

@@ -14,7 +14,7 @@ import (
 // HTTP surface can write either, so the update channel stays unredirectable
 // from outside the process (docs/updater-contract.md, anti-SSRF).
 var (
-	updateCheckFn = updater.EnsureFreshCheck
+	updateCheckFn = updater.RefreshCheck
 	updateDebugFn = updater.BuildDebugDump
 )
 
