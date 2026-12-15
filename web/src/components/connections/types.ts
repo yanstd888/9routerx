@@ -71,7 +71,7 @@ const ICON_ALIASES: Record<string, string> = {
 // logo exists in public/providers/). The generic .png return would 404 for
 // these — atmorouter shipped as .svg and rendered as a broken image in the
 // connections grid (audit Hallmark Gate 76).
-const SVG_ONLY_PROVIDERS = new Set(['atmorouter', 'codewhale', 'hcnsec', 'runcrate', 'smelt'])
+const SVG_ONLY_PROVIDERS = new Set(['atmorouter', 'codewhale', 'freemilk', 'hcnsec', 'runcrate', 'smelt'])
 
 export function getIconPath(id?: string | null, apiType?: string): string {
   if (!id) return '/providers/oai-cc.png'

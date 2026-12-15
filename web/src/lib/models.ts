@@ -15,6 +15,7 @@ export interface ProviderModel {
 }
 
 export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
+  "freemilk": "fm",
   "ghe-copilot": "ghe-copilot",
   "devin-desktop": "devin-desktop",
   "volcengine-agent-plan": "veap",
@@ -435,6 +436,14 @@ const FREEBUFF_MODELS: ProviderModel[] = [
 ];
 
 export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
+  "freemilk": [
+    { "id": "claude-opus-5.5-promo", "name": "Claude Opus 5.5 Promo" },
+    { "id": "kimi-k3.1-pro-promo", "name": "Kimi K3.1 Pro Promo" },
+    { "id": "glm-5.3-flash", "name": "GLM 5.3 Flash" },
+    { "id": "deepseek-v4.1-flash-1017", "name": "DeepSeek V4.1 Flash 1017" },
+    { "id": "deepseek-v4.1-flash-1214", "name": "DeepSeek V4.1 Flash 1214" },
+    { "id": "gpt-6-luna", "name": "GPT 6 Luna" },
+  ],
   "moonshot": [
     { id: "kimi-k3.1-pro", name: "Kimi K3.1 Pro", contextLength: 1048576, maxOutputTokens: 1048576, capabilities: ["vision", "video", "reasoning", "tools"], supportedThinkingEfforts: ["low", "high", "max"] },
     { id: "kimi-k3.1-pro-highspeed", name: "Kimi K3.1 Pro Highspeed", contextLength: 1048576, maxOutputTokens: 1048576, capabilities: ["vision", "video", "reasoning", "tools"], supportedThinkingEfforts: ["low", "high", "max"] },

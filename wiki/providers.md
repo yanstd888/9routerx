@@ -6,8 +6,8 @@ section: Using the Gateway
 
 # Providers
 
-9RouterX has <!-- GEN:PROVIDERCOUNT total -->399<!-- /GEN --> built-in provider entries: <!-- GEN:PROVIDERCOUNT apikey -->317<!-- /GEN --> in the API-key category, <!-- GEN:PROVIDERCOUNT oauth -->35<!-- /GEN --> in
-OAuth, <!-- GEN:PROVIDERCOUNT freeAll -->33<!-- /GEN --> in the free categories, and <!-- GEN:PROVIDERCOUNT webCookie -->13<!-- /GEN --> in web-cookie. These are catalog groups,
+9RouterX has <!-- GEN:PROVIDERCOUNT total -->400<!-- /GEN --> built-in provider entries: <!-- GEN:PROVIDERCOUNT apikey -->317<!-- /GEN --> in the API-key category, <!-- GEN:PROVIDERCOUNT oauth -->35<!-- /GEN --> in
+OAuth, <!-- GEN:PROVIDERCOUNT freeAll -->34<!-- /GEN --> in the free categories, and <!-- GEN:PROVIDERCOUNT webCookie -->13<!-- /GEN --> in web-cookie. These are catalog groups,
 not counts of guaranteed authentication flows; for example, `muse` is grouped
 under OAuth but uses API-key authentication. The grouped catalog also includes
 two custom endpoint templates, which are not built-in providers.

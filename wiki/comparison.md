@@ -14,7 +14,7 @@ How 9RouterX relates to **9Router** (decolua — the JavaScript project it was p
 |---|---|---|---|
 | Runtime | Single native Go binary + embedded Svelte 5 dashboard | JavaScript / Node.js + Next.js | TypeScript / Node.js |
 | Install | One binary (~48 MB linux-amd64), zero runtime deps | `npm i -g 9router` (6 deps, needs Node) | npm (~105 deps) / Docker / pnpm |
-| Providers | <!-- GEN:PROVIDERCOUNT total -->399<!-- /GEN --> built-in entries (<!-- GEN:PROVIDERCOUNT apikey -->317<!-- /GEN --> API category · <!-- GEN:PROVIDERCOUNT oauth -->35<!-- /GEN --> OAuth category · <!-- GEN:PROVIDERCOUNT freeAll -->33<!-- /GEN --> free · <!-- GEN:PROVIDERCOUNT webCookie -->13<!-- /GEN --> cookie; categories are not authentication-flow counts) | 40+ | 375–380 (150+ free) |
+| Providers | <!-- GEN:PROVIDERCOUNT total -->400<!-- /GEN --> built-in entries (<!-- GEN:PROVIDERCOUNT apikey -->317<!-- /GEN --> API category · <!-- GEN:PROVIDERCOUNT oauth -->35<!-- /GEN --> OAuth category · <!-- GEN:PROVIDERCOUNT freeAll -->34<!-- /GEN --> free · <!-- GEN:PROVIDERCOUNT webCookie -->13<!-- /GEN --> cookie; categories are not authentication-flow counts) | 40+ | 375–380 (150+ free) |
 | Free models | 245 across 37 providers (24 keyless) | 100+ | 1,400+ models, ~1.62B free tokens/mo |
 | Dashboard | Svelte 5 + Vite + Tailwind 4, embedded (1 dashboard dep) | Next.js React app | Desktop / PWA |
 | Database | Embedded SQLite, drop-in schema-compatible | Same SQLite schema | SQLite |

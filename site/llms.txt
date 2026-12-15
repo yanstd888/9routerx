@@ -1,6 +1,6 @@
 # 9RouterX — Official Documentation & LLM Context
 <!-- verify against freemodels.go; update on catalog change -->
-> 9RouterX is an open-source AI router, local LLM gateway and token saver built with Go and an embedded Svelte 5 dashboard. It routes across 399 providers (317 API key, 35 OAuth, 33 free, 13 web cookie) and catalogs 245 free models across 37 providers, including 24 models classified as keyless. Keyless means no user-supplied upstream API key, not always no login: Antigravity requires Google OAuth login once (free). OpenCode offers zero-login access; Gemini Web requires a browser login/session cookie.
+> 9RouterX is an open-source AI router, local LLM gateway and token saver built with Go and an embedded Svelte 5 dashboard. It routes across 400 providers (317 API key, 35 OAuth, 34 free, 13 web cookie) and catalogs 245 free models across 37 providers, including 24 models classified as keyless. Keyless means no user-supplied upstream API key, not always no login: Antigravity requires Google OAuth login once (free). OpenCode offers zero-login access; Gemini Web requires a browser login/session cookie.
 
 - Repository: https://github.com/yanstd888/9routerx
 - npm package: https://www.npmjs.com/package/9routerx

@@ -1611,6 +1611,13 @@ export function normalizeConnection(c: ProviderConnection): ProviderConnection {
 }
 
 // Connections API
+export interface FreeMilkAuthorization {
+  url: string
+  codeVerifier: string
+  state: string
+  deviceId: string
+}
+
 export const api = {
   // Connections
   getConnections: async () => {
@@ -2466,6 +2473,12 @@ export const api = {
     request<{ status: string; connectionId: string; error?: string }>('/api/oauth/authcode/exchange', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+  freeMilkAuthorize: () => request<FreeMilkAuthorization>('/api/oauth/freemilk/authorize'),
+  freeMilkExchange: ({ state, codeVerifier, deviceId }: FreeMilkAuthorization, callbackUrl: string, name?: string) =>
+    request<{ status: 'authorized'; connectionId: string }>('/api/oauth/freemilk/exchange', {
+      method: 'POST',
+      body: JSON.stringify({ callbackUrl, state, codeVerifier, deviceId, name }),
     }),
   customAuthorize: (provider: 'trae' | 'windsurf' | 'zed', redirectUri?: string) =>
     request<{ url: string; authUrl: string; state?: string; codeVerifier?: string; redirectUri?: string; loginTraceId?: string; systemId?: string }>(

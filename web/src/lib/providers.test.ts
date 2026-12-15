@@ -14,6 +14,7 @@ import { parseProviderRegistry } from './providers.registry-test'
 import { resolve } from 'node:path'
 import { getModelsByProviderId, PROVIDER_ID_TO_ALIAS } from './models'
 import { pathToTab, TAB_ROUTES } from './router'
+import { getIconPath } from '../components/connections/types'
 
 // The catalog is served by the Go registry (internal/providers), so the suite
 // reads it from that file rather than a TypeScript literal. Parsing the Go map
@@ -237,6 +238,12 @@ describe('providers & media separation', () => {
       )
     })
     assert.deepStrictEqual(missing, [])
+  })
+
+  it('offers the six FreeMilk seeds and a local icon before login', () => {
+    assert.equal(PROVIDER_ID_TO_ALIAS.freemilk, 'fm')
+    assert.equal(getModelsByProviderId('freemilk').length, 6)
+    assert.equal(getIconPath('fm'), '/providers/freemilk.svg')
   })
 
   it('ships artwork for every provider the dashboard can render', () => {

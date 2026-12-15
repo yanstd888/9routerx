@@ -491,7 +491,7 @@ const pageTemplate = `<!doctype html>
       <!-- Landing sections. Every claim, command and answer below is
            README/wiki text, condensed but not invented. -->
       <div class="landing">
-        <!-- The catalog: what "399 providers" is made of, with the connectable
+        <!-- The catalog: what "400 providers" is made of, with the connectable
              count the build computed (the same number the hero strip shows —
              never a hardcoded figure) and the per-auth breakdown. -->
         <section id="catalog" aria-labelledby="catalog-title">
@@ -1102,7 +1102,7 @@ const colophon = `    <footer class="colophon">
             /></span>
             <span>9RouterX</span>
           </a>
-          <p>Local AI gateway and token saver. One endpoint, 399 providers.</p>
+          <p>Local AI gateway and token saver. One endpoint, 400 providers.</p>
         </div>
         <nav class="colophon-columns" aria-label="Footer">
           <div class="colophon-col">

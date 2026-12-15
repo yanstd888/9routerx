@@ -28,6 +28,31 @@ describe('dashboard API authentication and errors', () => {
       },
     },
   })
+  it('keeps the FreeMilk callback, device and PKCE values in the exchange body', async () => {
+    const original = globalThis.fetch
+    const calls: Array<[string, string, unknown]> = []
+    const start = { url: 'https://example.invalid/', state: 's', codeVerifier: 'v', deviceId: 'd' }
+    globalThis.fetch = async (input, init) => {
+      calls.push([String(input), init?.method ?? 'GET', init?.body && JSON.parse(String(init.body))])
+      return Response.json(init?.body ? { status: 'authorized', connectionId: 'test' } : start)
+    }
+    try {
+      const login = await api.freeMilkAuthorize()
+      expect(login).toEqual(start)
+      const callbackUrl = 'org.example.router:/callback#code=test&state=s'
+      const result = await api.freeMilkExchange(login, callbackUrl, 'Home')
+      expect(result.connectionId).toBe('test')
+      expect(calls).toEqual([
+        ['/api/oauth/freemilk/authorize', 'GET', undefined],
+        ['/api/oauth/freemilk/exchange', 'POST', {
+          callbackUrl, state: 's', codeVerifier: 'v', deviceId: 'd', name: 'Home',
+        }],
+      ])
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+
   it('omits Authorization when no API key is explicitly stored', () => {
     localStorage.removeItem('9routerx_key')
 

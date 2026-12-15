@@ -102,6 +102,7 @@
   import ExportKeysModal from './ExportKeysModal.svelte'
   import ShareProviderModal from './ShareProviderModal.svelte'
   import FreebuffSessionBanner from './FreebuffSessionBanner.svelte'
+  import FreeMilkLogin from './FreeMilkLogin.svelte'
   import ProviderIcon from './ProviderIcon.svelte'
 
   interface Props {
@@ -3561,7 +3562,7 @@
     {/if}
 
     <!-- Connections List -->
-      {#if providerConnections.length === 0}
+      {#if providerConnections.length === 0 && providerId !== 'freemilk'}
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div class="flex items-center gap-3">
           <div class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-primary/10 text-primary shrink-0">
@@ -3998,6 +3999,9 @@
 
     <!-- Bottom Add Button (upstream: compatible nodes add keys only via the details card) -->
     {#if !isCompatibleNode}
+    {#if providerId === 'freemilk'}
+      <FreeMilkLogin {onRefresh} />
+    {/if}
     <div class="mt-4 grid grid-cols-1 gap-2 sm:flex">
       {#if providerId === 'freebuff'}
         <button
@@ -4033,7 +4037,7 @@
           <span class="material-symbols-outlined text-[18px]">key</span>
           {apiKeyButtonLabel}
         </button>
-      {:else}
+      {:else if providerId !== 'freemilk'}
         <button
           type="button"
           onclick={handleAddConnectionClick}
