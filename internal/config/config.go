@@ -37,6 +37,7 @@ type Config struct {
 	PonytailEnabled     bool
 	ADHDEnabled         bool
 	EnableWebExecutors  bool
+	FreeMilkEnabled     bool
 	EnableA2A           bool
 	EnableTLSStealth    bool
 	SeatAttemptBudgetMs int
@@ -70,6 +71,7 @@ func NewViperWithFile(configFile string) *viper.Viper {
 	v.SetDefault("PONYTAIL_ENABLED", false)
 	v.SetDefault("ADHD_ENABLED", false)
 	v.SetDefault("ENABLE_WEB_EXECUTORS", false)
+	v.SetDefault("FREEMILK_ENABLED", false)
 	v.SetDefault("SEAT_ATTEMPT_BUDGET_MS", 0)
 
 	if configFile != "" {
@@ -232,6 +234,7 @@ func LoadConfigFromViper(v *viper.Viper) *Config {
 		PonytailEnabled:     ponytailEnabled,
 		ADHDEnabled:         adhdEnabled,
 		EnableWebExecutors:  enableWebExecutors,
+		FreeMilkEnabled:     v.GetBool("FREEMILK_ENABLED"),
 		EnableA2A:           enableA2A,
 		EnableTLSStealth:    enableTLSStealth,
 		SeatAttemptBudgetMs: seatAttemptBudgetMs,

@@ -26,6 +26,7 @@ import (
 	"9routerx/proxy/internal/mcpserver"
 	"9routerx/proxy/internal/notifications"
 	"9routerx/proxy/internal/providers"
+	"9routerx/proxy/internal/providers/freemilk"
 	"9routerx/proxy/internal/proxy"
 	"9routerx/proxy/internal/proxy/executor"
 	"9routerx/proxy/internal/proxy/oauth"
@@ -177,6 +178,7 @@ func ProvideServer(p ServerParams) *http.Server {
 			// ToS surface and ship OFF. One switch re-enables them; see
 			// executor.CheckWebExecutorAllowed for the per-request gate.
 			executor.SetWebExecutorsEnabled(p.Config.EnableWebExecutors)
+			freemilk.SetEnabled(p.Config.FreeMilkEnabled)
 			// FASE 10.1 free-tier tracking: seed the catalog budgets the
 			// tracking needs (INSERT OR IGNORE, so operator overrides
 			// survive) and roll each provider's counter over on its own
