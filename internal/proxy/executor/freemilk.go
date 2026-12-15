@@ -65,7 +65,7 @@ func (s *freeMilkService) forward(w http.ResponseWriter, req *Request) error {
 	}
 	timeout := proxy.ResolveStallTimeoutForProviderModel(req.Config, req.Provider, input.Model)
 	reader := proxy.NewStallReaderWithContext(req.Ctx, resp.Body, timeout, "freemilk")
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 	return execSSEStream(w, reader, req)
 }
 

@@ -78,7 +78,7 @@ func (c Client) Do(req *http.Request) (*http.Response, error) {
 	if resp.StatusCode == http.StatusOK {
 		return resp, nil
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if err != nil {
 		return nil, Classify(resp.StatusCode, nil)
@@ -114,7 +114,7 @@ func (c Client) account(ctx context.Context, path string, cred Credential, paylo
 	if err != nil {
 		return fmt.Errorf("freemilk %s: %w", path, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if err := json.UnmarshalRead(io.LimitReader(resp.Body, 2<<20), out); err != nil {
 		return errors.New("freemilk: invalid account response")
 	}

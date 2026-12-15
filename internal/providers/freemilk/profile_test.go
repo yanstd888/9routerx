@@ -15,10 +15,10 @@ func TestProfileRejectsRedirectAndSecretEcho(t *testing.T) {
 			t.Error("followed a redirect")
 		}
 		if r.Header.Get("Authorization") == "Bearer rejected" {
-			http.Error(w, "echo rejected", 403)
+			http.Error(w, "echo rejected", http.StatusForbidden)
 			return
 		}
-		http.Redirect(w, r, "/elsewhere", 307)
+		http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect)
 	}))
 	defer server.Close()
 	c := Client{HTTP: server.Client(), BaseURL: server.URL}

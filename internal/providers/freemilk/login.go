@@ -33,7 +33,7 @@ func (c Client) ExchangeGoogle(ctx context.Context, tokenURL string, form url.Va
 	if err != nil {
 		return Credential{}, fmt.Errorf("google exchange: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var result struct {
 		Identity string `json:"id_token"`
 	}
