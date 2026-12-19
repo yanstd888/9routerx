@@ -380,6 +380,9 @@ func (r *Repo) queryActivePoolIDs() []string {
 			ids = append(ids, id)
 		}
 	}
+	if rows.Err() != nil {
+		return nil // jangan cache daftar parsial saat iterasi gagal di tengah
+	}
 	return ids
 }
 

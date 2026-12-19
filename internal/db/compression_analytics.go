@@ -336,6 +336,9 @@ GROUP BY mode`, whereClause)
 				}
 			}
 		}
+		if err := modeRows.Err(); err != nil {
+			return nil, fmt.Errorf("queryCompressionAnalyticsTable by mode: %w", err)
+		}
 	}
 
 	// By Provider. The blank-provider filter is kept because a run with no
@@ -370,6 +373,9 @@ LIMIT %d`, provWhere, maxBreakdownGroups)
 					TokensSaved: saved.Int64,
 				}
 			}
+		}
+		if err := provRows.Err(); err != nil {
+			return nil, fmt.Errorf("compression analytics by provider: %w", err)
 		}
 	}
 	summary.TruncatedProviders = droppedGroups(ctx, r.db, provQuery, args, len(summary.ByProvider))
@@ -406,6 +412,9 @@ LIMIT %d`, modelWhere, maxBreakdownGroups)
 				}
 			}
 		}
+		if err := modelRows.Err(); err != nil {
+			return nil, fmt.Errorf("compression analytics by model: %w", err)
+		}
 	}
 	summary.TruncatedModels = droppedGroups(ctx, r.db, modelQuery, args, len(summary.ByModel))
 
@@ -440,6 +449,9 @@ ORDER BY hr ASC`
 						TokensSaved: saved.Int64,
 					})
 				}
+			}
+			if err := trendRows.Err(); err != nil {
+				return nil, fmt.Errorf("compression analytics trend: %w", err)
 			}
 		}
 	}
@@ -497,6 +509,9 @@ LIMIT %d`, whereClause, maxBreakdownGroups)
 					dynamicUsd += (float64(saved) / 1_000_000.0) * rate
 				}
 			}
+			if err := pRows.Err(); err != nil {
+				return nil, fmt.Errorf("compression analytics provider-model pairs: %w", err)
+			}
 		}
 		if dynamicUsd > 0 {
 			summary.RealUsage.EstimatedUsdSaved = math.Round(dynamicUsd*100) / 100
@@ -552,6 +567,9 @@ LIMIT 10`, whereClause)
 				saver.EstimatedUsd = math.Round(usd.Float64*100) / 100
 				summary.TopSavers = append(summary.TopSavers, saver)
 			}
+		}
+		if err := topRows.Err(); err != nil {
+			return nil, fmt.Errorf("queryCompressionAnalyticsTable top savers: %w", err)
 		}
 	}
 
@@ -621,6 +639,9 @@ LIMIT %d`, whereClause, maxBreakdownGroups)
 				}
 			}
 		}
+		if err := provRows.Err(); err != nil {
+			return nil, fmt.Errorf("compression analytics by provider: %w", err)
+		}
 	}
 	summary.TruncatedProviders = droppedGroups(ctx, r.db, provQuery, args, len(summary.ByProvider))
 
@@ -650,6 +671,9 @@ ORDER BY hr ASC`, whereClause)
 						TokensSaved: saved.Int64,
 					})
 				}
+			}
+			if err := trendRows.Err(); err != nil {
+				return nil, fmt.Errorf("compression analytics trend: %w", err)
 			}
 		}
 	}
@@ -707,6 +731,9 @@ LIMIT 10`, whereClause)
 				saver.EstimatedUsd = math.Round((float64(saver.TokensSaved)/1_000_000.0)*rate*100) / 100
 				summary.TopSavers = append(summary.TopSavers, saver)
 			}
+		}
+		if err := uhTopRows.Err(); err != nil {
+			return nil, fmt.Errorf("queryUsageHistoryBackfill top savers: %w", err)
 		}
 	}
 

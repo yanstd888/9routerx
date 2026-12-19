@@ -90,6 +90,9 @@ func TestPruneRequestDetails_KeepsRecentDropsOld(t *testing.T) {
 		}
 		remaining = append(remaining, id)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate remaining: %v", err)
+	}
 	if len(remaining) != 2 || remaining[0] != "fresh" || remaining[1] != "edge" {
 		t.Errorf("survivors = %v, want [fresh edge]", remaining)
 	}
@@ -143,6 +146,7 @@ func TestPruneRequestDetails_EnforcesRowCeiling(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
+	defer func() { _ = stmt.Close() }()
 	for i := range over {
 		if _, err := stmt.Exec(fmt.Sprintf("req-%07d", i),
 			now.Add(-time.Duration(i)*time.Second).Format("2006-01-02T15:04:05.000Z")); err != nil {

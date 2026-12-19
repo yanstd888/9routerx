@@ -149,12 +149,12 @@ func renameCustomModels(tx *sql.Tx, oldID, newID string) error {
 	if err != nil {
 		return err
 	}
+	defer func() { _ = rows.Close() }()
 	type row struct{ key, value string }
 	var inserts, deletes []row
 	for rows.Next() {
 		var key, value string
 		if err := rows.Scan(&key, &value); err != nil {
-			_ = rows.Close()
 			return err
 		}
 		alias, rest, ok := splitCustomModelKey(key)
@@ -258,12 +258,12 @@ func renameModelAliases(tx *sql.Tx, oldID, newID string) error {
 	if err != nil {
 		return err
 	}
+	defer func() { _ = rows.Close() }()
 	type row struct{ key, value string }
 	var inserts, deletes []row
 	for rows.Next() {
 		var key, raw string
 		if err := rows.Scan(&key, &raw); err != nil {
-			_ = rows.Close()
 			return err
 		}
 		rewritten, ok := replaceModelPrefix(parseJSONString(raw), oldID, newID)
@@ -326,44 +326,44 @@ func renameComboMembers(tx *sql.Tx, oldID, newID string) error {
 	// A node can also have been spelled out through a bare model id when the
 	// combo was authored before the node existed; only the fully qualified
 	// forms are rewritten, since the bare form is ambiguous across nodes.
-	rows, err := tx.Query(`SELECT id, models FROM combos`)
+	type update struct{ id, models string }
+	var updates []update
+	err := func() error {
+		rows, err := tx.Query(`SELECT id, models FROM combos`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, raw string
+			if err := rows.Scan(&id, &raw); err != nil {
+				return err
+			}
+			var members []string
+			if err := json.Unmarshal([]byte(raw), &members); err != nil {
+				continue
+			}
+			changed := false
+			for i, member := range members {
+				if rewritten, ok := replaceModelPrefix(member, oldID, newID); ok {
+					members[i] = rewritten
+					changed = true
+				}
+			}
+			if !changed {
+				continue
+			}
+			b, err := json.Marshal(members)
+			if err != nil {
+				return err
+			}
+			updates = append(updates, update{id: id, models: string(b)})
+		}
+		return rows.Err()
+	}()
 	if err != nil {
 		return err
 	}
-	type update struct{ id, models string }
-	var updates []update
-	for rows.Next() {
-		var id, raw string
-		if err := rows.Scan(&id, &raw); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		var members []string
-		if err := json.Unmarshal([]byte(raw), &members); err != nil {
-			continue
-		}
-		changed := false
-		for i, member := range members {
-			if rewritten, ok := replaceModelPrefix(member, oldID, newID); ok {
-				members[i] = rewritten
-				changed = true
-			}
-		}
-		if !changed {
-			continue
-		}
-		b, err := json.Marshal(members)
-		if err != nil {
-			_ = rows.Close()
-			return err
-		}
-		updates = append(updates, update{id: id, models: string(b)})
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	rows.Close()
 
 	for _, u := range updates {
 		if _, err := tx.Exec(`UPDATE combos SET models = ? WHERE id = ?`, u.models, u.id); err != nil {

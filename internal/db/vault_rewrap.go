@@ -41,34 +41,38 @@ func (r *Repo) RewrapConnectionDEKs(v *vault.Vault, newMasterKey []byte) (rewrap
 	if v == nil || !v.Enabled() {
 		return 0, nil, vault.ErrDisabled
 	}
-	rows, err := r.db.Query(`SELECT id, ` + sealedColumns + ` FROM providerConnections
-		WHERE secretWrappedDEK <> '' OR tokenWrappedDEK <> '' OR refreshWrappedDEK <> ''`)
-	if err != nil {
-		return 0, nil, fmt.Errorf("rewrap connection DEKs: %w", err)
-	}
 	type target struct{ id, slot string }
 	var targets []target
-	for rows.Next() {
-		var (
-			id                             string
-			secretDEK, secretCT, tokenDEK  string
-			tokenCT, refreshDEK, refreshCT string
-		)
-		if err = rows.Scan(&id, &secretDEK, &secretCT, &tokenDEK, &tokenCT, &refreshDEK, &refreshCT); err != nil {
-			rows.Close()
-			return 0, nil, fmt.Errorf("rewrap connection DEKs: scan: %w", err)
+	err = func() error {
+		rows, err := r.db.Query(`SELECT id, ` + sealedColumns + ` FROM providerConnections
+		WHERE secretWrappedDEK <> '' OR tokenWrappedDEK <> '' OR refreshWrappedDEK <> ''`)
+		if err != nil {
+			return fmt.Errorf("rewrap connection DEKs: %w", err)
 		}
-		for i, wrapped := range []string{secretDEK, tokenDEK, refreshDEK} {
-			if wrapped != "" {
-				targets = append(targets, target{id: id, slot: SealedSlots[i]})
+		defer rows.Close()
+		for rows.Next() {
+			var (
+				id                             string
+				secretDEK, secretCT, tokenDEK  string
+				tokenCT, refreshDEK, refreshCT string
+			)
+			if err := rows.Scan(&id, &secretDEK, &secretCT, &tokenDEK, &tokenCT, &refreshDEK, &refreshCT); err != nil {
+				return fmt.Errorf("rewrap connection DEKs: scan: %w", err)
+			}
+			for i, wrapped := range []string{secretDEK, tokenDEK, refreshDEK} {
+				if wrapped != "" {
+					targets = append(targets, target{id: id, slot: SealedSlots[i]})
+				}
 			}
 		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("rewrap connection DEKs: %w", err)
+		}
+		return nil
+	}()
+	if err != nil {
+		return 0, nil, err
 	}
-	if err = rows.Err(); err != nil {
-		rows.Close()
-		return 0, nil, fmt.Errorf("rewrap connection DEKs: %w", err)
-	}
-	rows.Close()
 
 	for _, t := range targets {
 		rewrappedSlot, failed := r.rewrapConnectionSlot(v, newMasterKey, t.id, t.slot)

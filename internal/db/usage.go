@@ -157,6 +157,9 @@ func (r *Repo) usageComboColumnPresent() bool {
 				return
 			}
 		}
+		if err := rows.Err(); err != nil {
+			return
+		}
 	})
 	return r.usageComboCol
 }
