@@ -247,7 +247,11 @@ var modelsListURL = map[string]string{
 	// catalogue; the dashboard keeps only the chat-completions rows
 	// (FilterAimlapiChatModels), since those are what the chat lane can route.
 	"aimlapi": "https://api.aimlapi.com/v1/models",
-	"nous":    "https://inference-api.nousresearch.com/v1/models",
+	// SubQ lists the Savant chat model next to the Snap decision model, which
+	// only answers on POST /v1/systemone; the dashboard keeps the chat rows
+	// (FilterSubqChatModels) so Snap is never offered as a chat seat.
+	"subq": "https://api.subq.ai/v1/models",
+	"nous": "https://inference-api.nousresearch.com/v1/models",
 	// Command Code publishes its whole Provider API catalogue on the standard
 	// OpenAI /v1/models shape, keyless: every id it sells, the free tiers
 	// included (reflection/beam:free, stealth/glyph-cluster:free,
@@ -598,6 +602,15 @@ var KnownProviders = map[string]ProviderConfig{
 		SearchMethod: "POST",
 		FetchURL:     "https://tools.aimlapi.com/v1/tools/run",
 		FetchMethod:  "POST",
+	},
+	// SubQ Savant — OpenAI-compatible chat (api.subq.ai). Reasoning is always
+	// on and temperature is fixed at 1 upstream; ForwardSubQ normalizes both
+	// before the shared forwarder sends the body.
+	"subq": {
+		BaseURL:        "https://api.subq.ai/v1/chat/completions",
+		AuthHeader:     "Authorization",
+		AuthScheme:     "bearer",
+		ThinkingFormat: "subq",
 	},
 	"groq": {
 		BaseURL:    "https://api.groq.com/openai/v1/chat/completions",

@@ -529,6 +529,15 @@ var providerCapabilities = map[string]map[string]Capabilities{
 		"Qwen/Qwen3.6-Max-Preview":              {Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingEffortSupported: true, ContextWindow: 1000000, MaxOutput: 32768},
 		"Qwen/Qwen3.6-Plus":                     {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingEffortSupported: true, ContextWindow: 1000000, MaxOutput: 32768},
 	},
+	// SubQ Savant: 4M-token window shared by input and output, text/image/file
+	// input, tools and structured outputs, reasoning always on with
+	// reasoning_effort low/high/max (no off switch). MaxOutput is the shared
+	// 4M window: no separate output cap is published, and stating it
+	// explicitly prevents the generic 4096 fallback from understating it.
+	"subq": {
+		"subq-savant-1.4":    {Vision: true, PDF: true, Tools: true, Reasoning: true, ThinkingFormat: "subq", ThinkingCanDisable: new(false), ThinkingEffortSupported: true, ContextWindow: 4194304, MaxOutput: 4194304},
+		"subq-savant-latest": {Vision: true, PDF: true, Tools: true, Reasoning: true, ThinkingFormat: "subq", ThinkingCanDisable: new(false), ThinkingEffortSupported: true, ContextWindow: 4194304, MaxOutput: 4194304},
+	},
 	"poe": {
 		"gpt-5.2":         {Tools: true},
 		"claude-opus-4.8": {Reasoning: true, Tools: true, ThinkingFormat: "claude-adaptive", ThinkingEffortSupported: true},

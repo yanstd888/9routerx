@@ -938,6 +938,18 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Website:      "https://aimlapi.com",
 		Notice:       &Notice{Text: "OpenAI-compatible aggregator. One API key reaches the chat models and the Toolbox web search and page fetch, billed pay-as-you-go. Model ids carry the vendor (e.g. openai/gpt-5.4-mini, anthropic/claude-sonnet-4.6).", APIKeyURL: "https://aimlapi.com/app/keys"},
 	},
+	"subq": {
+		ID:           "subq",
+		Name:         "SubQ",
+		Alias:        "subq",
+		Category:     CategoryAPIKey,
+		AuthType:     "apikey",
+		Color:        "#0F766E",
+		Icon:         "psychology",
+		ServiceKinds: []string{"llm"},
+		Website:      "https://subq.ai",
+		Notice:       &Notice{Text: "SubQ Savant (preview): OpenAI-compatible chat with a 4M-token context and always-on reasoning (reasoning_effort low/high/max). Temperature is fixed at 1 upstream, so other values are dropped before forwarding; leave max_tokens unset or above 16000 because reasoning shares the output cap.", APIKeyURL: "https://console.subq.ai"},
+	},
 	"hcnsec": {
 		ID:            "hcnsec",
 		Name:          "HCNSec",

@@ -11,6 +11,7 @@
 package thinking
 
 import (
+	stdjson "encoding/json"
 	"math"
 	"strconv"
 	"strings"
@@ -191,14 +192,18 @@ func effortString(s string) *Intent {
 	}
 }
 
-// numberField converts JSON numbers (float64 from encoding/json, plus int
-// variants) to int. NaN/Inf and non-numbers report ok=false; upstream
+// numberField converts JSON numbers (json.Number from the number-preserving
+// decode in ApplyJSON, float64 from a plain decode, plus int variants) to int. NaN/Inf and non-numbers report ok=false; upstream
 // Number() semantics: finite only. A value above the token ceiling reports
 // ok=false too: a float64 beyond the int range converts to an undefined
 // value, and a budget that large is not a budget. A negative value converts
 // fine — the callers decide what a non-positive budget means.
 func numberField(v any) (int, bool) {
 	switch n := v.(type) {
+	case stdjson.Number:
+		if f, err := n.Float64(); err == nil && isFinite(f) && f <= maxTokenCount {
+			return int(f), true
+		}
 	case float64:
 		if isFinite(n) && n <= maxTokenCount {
 			return int(n), true

@@ -55,6 +55,7 @@ var formatLevels = map[string][]string{
 	"kimi":            levelMax,
 	"deepseek":        levelHiMax,
 	"commandcode":     levelCMDCode,
+	"subq":            {"low", "high", "max"},
 	"minimax":         levelOnOff,
 	"hunyuan":         levelBase,
 	"step":            levelBase,
@@ -87,6 +88,9 @@ var patternThinking = []thinkingPattern{
 	{Pattern: "*gemini-3.6*", Levels: []string{"low", "medium", "high"}},
 	{Pattern: "*claude*4.6*", Levels: levelClaudeNoXHigh},
 	{Pattern: "*claude*4-6*", Levels: levelClaudeNoXHigh},
+	// SubQ Savant reasoning is always on; the only wire values are
+	// low/high/max, so the picker must not offer none/minimal/medium/xhigh.
+	{Provider: "subq", Pattern: "subq-savant*", Levels: []string{"low", "high", "max"}},
 	{Provider: "codex", Pattern: "*gpt-6*", Levels: codexGPT56Levels()},
 	{Provider: "codex", Pattern: "*gpt-5.6-sol*", Levels: codexGPT56UltraLevels()},
 	{Provider: "codex", Pattern: "*gpt-5.6-terra*", Levels: codexGPT56UltraLevels()},

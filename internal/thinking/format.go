@@ -2,6 +2,7 @@
 package thinking
 
 import (
+	"9routerx/proxy/internal/fastjson"
 	"9routerx/proxy/internal/providers"
 	"bytes"
 	json "encoding/json/v2"
@@ -120,16 +121,16 @@ func shouldSkipNormalization(body []byte, model string, override *Intent) bool {
 // return the input unchanged. Idempotent (strip-then-write), so combo and
 // rotation re-entry is safe.
 //
-// The body is decoded into map[string]any, and json/v2 decodes an interface
-// number as float64. A body the pass rewrites therefore loses an integer
-// above 2^53 on the way out — the same limit upstream's JSON.parse has. A
-// body the pass does not rewrite is never decoded, so it keeps its bytes.
+// The body is decoded into map[string]any with number literals preserved
+// as json.Number, so a body the pass rewrites keeps an integer above 2^53
+// exact on the way out. A body the pass does not rewrite is never decoded,
+// so it keeps its bytes.
 func ApplyJSON(body []byte, target, provider, model string, override *Intent) []byte {
 	if shouldSkipNormalization(body, model, override) {
 		return body
 	}
 	var m map[string]any
-	if err := json.Unmarshal(body, &m); err != nil || m == nil {
+	if err := fastjson.UnmarshalNumbered(body, &m); err != nil || m == nil {
 		return body
 	}
 	if _, changed := Apply(m, target, provider, model, override); !changed {
@@ -231,7 +232,7 @@ func hasWriter(fmt string) bool {
 	switch fmt {
 	case "openai", "openai-responses", "claude-adaptive", "claude-budget",
 		"gemini-level", "gemini-budget", "zai", "qwen", "kimi", "deepseek",
-		"minimax", "hunyuan", "step", "tokenrouter", "kiro", "commandcode":
+		"minimax", "hunyuan", "step", "tokenrouter", "kiro", "commandcode", "subq":
 		return true
 	default:
 		return false

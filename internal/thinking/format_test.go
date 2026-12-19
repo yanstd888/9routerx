@@ -262,3 +262,44 @@ func sameValue(a, b any) bool {
 	}
 	return string(ab) == string(bb)
 }
+
+func TestApplyJSONSubqEffortMapping(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"none", "low"}, {"minimal", "low"}, {"low", "low"},
+		{"medium", "high"}, {"high", "high"},
+		{"xhigh", "max"}, {"max", "max"},
+		// "auto" asks the upstream to decide: omit the field so SubQ's
+		// own default (high) applies instead of pinning low.
+		{"auto", ""},
+		// An unrecognised level is not a request for low: omit the field
+		// and let SubQ's own default apply.
+		{"bogus", ""},
+	}
+	for _, tt := range cases {
+		body := []byte(`{"model":"subq-savant-1.4","messages":[{"role":"user","content":"hi"}],"reasoning_effort":"` + tt.in + `"}`)
+		out := ApplyJSON(body, "openai", "subq", "subq-savant-1.4", nil)
+		if tt.want == "" {
+			if strings.Contains(string(out), `"reasoning_effort"`) {
+				t.Errorf("effort %q -> %s, want no reasoning_effort field", tt.in, out)
+			}
+			continue
+		}
+		if !strings.Contains(string(out), `"reasoning_effort":"`+tt.want+`"`) {
+			t.Errorf("effort %q -> %s, want reasoning_effort %q", tt.in, out, tt.want)
+		}
+	}
+}
+
+// A body the SubQ writer rewrites must keep integers above 2^53 exact:
+// ApplyJSON decodes the whole body, so a float64 decode would round a
+// snowflake ID riding in the messages before the writer even runs.
+func TestApplyJSONSubqPreservesLargeIntegers(t *testing.T) {
+	body := []byte(`{"model":"subq-savant-1.4","messages":[{"role":"user","content":"hi","span_id":9007199254740993}],"reasoning_effort":"medium"}`)
+	out := ApplyJSON(body, "openai", "subq", "subq-savant-1.4", nil)
+	if !strings.Contains(string(out), `"span_id":9007199254740993`) {
+		t.Errorf("large integer rounded: %s", out)
+	}
+	if !strings.Contains(string(out), `"reasoning_effort":"high"`) {
+		t.Errorf("effort not mapped: %s", out)
+	}
+}

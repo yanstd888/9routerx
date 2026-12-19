@@ -1656,6 +1656,9 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 		if conn.Provider == "aimlapi" {
 			items = providers.FilterAimlapiChatModels(items)
 		}
+		if conn.Provider == "subq" {
+			items = providers.FilterSubqChatModels(items)
+		}
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 			"provider":     conn.Provider,
 			"connectionId": conn.ID,

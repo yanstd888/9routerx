@@ -33,6 +33,7 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "sumopod": "sp",
   "aimlapi": "aimlapi",
   "martllm": "martllm",
+  "subq": "subq",
   "cheapllm": "cheapllm",
   "powertokens": "pt",
   "radeon": "radeon",
@@ -2566,6 +2567,18 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     { "id": "deepseek-v4.1-flash-abliterated" },
     { "id": "inkling-2-mini" },
     { "id": "ultra-ultra-fast-credits" },
+  ],
+"subq": [
+    {
+      "id": "subq-savant-1.4",
+      "name": "SubQ Savant 1.4",
+      "capabilities": ["vision", "reasoning", "tools"]
+    },
+    {
+      "id": "subq-savant-latest",
+      "name": "SubQ Savant (latest)",
+      "capabilities": ["vision", "reasoning", "tools"]
+    }
   ],
 "martllm": [
     {
