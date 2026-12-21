@@ -71,29 +71,6 @@ func ReadBody(resp *http.Response) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
 }
 
-// UpstreamBody reads the body and wraps non-200 as UpstreamError.
-func UpstreamBody(resp *http.Response) ([]byte, error) {
-	body, err := ReadBody(resp)
-	if err != nil {
-		return nil, fmt.Errorf("read upstream body: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, &UpstreamError{StatusCode: resp.StatusCode, Body: body, Header: resp.Header}
-	}
-	return body, nil
-}
-
-// BuildURL joins a base URL with a path segment.
-func BuildURL(base, path string) string {
-	if base == "" {
-		return path
-	}
-	if path == "" {
-		return base
-	}
-	return fmt.Sprintf("%s/%s", base, path)
-}
-
 // hasHeaderFold reports whether headers already carries key under any casing.
 func hasHeaderFold(headers map[string]string, key string) bool {
 	for k := range headers {

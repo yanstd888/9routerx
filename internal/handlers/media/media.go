@@ -1723,11 +1723,6 @@ func isVideoCreateEndpoint(endpoint string) bool {
 	return false
 }
 
-// BuildEmbeddingsURL converts a chat completions URL to an embeddings URL.
-func BuildEmbeddingsURL(baseURL string) string {
-	return buildEmbeddingsURL(baseURL)
-}
-
 func resolveTTSURL(providerCfg *providers.ProviderConfig, baseURL string, hasCustomBaseURL bool) string {
 	if !hasCustomBaseURL && providerCfg.TTSURL != "" {
 		return providerCfg.TTSURL

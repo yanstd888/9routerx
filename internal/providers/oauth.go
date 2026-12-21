@@ -277,16 +277,6 @@ func (o *OAuthConnectionData) IsExpired() bool {
 	return time.Now().After(exp.Add(-60 * time.Second))
 }
 
-// BuildRefreshPayload builds the URL-encoded form body for a token refresh request.
-func (c *OAuthClientConfig) BuildRefreshPayload(refreshToken string) string {
-	return url.Values{
-		"client_id":     {c.ClientID},
-		"client_secret": {c.ClientSecret},
-		"refresh_token": {refreshToken},
-		"grant_type":    {"refresh_token"},
-	}.Encode()
-}
-
 // ParseRefreshResponse parses the JSON response from a token refresh endpoint.
 func ParseRefreshResponse(body []byte) (*OAuthTokenResponse, error) {
 	var resp OAuthTokenResponse

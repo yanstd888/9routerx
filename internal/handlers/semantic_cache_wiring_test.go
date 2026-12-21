@@ -3,12 +3,10 @@ package handlers
 
 import (
 	"context"
-	"database/sql"
 	json "encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -97,26 +95,5 @@ func TestSetupRoutes_ReturnsTheEngineHandler(t *testing.T) {
 	}
 	if resp.Pagination.Total != 2 {
 		t.Fatalf("after a second engine write the dashboard reports total=%d, want 2", resp.Pagination.Total)
-	}
-}
-
-// seedSemanticCacheRow exists so a future fixture can reproduce the on-disk
-// state a running engine leaves behind. Kept out of the assertions above: two
-// instances hydrate identically, so a seeded row cannot distinguish them.
-func seedSemanticCacheRow(t *testing.T, database *sql.DB) {
-	t.Helper()
-	if _, err := database.Exec(`CREATE TABLE IF NOT EXISTS semanticCacheEntries (
-		key TEXT PRIMARY KEY, model TEXT NOT NULL, responseBody BLOB NOT NULL,
-		contentType TEXT, storedAt TEXT NOT NULL,
-		hitCount INTEGER DEFAULT 0, tokensSaved INTEGER DEFAULT 0)`); err != nil {
-		t.Fatalf("create semanticCacheEntries: %v", err)
-	}
-	if _, err := database.Exec(
-		`INSERT OR REPLACE INTO semanticCacheEntries (key, model, responseBody, contentType, storedAt, hitCount, tokensSaved)
-		 VALUES (?, ?, ?, ?, ?, 0, 0)`,
-		"probe-key", "gpt-4o", []byte(`{"ok":true}`), "application/json",
-		time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z07:00"),
-	); err != nil {
-		t.Fatalf("seed semanticCacheEntries: %v", err)
 	}
 }

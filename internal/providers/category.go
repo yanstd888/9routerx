@@ -256,29 +256,6 @@ func NoAuthProviders() []ProviderMeta {
 	return noAuthProviders
 }
 
-// IsNoAuthMeta reports whether a registry entry authenticates with no
-// user-supplied credential. Callers that gate on "do we have a connection?"
-// must also accept these, or a provider an operator can plainly chat with looks
-// broken.
-func IsNoAuthMeta(id string) bool {
-	meta, ok := GetProviderMeta(id)
-	return ok && meta.NoAuth
-}
-
-// IsChatMeta reports whether a provider can serve a chat completion. A provider
-// with no declared kinds is treated as an LLM provider, matching the default
-// the dashboard applies when serviceKinds is absent.
-func IsChatMeta(id string) bool {
-	meta, ok := GetProviderMeta(id)
-	if !ok {
-		return false
-	}
-	if len(meta.ServiceKinds) == 0 {
-		return true
-	}
-	return slices.Contains(meta.ServiceKinds, "llm")
-}
-
 // serviceKindLabels is the display vocabulary for a service kind, mirrored from
 // the upstream registry so the dashboard renders "Text To Speech" rather than
 // the raw key.

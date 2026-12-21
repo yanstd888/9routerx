@@ -170,13 +170,6 @@ func (m *Metrics) RecordDuration(provider, model string, d time.Duration) {
 	m.RequestDuration.WithLabelValues(Label(provider), Label(model)).Observe(d.Seconds())
 }
 
-// RecordTTFT observes time-to-first-token. A non-positive value means the turn
-// did not stream (or never produced a first chunk) and is dropped rather than
-// recorded as a suspiciously instant response.
-func RecordTTFT(provider, model string, millis int64) {
-	Default().RecordTTFT(provider, model, millis)
-}
-
 func (m *Metrics) RecordTTFT(provider, model string, millis int64) {
 	if millis <= 0 {
 		return
@@ -185,22 +178,11 @@ func (m *Metrics) RecordTTFT(provider, model string, millis int64) {
 		Observe(float64(millis) / 1000)
 }
 
-// AddTokens adds n tokens of the given kind. Non-positive counts are dropped.
-func AddTokens(provider, model, kind string, n int) {
-	Default().AddTokens(provider, model, kind, n)
-}
-
 func (m *Metrics) AddTokens(provider, model, kind string, n int) {
 	if n <= 0 {
 		return
 	}
 	m.TokensTotal.WithLabelValues(Label(provider), Label(model), Label(kind)).Add(float64(n))
-}
-
-// AddCostMicros adds estimated spend. Float accumulation is deliberate: cost
-// estimates carry fractions far below one currency unit.
-func AddCostMicros(provider, model string, micros float64) {
-	Default().AddCostMicros(provider, model, micros)
 }
 
 func (m *Metrics) AddCostMicros(provider, model string, micros float64) {

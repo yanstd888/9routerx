@@ -46,11 +46,6 @@ func NewClient(baseURL string, apiKey string, httpClient *http.Client) *Headroom
 	}
 }
 
-// NewHeadroomClient is an alias for NewClient.
-func NewHeadroomClient(baseURL string, apiKey string, httpClient *http.Client) *HeadroomClient {
-	return NewClient(baseURL, apiKey, httpClient)
-}
-
 // Compress sends messages to Headroom's /v1/compress endpoint to perform in-flight compression.
 // It strictly validates structural integrity (message count, role order, tool call IDs, functions,
 // thinking blocks, images), guards against CCR and phantom savings, and safely fails open

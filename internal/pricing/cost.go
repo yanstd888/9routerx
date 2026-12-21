@@ -174,8 +174,3 @@ func EstimateCost(provider, model string, tokens TokenCounts) float64 {
 	}
 	return CalculateCost(tokens, p)
 }
-
-// GetPricing returns the rates for a model (exposed for external use / testing).
-func GetPricing(provider, model string) (ModelPricing, bool) {
-	return GetPricingForModel(provider, model)
-}

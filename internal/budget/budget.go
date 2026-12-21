@@ -27,8 +27,6 @@ import (
 	"fmt"
 	"sync/atomic"
 	"time"
-
-	"9routerx/proxy/internal/handlerutil"
 )
 
 // Period is one budget window. The four values are the ones the plans table
@@ -317,11 +315,6 @@ var ErrNoReader = errors.New("budget: no ledger reader configured")
 func FormatMicros(micros int64) string {
 	return fmt.Sprintf("%.2f", float64(micros)/1_000_000)
 }
-
-// Masked is the attribution shape the ledger read matches on. It is re-exported
-// so a caller holding a raw key does not have to import the handler utility to
-// ask the same question the engine asks.
-func Masked(rawKey string) string { return handlerutil.MaskAPIKey(rawKey) }
 
 // Breach mode: what happens when a key's budget refuses. "reject" (default)
 // answers the generic 402 the middleware has always written; "downgrade"

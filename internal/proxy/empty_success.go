@@ -351,14 +351,6 @@ func (e *ZeroContentError) Error() string {
 
 type emptyCompletionAllowedKey struct{}
 
-// WithEmptyCompletionAllowed marks a reply the router built itself from an
-// upstream answer that is final as given, such as a custom JSON business
-// endpoint whose reply field was an empty string. Its emptiness is the answer,
-// not a broken upstream, so it is served rather than turned into a 502.
-func WithEmptyCompletionAllowed(ctx context.Context) context.Context {
-	return context.WithValue(ctx, emptyCompletionAllowedKey{}, true)
-}
-
 // EmptyCompletionAllowed reports whether WithEmptyCompletionAllowed marked ctx.
 func EmptyCompletionAllowed(ctx context.Context) bool {
 	if ctx == nil {
@@ -389,13 +381,6 @@ func ZeroContentProbe(ctx context.Context) (armed bool, canFallback bool) {
 		return false, false
 	}
 	return true, v
-}
-
-// HasZeroContentProbe reports whether ctx has the zero-content probe armed and
-// can fall back.
-func HasZeroContentProbe(ctx context.Context) bool {
-	armed, canFallback := ZeroContentProbe(ctx)
-	return armed && canFallback
 }
 
 // IsZeroContentResponse reports whether a 2xx JSON body carries no usable

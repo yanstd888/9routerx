@@ -83,9 +83,6 @@ func Get(provider string) Executor {
 	return fn()
 }
 
-// Default returns the default OpenAI-compat executor.
-func Default() Executor { return ForwardOpenAI }
-
 // authenticatedKeyID names the gateway API key that dispatched this request, or
 // "" when the caller is unauthenticated. State an executor keeps across turns
 // (web sessions, conversation continuations) is scoped to it: one upstream

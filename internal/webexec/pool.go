@@ -82,15 +82,6 @@ func WithMaxSessions(n int) PoolOption {
 	}
 }
 
-// WithIdleTTL overrides the 10-minute idle reclamation bound.
-func WithIdleTTL(d time.Duration) PoolOption {
-	return func(p *Pool) {
-		if d > 0 {
-			p.idleTTL = d
-		}
-	}
-}
-
 // WithMaxReqPerMin overrides the per-account rate ceiling (default 20).
 func WithMaxReqPerMin(n int) PoolOption {
 	return func(p *Pool) {

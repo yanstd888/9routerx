@@ -35,16 +35,6 @@ func GeminiWebAuthorization(cookie string) string {
 	return geminiWebSAPISIDHash(cookie, geminiWebOrigin)
 }
 
-// GeminiWebHasSAPISID reports whether a credential carries the cookie the
-// signed-in calls are signed with.
-//
-// The signature is what a signed-in page sends, so a credential without it
-// is asked as a visitor would be. It is not, on its own, what decides which
-// models the session may be served — see GeminiWebHasSessionTimestamp.
-func GeminiWebHasSAPISID(cookie string) bool {
-	return geminiWebCookieValue(cookie, "SAPISID") != ""
-}
-
 // GeminiWebHasSessionTimestamp reports whether a credential carries the
 // session timestamp cookie.
 //

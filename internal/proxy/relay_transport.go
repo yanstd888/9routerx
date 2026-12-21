@@ -90,21 +90,3 @@ func requestPath(u *url.URL) string {
 	}
 	return path
 }
-
-// RelayEndpoint reports the destination an edge relay is configured to front,
-// from the pair the transport stamps, or "" when the request is not relayed.
-// The dashboard probe and the egress label read it, so both agree with the wire.
-func RelayEndpoint(headers map[string]string) string {
-	target := strings.TrimSpace(headers["x-relay-target"])
-	if target == "" {
-		return ""
-	}
-	path := strings.TrimSpace(headers["x-relay-path"])
-	if path == "" {
-		return target
-	}
-	if !strings.HasPrefix(path, "/") {
-		path = "/" + path
-	}
-	return strings.TrimRight(target, "/") + path
-}

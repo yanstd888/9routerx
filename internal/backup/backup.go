@@ -234,30 +234,6 @@ func (m *Manager) ListBackups(customDir string) ([]BackupItem, error) {
 	return items, nil
 }
 
-// Start launches a periodic auto-backup scheduler checking hourly.
-func (m *Manager) Start(jsonExporter func(context.Context) ([]byte, error)) {
-	go func() {
-		defer close(m.doneCh)
-		ticker := time.NewTicker(1 * time.Hour)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-m.stopCh:
-				return
-			case <-ticker.C:
-				m.tick(jsonExporter)
-			}
-		}
-	}()
-}
-
-// Stop terminates the backup manager scheduler.
-func (m *Manager) Stop() {
-	close(m.stopCh)
-	<-m.doneCh
-}
-
 // StartOnContext is Start bound to a shutdown context: the ticker exits when
 // the context does, so a caller that owns no Stop() hook — the boot path's
 // scheduler helpers — still terminates the goroutine cleanly. Reaching the

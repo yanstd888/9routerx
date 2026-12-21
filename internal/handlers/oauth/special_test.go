@@ -34,8 +34,6 @@ func aesGCMSealForTest(t *testing.T, key, nonce, plain []byte) (ct, tag []byte) 
 	return out[:len(out)-16], out[len(out)-16:]
 }
 
-func urlQueryEscape(s string) string { return url.QueryEscape(s) }
-
 func TestHandleCursorImport_validation(t *testing.T) {
 	handler := NewOAuthHandler(nil)
 	for _, tc := range []struct {

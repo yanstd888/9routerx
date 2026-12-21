@@ -115,13 +115,6 @@ func (w *Watchdog) WithTailscale(
 	return w
 }
 
-// SetWatchdogEnabled replaces the Cloudflare gate. It is called on every tick
-// rather than captured at construction so toggling the setting in the dashboard
-// takes effect on the next tick without a gateway restart.
-func (w *Watchdog) SetWatchdogEnabled(enabled func() bool) {
-	w.enabled = enabled
-}
-
 // SetTailscaleEnabled replaces the Tailscale gate, independently of the
 // Cloudflare one.
 func (w *Watchdog) SetTailscaleEnabled(enabled func() bool) {

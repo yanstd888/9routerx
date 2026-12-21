@@ -164,12 +164,6 @@ var Default = New()
 // default rather than enabling into a lie.
 func SetEnabled(on bool) { Default.SetEnabled(on) }
 
-// Enabled reports the flag on Default.
-func Enabled() bool { return Default.Enabled() }
-
-// SetProfile selects the active profile on Default.
-func SetProfile(name string) error { return Default.SetProfile(name) }
-
 // ActiveProfile returns the profile in use on Default, or "" while off.
 func ActiveProfile() string { return Default.ActiveProfile() }
 

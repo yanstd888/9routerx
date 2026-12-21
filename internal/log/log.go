@@ -319,14 +319,6 @@ func Error(tag, msg string, kv ...any) {
 	output(LevelError, tag, msg, kv...)
 }
 
-// DebugCtx logs a debug-level message with request ID from context if present.
-func DebugCtx(ctx context.Context, tag, msg string, kv ...any) {
-	if !shouldLog(LevelDebug) {
-		return
-	}
-	outputCtx(ctx, LevelDebug, tag, msg, kv...)
-}
-
 // InfoCtx logs an info-level message with request ID from context if present.
 func InfoCtx(ctx context.Context, tag, msg string, kv ...any) {
 	if !shouldLog(LevelInfo) {
@@ -341,14 +333,6 @@ func WarnCtx(ctx context.Context, tag, msg string, kv ...any) {
 		return
 	}
 	outputCtx(ctx, LevelWarn, tag, msg, kv...)
-}
-
-// ErrorCtx logs an error-level message with request ID from context if present.
-func ErrorCtx(ctx context.Context, tag, msg string, kv ...any) {
-	if !shouldLog(LevelError) {
-		return
-	}
-	outputCtx(ctx, LevelError, tag, msg, kv...)
 }
 
 func outputCtx(ctx context.Context, l Level, tag, msg string, kv ...any) {

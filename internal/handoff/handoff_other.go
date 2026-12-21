@@ -4,9 +4,7 @@
 package handoff
 
 import (
-	"context"
 	"net"
-	"os"
 	"time"
 )
 
@@ -21,17 +19,8 @@ type Offer struct{}
 
 func Open(dir, exe string) (*Offer, error) { return nil, ErrUnsupported }
 
-func (o *Offer) Dir() string                               { return "" }
-func (o *Offer) Close()                                    {}
-func (o *Offer) Withdraw()                                 {}
-func (o *Offer) Accept(ctx context.Context) (*Conn, error) { return nil, ErrUnsupported }
-
 // Conn is the Unix one's.
 type Conn struct{ Hello Hello }
-
-func (c *Conn) Give(f *os.File, m Meta) error        { return ErrUnsupported }
-func (c *Conn) AwaitAck(timeout time.Duration) error { return ErrUnsupported }
-func (c *Conn) Close()                               {}
 
 // Taken is the Unix one's.
 type Taken struct {

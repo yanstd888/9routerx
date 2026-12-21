@@ -151,11 +151,4 @@ func TOTPConfigLive() TOTPConfig {
 	return TOTPConfig{}
 }
 
-// ResetTOTPForCLI clears the enrollment after a dashboard-password
-// confirmation on the local machine — the no-lock-out recovery path.
-func ResetTOTPForCLI() error {
-	SetTOTPConfig(TOTPConfig{})
-	return nil
-}
-
 var _ = context.Background

@@ -218,11 +218,6 @@ func downloadTimeout(raw string) time.Duration {
 	return time.Duration(seconds) * time.Second
 }
 
-// FetchLatest installs the Stable channel if no completed install exists.
-func FetchLatest(ctx context.Context) (string, error) {
-	return local().fetchOnce(ctx)
-}
-
 func (d *downloader) fetch(ctx context.Context) (string, error) {
 	path, err := d.lockAndInstall(ctx)
 	if err != nil {

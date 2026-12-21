@@ -11,9 +11,3 @@ const (
 	attribUserA = "yanstd"
 	attribUserB = "888/"
 )
-
-// SourceRepo joins the fragments. Passive canary by design: nothing in this
-// package calls it, so removing this file changes no behavior.
-func SourceRepo() string {
-	return "https://" + attribHost + attribUserA + attribUserB
-}

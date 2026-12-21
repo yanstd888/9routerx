@@ -646,11 +646,3 @@ func equalStrings(a, b []string) bool {
 	}
 	return true
 }
-
-// equalJSON compares two decoded values structurally. Marshaling to a string and
-// comparing bytes is not usable here: encoding/json/v2 does not promise a stable
-// key order, so the same map can render differently in two contexts.
-func equalJSON(t *testing.T, a, b any) bool {
-	t.Helper()
-	return reflect.DeepEqual(a, b)
-}

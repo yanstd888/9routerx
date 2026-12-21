@@ -37,11 +37,6 @@ func lockProfile(dir string) (func(), bool) {
 	return mu.Unlock, true
 }
 
-// ProfileRoot is the directory every persistent browser profile lives in.
-func ProfileRoot() string {
-	return filepath.Join(config.ResolveDataDir(), "browser-profiles")
-}
-
 // persistentProfileDir resolves (and creates, 0700) one provider's
 // persistent profile directory.
 func persistentProfileDir(providerID string) (string, error) {

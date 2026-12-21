@@ -3,7 +3,6 @@ package proxy
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,7 +13,6 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 
-	"9routerx/proxy/internal/log"
 	"9routerx/proxy/internal/providers"
 	"9routerx/proxy/internal/proxy/aws"
 )
@@ -23,15 +21,6 @@ import (
 // deadline: DoRequest replays the signed request on transient upstream failures, and a
 // stalled dial must not eat the client's whole timeout budget.
 const bedrockConnectTimeout = 30 * time.Second
-
-// Bedrock in-band error types, surfaced verbatim so a throttled or validation-failed
-// call is not reported to the client as a generic failure.
-const (
-	bedrockErrValidation   = "ValidationException"
-	bedrockErrThrottling   = "ThrottlingException"
-	bedrockErrService      = "ServiceUnavailableException"
-	bedrockErrAccessDenied = "AccessDeniedException"
-)
 
 // ForwardBedrock calls the Amazon Bedrock runtime.
 //
@@ -221,121 +210,6 @@ func BedrockRequestBody(body []byte, cfg *providers.ProviderConfig) ([]byte, err
 type BedrockStreamEvent struct {
 	Headers map[string]string
 	Payload map[string]jsontext.Value
-}
-
-// DecodeBedrockEvents drains an EventStream body into decoded chunks.
-//
-// The streaming path in the executor decodes incrementally rather than buffering a whole
-// response; this whole-body entry point exists for tests and for the paths that must see
-// the complete stream before answering.
-func DecodeBedrockEvents(upstream io.Reader) ([]BedrockStreamEvent, error) {
-	reader := providers.NewEventStreamReader(upstream)
-	var events []BedrockStreamEvent
-	for {
-		frame, err := reader.ReadFrame()
-		if err != nil {
-			return events, err
-		}
-		if frame == nil {
-			return events, nil
-		}
-		// Bedrock reports throttling and validation failures as in-band frames, not HTTP
-		// status codes, so they must surface instead of looking like a clean end of stream.
-		if err := bedrockFrameFailure(frame); err != nil {
-			return events, err
-		}
-		if frame.Headers[":event-type"] != providers.BedrockChunkEvent {
-			// InvokeModelWithResponseStream defines no other event type today, so an
-			// unknown one means AWS extended the protocol. Failing would break every stream
-			// over what may be a harmless metadata event; skipping silently could hide
-			// lost content, so it is logged.
-			log.Warn("proxy", "bedrock skipped unrecognised EventStream event type",
-				"eventType", frame.Headers[":event-type"])
-			continue
-		}
-		inner, err := bedrockChunkPayload(frame.Payload)
-		if err != nil {
-			return events, err
-		}
-		var decoded map[string]jsontext.Value
-		if err := json.Unmarshal(inner, &decoded); err != nil {
-			return events, fmt.Errorf("bedrock: chunk is not a JSON object: %w", err)
-		}
-		events = append(events, BedrockStreamEvent{Headers: frame.Headers, Payload: decoded})
-	}
-}
-
-// bedrockChunkPayload base64-decodes a chunk frame's `bytes` field into the Anthropic (or
-// Chat Completions) event it carries.
-func bedrockChunkPayload(payload []byte) ([]byte, error) {
-	var wrapper struct {
-		Bytes string `json:"bytes"`
-	}
-	if err := json.Unmarshal(payload, &wrapper); err != nil || wrapper.Bytes == "" {
-		// A CRC-valid chunk with no payload means the protocol changed under us. Dropping
-		// it would silently lose content, so it is a failure.
-		return nil, fmt.Errorf("bedrock: chunk frame carried no payload bytes")
-	}
-	decoded, err := base64.StdEncoding.DecodeString(wrapper.Bytes)
-	if err != nil {
-		return nil, fmt.Errorf("bedrock: chunk bytes are not valid base64: %w", err)
-	}
-	return decoded, nil
-}
-
-// bedrockFrameFailure turns an in-band Bedrock exception frame into an error carrying the
-// upstream's own error type, so a throttled call is not reported as a generic failure.
-func bedrockFrameFailure(frame *providers.EventStreamFrame) error {
-	messageType := frame.Headers[":message-type"]
-	if messageType != "exception" && messageType != "error" {
-		return nil
-	}
-	exceptionType := frame.Headers[":exception-type"]
-	if exceptionType == "" {
-		exceptionType = frame.Headers[":error-code"]
-	}
-	if exceptionType == "" {
-		exceptionType = bedrockErrValidation
-	}
-
-	message := frame.Headers[":error-message"]
-	if message == "" {
-		var payload struct {
-			Message string `json:"message"`
-			Capital string `json:"Message"`
-		}
-		if _, decodeErr := providers.DecodeEventPayload(frame.Payload, &payload); decodeErr == nil {
-			if payload.Message != "" {
-				message = payload.Message
-			} else if payload.Capital != "" {
-				message = payload.Capital
-			}
-		}
-	}
-	if message == "" {
-		message = "bedrock returned an EventStream " + messageType
-	}
-
-	body, err := json.Marshal(map[string]any{
-		"error": map[string]any{"message": message, "type": exceptionType, "code": "bedrock_error"},
-	})
-	if err != nil {
-		return fmt.Errorf("encode bedrock exception error: %w", err)
-	}
-	return &UpstreamError{StatusCode: bedrockUpstreamStatus(exceptionType), Body: body}
-}
-
-func bedrockUpstreamStatus(exceptionType string) int {
-	switch exceptionType {
-	case bedrockErrThrottling:
-		return http.StatusTooManyRequests
-	case bedrockErrService:
-		return http.StatusServiceUnavailable
-	case bedrockErrAccessDenied:
-		return http.StatusForbidden
-	default:
-		return http.StatusBadRequest
-	}
 }
 
 // BedrockProbe validates a Bedrock connection with a signed ListFoundationModels call,

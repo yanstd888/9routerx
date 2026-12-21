@@ -196,28 +196,3 @@ func itoa(n int) string {
 	}
 	return string(buf[i:])
 }
-
-// ExtractContent pulls the human-visible text out of a decoded chat message,
-// so the outbound tap can scan the same shape the inbound tap rewrites.
-func ExtractContent(m map[string]any) string {
-	var b strings.Builder
-	content, ok := m["content"].(string)
-	if ok {
-		b.WriteString(content)
-	}
-	parts, ok := m["content"].([]any)
-	if !ok {
-		return b.String()
-	}
-	for _, part := range parts {
-		pm, ok := part.(map[string]any)
-		if !ok {
-			continue
-		}
-		if text, ok := pm["text"].(string); ok {
-			b.WriteString(text)
-			b.WriteByte('\n')
-		}
-	}
-	return b.String()
-}

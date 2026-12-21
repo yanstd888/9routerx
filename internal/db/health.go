@@ -10,11 +10,3 @@ import "database/sql"
 func IsProviderHealthy(database *sql.DB, provider, model string) bool {
 	return NewRepo(database).IsProviderAvailable(provider, model)
 }
-
-// ResetProviderHealth clears modelLock_* fields on provider connections.
-//   - provider="" and model="" → all connections
-//   - model="" → all connections for provider
-//   - both set → specific model on all connections for provider
-func ResetProviderHealth(database *sql.DB, provider, model string) error {
-	return NewRepo(database).ResetProviderHealth(provider, model)
-}

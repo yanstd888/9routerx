@@ -439,12 +439,6 @@ func AssertPublicURL(rawURL string) error {
 	return nil
 }
 
-// AssertPublicURLResolved is like AssertPublicURL but explicitly async DNS-resolved variant.
-// In Go it is identical (DNS is already done) — kept for parity with Next.js assertPublicUrlResolved.
-func AssertPublicURLResolved(rawURL string) error {
-	return AssertPublicURL(rawURL)
-}
-
 func ip4ToUint32(ip net.IP) uint32 {
 	return (uint32(ip[0]) << 24) | (uint32(ip[1]) << 16) | (uint32(ip[2]) << 8) | uint32(ip[3])
 }

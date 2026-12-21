@@ -57,15 +57,6 @@ func IsValidKeyEndpointFamily(name string) bool {
 	return keyEndpointFamilies[KeyEndpointFamily(name)]
 }
 
-// KeyEndpointFamilies lists every known family, for dashboards that render
-// the choices.
-func KeyEndpointFamilies() []KeyEndpointFamily {
-	return []KeyEndpointFamily{
-		KeyEndpointChat, KeyEndpointModels, KeyEndpointEmbeddings,
-		KeyEndpointMedia, KeyEndpointWeb, KeyEndpointFiles, KeyEndpointBatches,
-	}
-}
-
 // EndpointFamilyForPath maps an engine request path onto the family its
 // permissions are written against. The second return is false for paths that
 // belong to no family — infra endpoints (headroom, usage streams, OAuth) and

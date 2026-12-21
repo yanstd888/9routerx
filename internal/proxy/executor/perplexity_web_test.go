@@ -42,14 +42,6 @@ func pplxTestBody(model string, content string) []byte {
 	return body
 }
 
-func pplxTestConfig() *providersConfig {
-	return &providersConfig{}
-}
-
-// providersConfig aliases the executor's config type for readability at the
-// call sites below.
-type providersConfig = providersConfigType
-
 func pplxDo(t *testing.T, req *Request) (*httptest.ResponseRecorder, error) {
 	rec := httptest.NewRecorder()
 	err := ForwardPerplexityWeb(rec, req)
@@ -442,10 +434,6 @@ func TestPerplexityWebFollowUpCarriesBackendUUID(t *testing.T) {
 		t.Errorf("last_backend_uuid = %v", params["last_backend_uuid"])
 	}
 }
-
-// pplxDo helpers keep the config type local; the executor reads the request
-// fields directly and no Config override is needed for the URL-var seam.
-type providersConfigType = struct{}
 
 var _ = fmt.Sprintf
 var _ = strings.Contains

@@ -59,26 +59,6 @@ func filterModelsByQuery(models []ModelInfoObject, q string) []ModelInfoObject {
 	return out
 }
 
-// refreshes it on demand). Exported for dashboard consistency checks.
-//
-// NOTE: /v1/models listing itself does NOT use this — upstream
-// src/app/api/v1/models/route.js filters connections on isActive only.
-func ConnectionHasCredential(conn *models.ProviderConnection) bool {
-	if conn == nil || conn.Data == "" {
-		return false
-	}
-	var data struct {
-		APIKey       string `json:"apiKey"`
-		AccessToken  string `json:"accessToken"`
-		AuthToken    string `json:"authToken"`
-		RefreshToken string `json:"refreshToken"`
-	}
-	if err := json.Unmarshal([]byte(conn.Data), &data); err != nil {
-		return false
-	}
-	return data.APIKey != "" || data.AccessToken != "" || data.AuthToken != "" || data.RefreshToken != ""
-}
-
 // Upstream kind hints for model ids with no per-model type metadata
 // (src/app/api/v1/models/route.js inferKindFromUnknownModelId). The default
 // /v1/models build uses kindFilter ["llm"], so anything these match is a

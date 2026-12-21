@@ -106,10 +106,6 @@ func SetEnabled(v bool) {
 	flagMu.Unlock()
 }
 
-// EnabledFrom is SetEnabled under the name a config-plumbing call site reads
-// as: the value arrives from config, it is not a request.
-func EnabledFrom(v bool) { SetEnabled(v) }
-
 // envEnabled reads ROUTERX_ENABLE_A2A, accepting the usual truthy spellings.
 func envEnabled() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("ROUTERX_ENABLE_A2A"))) {
@@ -149,9 +145,6 @@ func (s *Server) Close() {
 		s.tasks.Close()
 	}
 }
-
-// Tasks exposes the task manager for tests and diagnostics.
-func (s *Server) Tasks() *TaskManager { return s.tasks }
 
 // ServeAgentCard serves the Agent Card at GET /.well-known/agent.json. The
 // card is public and cacheable: discovery must work before a caller knows

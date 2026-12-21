@@ -92,26 +92,6 @@ func hostFromURL(rawURL string) (string, error) {
 // resolved, and the probe got a 404 for a path the origin never served.
 var healthPaths = []string{"/health", "/api/health"}
 
-// LocalPortAlive reports whether something is accepting connections on a local
-// port.
-//
-// It exists for the Tailscale staleness check, which has to tell a port the
-// gateway moved off from one it still listens on. The daemon's own status names
-// the funnel but never the origin behind it, so the only way to know is to
-// knock on the door.
-func LocalPortAlive(ctx context.Context, port int) bool {
-	if port <= 0 {
-		return false
-	}
-	d := net.Dialer{Timeout: 2 * time.Second}
-	conn, err := d.DialContext(ctx, "tcp", fmt.Sprintf("127.0.0.1:%d", port))
-	if err != nil {
-		return false
-	}
-	_ = conn.Close()
-	return true
-}
-
 // ProbeURLAlive reports whether the gateway answers through url.
 func ProbeURLAlive(ctx context.Context, url string) bool {
 	if url == "" {

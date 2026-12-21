@@ -9,8 +9,6 @@ package browserlogin
 // here are reference entries so the catalog can name every provider the
 // gateway knows how to onboard.
 
-import "sort"
-
 // TokenSourceKind distinguishes where a credential lives on the page.
 type TokenSourceKind string
 
@@ -206,14 +204,4 @@ func ConfigFor(providerID string) (WebLoginConfig, bool) {
 func HasWebLoginConfig(providerID string) bool {
 	_, ok := ConfigFor(providerID)
 	return ok
-}
-
-// WebLoginConfigIDs lists the configured providers, sorted, for the catalog.
-func WebLoginConfigIDs() []string {
-	ids := make([]string, 0, len(webLoginConfigs))
-	for id := range webLoginConfigs {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return ids
 }

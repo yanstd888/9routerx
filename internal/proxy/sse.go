@@ -74,41 +74,6 @@ func NewHeartbeatWriter(ctx context.Context, w http.ResponseWriter, interval tim
 	return newHeartbeatWriter(ctx, w, interval, nil, nil)
 }
 
-// NewHeartbeatWriterResponses is NewHeartbeatWriter for a /v1/responses
-// client. The keep-alive is the comment frame until the real
-// response.created has been observed, then a complete
-// response.in_progress event reusing that identity: a synthetic id would
-// break openai-node's identity guard (see responsesKeepAlive).
-func NewHeartbeatWriterResponses(ctx context.Context, w http.ResponseWriter, interval time.Duration) *HeartbeatWriter {
-	return newHeartbeatWriter(ctx, w, interval, nil, newResponsesKeepAlive(translator.RequestedModelFromContext(ctx)))
-}
-
-// NewHeartbeatWriterResponsesFor installs the Responses keep-alive on a
-// writer that already exists, for lanes that commit the 200 through a
-// HeartbeatWriter built before the Responses shape was chosen. The writer
-// must not have started streaming yet; the lock orders the install against
-// the first tick.
-func NewHeartbeatWriterResponsesFor(hw *HeartbeatWriter) *HeartbeatWriter {
-	hw.mu.Lock()
-	defer hw.mu.Unlock()
-	if hw.keepalive == nil {
-		hw.keepalive = newResponsesKeepAlive("")
-	}
-	return hw
-}
-
-// NewHeartbeatWriterWithFrame is NewHeartbeatWriter with a caller-chosen keep-alive
-// frame; a nil or empty frame falls back to DefaultHeartbeatFrame.
-//
-// The Gemini native lane needs "\n\n" instead: google.golang.org/genai's
-// iterateResponseStream skips empty SSE frames but aborts with "invalid stream
-// chunk" on an SSE comment line (CLIProxyAPI 173baf1de prior art, not decolua
-// parity). The frame is fixed per writer and never changes mid-stream, so one
-// writer serves one lane.
-func NewHeartbeatWriterWithFrame(ctx context.Context, w http.ResponseWriter, interval time.Duration, frame []byte) *HeartbeatWriter {
-	return newHeartbeatWriter(ctx, w, interval, frame, nil)
-}
-
 // newHeartbeatWriter is the shared constructor. keepalive is non-nil on the
 // Responses lane only: it rebuilds the frame from the stream's own identity
 // on every tick instead of holding a fixed one.

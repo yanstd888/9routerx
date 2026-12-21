@@ -294,22 +294,6 @@ func (c *Client) Respond(id json.RawMessage, result any, rpcErr *RPCError) error
 	return err
 }
 
-// Notification sends a JSON-RPC notification (no id, no reply).
-func (c *Client) Notification(method string, params any) error {
-	payload, err := json.Marshal(struct {
-		JSONRPC string `json:"jsonrpc"`
-		Method  string `json:"method"`
-		Params  any    `json:"params,omitempty"`
-	}{"2.0", method, params})
-	if err != nil {
-		return err
-	}
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
-	_, err = fmt.Fprintf(c.stdin, "%s\n", payload)
-	return err
-}
-
 // Notifications exposes the agent's notification stream. The consumer must
 // keep reading; delivery applies backpressure to the agent rather than
 // silently dropping stream text.

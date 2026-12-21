@@ -2,12 +2,9 @@
 package executor
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"regexp"
 	"strings"
-	"time"
 
 	json "encoding/json/v2"
 
@@ -320,11 +317,4 @@ func ParseWebCookieToolCallReply(text string) (content string, calls []WebCookie
 	}
 
 	return cleaned, calls
-}
-
-// GenerateWebCookieToolCallID generates a unique tool call ID.
-func GenerateWebCookieToolCallID() string {
-	b := make([]byte, 6)
-	_, _ = rand.Read(b)
-	return fmt.Sprintf("call_%x%x", time.Now().UnixMilli(), hex.EncodeToString(b))
 }

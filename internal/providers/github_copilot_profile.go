@@ -65,18 +65,6 @@ func GitHubCopilotChatUserAgent() string {
 	return "GitHubCopilotChat/" + GitHubCopilotCLIVersionString()
 }
 
-// GitHubCopilotCLIUserAgent is the inference-path UA the CLI sends
-// ("copilot/<version>").
-func GitHubCopilotCLIUserAgent() string {
-	return "copilot/" + GitHubCopilotCLIVersionString()
-}
-
-// GitHubCopilotEditorVersion is the editor-version header value
-// ("copilot/<version>").
-func GitHubCopilotEditorVersion() string {
-	return "copilot/" + GitHubCopilotCLIVersionString()
-}
-
 var (
 	githubCopilotMachineOnce sync.Once
 	githubCopilotMachineID   string
@@ -139,22 +127,5 @@ func GitHubCopilotChatHeaders(accept, initiator string) map[string]string {
 		"X-Initiator":            initiator,
 		"Accept":                 accept,
 		"Content-Type":           "application/json",
-	}
-}
-
-// GitHubCopilotRefreshHeaders builds the header set for the
-// copilot_internal/v2/token refresh call.
-//
-// authorization must already include the scheme GitHub expects — note it is
-// `token <github_access_token>`, NOT `Bearer ...`. That asymmetry is a quirk of
-// the internal endpoint and is why it cannot use the generic OAuth refresher.
-func GitHubCopilotRefreshHeaders(authorization string) map[string]string {
-	version := GitHubCopilotCLIVersionString()
-	return map[string]string{
-		"Authorization":         authorization,
-		"Accept":                "application/json",
-		"User-Agent":            GitHubCopilotRefreshUserAgent,
-		"Editor-Version":        "copilot/" + version,
-		"Editor-Plugin-Version": "copilot/" + version,
 	}
 }

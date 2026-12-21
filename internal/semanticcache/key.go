@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
-	"strings"
 
 	"9routerx/proxy/internal/fastjson"
 	"9routerx/proxy/internal/translator"
@@ -62,38 +61,4 @@ func writeFramed(h io.Writer, label, value string) {
 	_, _ = h.Write([]byte(":"))
 	_, _ = h.Write([]byte(value))
 	_, _ = h.Write([]byte("\n"))
-}
-
-// ExtractPromptText extracts a normalized text representation of the prompt.
-func ExtractPromptText(req *translator.OpenAIRequest) string {
-	if req == nil {
-		return ""
-	}
-	var b strings.Builder
-	for _, m := range req.Messages {
-		b.WriteString(m.Role)
-		b.WriteByte(':')
-		switch v := m.Content.(type) {
-		case string:
-			b.WriteString(v)
-		case []translator.OpenAIContentBlock:
-			for _, block := range v {
-				if block.Type == "text" {
-					b.WriteString(block.Text)
-				}
-			}
-		case []any:
-			for _, el := range v {
-				if bm, ok := el.(map[string]any); ok {
-					if bm["type"] == "text" {
-						if t, ok := bm["text"].(string); ok {
-							b.WriteString(t)
-						}
-					}
-				}
-			}
-		}
-		b.WriteByte('\n')
-	}
-	return b.String()
 }

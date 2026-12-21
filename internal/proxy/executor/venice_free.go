@@ -56,10 +56,6 @@ var veniceNewClient = func() (*http.Client, error) {
 
 var veniceFreeEnabled atomic.Bool
 
-// SetVeniceFreeEnabled controls the lane from stored settings or tests.
-// VENICE_FREE_ENABLED overrides both directions.
-func SetVeniceFreeEnabled(v bool) { veniceFreeEnabled.Store(v) }
-
 // VeniceFreeEnabled reports whether the keyless venice lane may run. Default
 // false (OFF): it is an unofficial keyless lane against a consumer endpoint.
 // VENICE_FREE_ENABLED=true forces it on, =false is the operator kill-switch.

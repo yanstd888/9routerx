@@ -146,11 +146,6 @@ func OrderByTokenmaxxingScores(modelsList []string, scores map[string]*float64) 
 	return order
 }
 
-// OrderModelsByTokenmaxxing is an alias for OrderByTokenmaxxingScores.
-func OrderModelsByTokenmaxxing(modelsList []string, scores map[string]*float64) []string {
-	return OrderByTokenmaxxingScores(modelsList, scores)
-}
-
 type tokenmaxxingCacheEntry struct {
 	score     *float64
 	fetchedAt time.Time

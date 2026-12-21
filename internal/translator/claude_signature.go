@@ -20,12 +20,6 @@ func stripCachePrefix(rawSignature string) string {
 	return sig
 }
 
-// HasClaudeSignaturePrefix reports whether a signature starts with 'E' or 'R' prefix.
-func HasClaudeSignaturePrefix(rawSignature string) bool {
-	sig := stripCachePrefix(rawSignature)
-	return len(sig) > 0 && (sig[0] == 'E' || sig[0] == 'R')
-}
-
 // IsValidClaudeSignature validates base64 layers and Claude signature marker byte (0x12).
 // Port of upstream open-sse/utils/claudeSignature.js.
 func IsValidClaudeSignature(rawSignature string) bool {
