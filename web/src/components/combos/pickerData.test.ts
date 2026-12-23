@@ -2,11 +2,27 @@
 import assert from 'node:assert'
 import { describe, it } from 'node:test'
 import type { Combo, ProviderConnection, ProviderNode } from '../../api/client'
+import { __setProviderCatalogForTest, type ProviderCatalogItem } from '../../lib/providers'
 import {
   resolveFilteredCombos,
   resolveFilteredGroups,
   resolveModelPickerGroups,
 } from './pickerData'
+
+// The picker reads PROVIDER_CATALOG, which the app fills at boot from
+// GET /api/providers/catalog. A unit test has no server, so it installs the
+// slice of the catalog these cases exercise. Without this the catalog is empty
+// and every group lookup returns undefined, which is what used to fail these
+// tests.
+const TEST_CATALOG: ProviderCatalogItem[] = [
+  { id: 'antigravity', name: 'Antigravity', category: 'oauth', alias: 'ag' },
+  { id: 'claude', name: 'Claude', category: 'oauth', alias: 'cc' },
+  { id: 'opencode', name: 'OpenCode', category: 'free', alias: 'oc', noAuth: true },
+  { id: 'elevenlabs', name: 'ElevenLabs', category: 'apikey', serviceKinds: ['tts'] },
+  { id: 'openai', name: 'OpenAI', category: 'apikey' },
+  { id: 'deepseek', name: 'DeepSeek', category: 'apikey', alias: 'ds' },
+]
+__setProviderCatalogForTest(TEST_CATALOG)
 
 describe('pickerData', () => {
   it('includes connected providers and no-auth providers regardless of isActive', () => {

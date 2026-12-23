@@ -7,6 +7,8 @@
   import {
     clearJudgeModel,
     comboStrategyOptions,
+    comboWriteStrategy,
+    DEFAULT_COMBO_STRATEGY,
     getComboModels,
     parseCapacityAdapterSettings,
     updateComboStrategy,
@@ -401,6 +403,9 @@
         const saved = await api.updateCombo(editingCombo.id, {
           name,
           models,
+          // The strategy lives on the combo row. Sending it on update too is
+          // what keeps a chosen strategy from being dropped on save.
+          strategy: comboWriteStrategy(editingCombo.strategy),
           matchRules,
           budgetLimitUsd,
           budgetPeriod,
@@ -408,7 +413,7 @@
         })
         if (saved?.updatedAt) editingCombo = { ...editingCombo, updatedAt: saved.updatedAt }
       } else {
-        await api.createCombo({ name, models, strategy: 'fallback', matchRules, budgetLimitUsd, budgetPeriod })
+        await api.createCombo({ name, models, strategy: DEFAULT_COMBO_STRATEGY, matchRules, budgetLimitUsd, budgetPeriod })
       }
       // Strategies are keyed by combo name, so the timeout and grace are
       // written under the saved name, in one patch, and only when they differ
@@ -616,10 +621,37 @@
     }
   }
 
+// Builds/refreshes the strongest-first combo from the models this gateway
+  // can actually reach. The backend upserts one row and saves it on the
+  // `intelligence` strategy; the list is reloaded so the new card appears.
+  let autoIntelligenceLoading = $state(false)
+
+  async function handleAutoIntelligence() {
+    if (autoIntelligenceLoading) return
+    autoIntelligenceLoading = true
+    try {
+      const res = await api.buildAutoIntelligenceCombo()
+      notifications.info(
+        res?.count
+          ? `Auto Intelligence: ${res.count} model(s) ready in "${res.name}".`
+          : 'Auto Intelligence: the combo is up to date.'
+      )
+      onRefresh()
+    } catch (e) {
+      notifications.error(formatApiError(e))
+    } finally {
+      autoIntelligenceLoading = false
+    }
+  }
+
 </script>
 
 <div class="flex min-w-0 flex-col gap-6 px-1 sm:px-0">
-  <CombosHeader onCreateClick={openCreateModal} />
+  <CombosHeader
+    onCreateClick={openCreateModal}
+    onAutoIntelligence={handleAutoIntelligence}
+    autoIntelligenceLoading={autoIntelligenceLoading}
+  />
   <div class="flex flex-wrap items-center justify-end gap-2">
     <div class="relative w-full sm:w-64">
       <Search class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />

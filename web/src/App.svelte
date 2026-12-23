@@ -26,6 +26,8 @@
   import type { SystemVersionInfo } from './api/client'
   import Toasts from './lib/ui/Toasts.svelte'
   import LazyView from './lib/ui/LazyView.svelte'
+  import ChunkLoadError from './lib/ui/ChunkLoadError.svelte'
+  import { loadView } from './lib/chunkLoad'
   import { notifications } from './lib/notifications'
   import TerminalView from './components/TerminalView.svelte'
   import TlsStealthBanner from './components/TlsStealthBanner.svelte'
@@ -431,12 +433,14 @@
 />
 
 {#if isOAuthCallback}
-  {#await import('./components/connections/OAuthCallbackView.svelte')}
+  {#await loadView(() => import('./components/connections/OAuthCallbackView.svelte'))}
     <div class="min-h-screen flex items-center justify-center bg-bg">
       <Loader2 class="w-6 h-6 animate-spin text-brand-500" aria-hidden="true" />
     </div>
   {:then mod}
     <mod.default />
+  {:catch error}
+    <ChunkLoadError {error} minHeight="min-h-screen" />
   {/await}
 {:else if isAuthChecking}
   <div class="min-h-screen flex items-center justify-center bg-bg p-4">
@@ -461,7 +465,7 @@
   <div class="flex h-screen w-full overflow-hidden bg-bg text-text-main font-body transition-colors duration-300">
     <Toasts />
     {#if isImportOpen}
-      {#await import('./components/connections/ImportProviderModal.svelte')}
+      {#await loadView(() => import('./components/connections/ImportProviderModal.svelte'))}
         <span></span>
       {:then mod}
       <mod.default
@@ -480,10 +484,12 @@
           pendingAddLinks = links
         }}
       />
+      {:catch error}
+        <ChunkLoadError {error} minHeight="min-h-[20vh]" />
       {/await}
     {/if}
     {#if pendingAddLinks.length}
-      {#await import('./components/connections/AddProviderFromLinkModal.svelte')}
+      {#await loadView(() => import('./components/connections/AddProviderFromLinkModal.svelte'))}
         <span></span>
       {:then mod}
       <mod.default
@@ -501,10 +507,12 @@
           }
         }}
       />
+      {:catch error}
+        <ChunkLoadError {error} minHeight="min-h-[20vh]" />
       {/await}
     {/if}
     {#if isFreeProvidersOpen}
-      {#await import('./components/connections/FreeProvidersModal.svelte')}
+      {#await loadView(() => import('./components/connections/FreeProvidersModal.svelte'))}
         <span></span>
       {:then mod}
       <mod.default
@@ -519,6 +527,8 @@
           pendingAddLinks = [link]
         }}
       />
+      {:catch error}
+        <ChunkLoadError {error} minHeight="min-h-[20vh]" />
       {/await}
     {/if}
     <!-- C2: skip link — first focusable element, jumps past the sidebar to
@@ -648,16 +658,18 @@
             </div>
           {:else}
             {#if showOnboarding && activeTab === 'endpoint'}
-              {#await import('./components/OnboardingWizard.svelte')}
+              {#await loadView(() => import('./components/OnboardingWizard.svelte'))}
                 <div class="rounded-xl border border-border p-4 mb-6 animate-pulse h-24" aria-hidden="true"></div>
               {:then mod}
                 <mod.default />
+              {:catch error}
+                <ChunkLoadError {error} minHeight="min-h-[20vh]" />
               {/await}
             {/if}
             {#if activeTab === 'endpoint'}
               <LazyView load={() => import('./components/EndpointView.svelte')} {apiKeys} {settings} onRefresh={loadData} navigate={(tab: ActiveTab) => navigate(tab)} />
             {:else if activeTab === 'connections'}
-              {#await import('./components/connections/ConnectionsView.svelte')}
+              {#await loadView(() => import('./components/connections/ConnectionsView.svelte'))}
                 <div class="flex min-h-[60vh] items-center justify-center text-text-muted">
                   <Loader2 class="w-6 h-6 animate-spin text-brand-500" aria-hidden="true" />
                 </div>
@@ -673,15 +685,19 @@
                   onImport={() => (isImportOpen = true)}
                   onBrowseFreeProviders={() => (isFreeProvidersOpen = true)}
                 />
+              {:catch error}
+                <ChunkLoadError {error} minHeight="min-h-[60vh]" />
               {/await}
             {:else if activeTab === 'combos'}
-              {#await import('./components/combos/CombosView.svelte')}
+              {#await loadView(() => import('./components/combos/CombosView.svelte'))}
                 <div class="flex min-h-[60vh] items-center justify-center text-text-muted">
                   <Loader2 class="w-6 h-6 animate-spin text-brand-500" aria-hidden="true" />
                 </div>
               {:then mod}
                 {@const View = mod.default}
                 <View {combos} {connections} {providerNodes} onRefresh={loadData} bind:isCreatingOpen={isCreateComboOpen} />
+              {:catch error}
+                <ChunkLoadError {error} minHeight="min-h-[60vh]" />
               {/await}
             {:else if activeTab === 'analytics' || activeTab === 'usage-cache' || activeTab === 'usage-compression'}
               <!-- Cache and Compression Analytics are Usage sections (#200);

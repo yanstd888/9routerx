@@ -122,6 +122,11 @@ func TestLoadConfigInvalidPort(t *testing.T) {
 // operator whose .env still says PORT=888 (the pre-20128 default) keeps the
 // old behavior — the explicit env value wins over the new DefaultPort.
 func TestLoadConfigLegacyPortEnvOverride(t *testing.T) {
+	// Hermetic: an operator shell or CI runner with PORT exported would win
+	// over the .env this test is about, so clear it before loading.
+	t.Setenv("PORT", "")
+	t.Setenv("DATA_DIR", "")
+	t.Setenv("JWT_SECRET", "")
 	tempDir := t.TempDir()
 	tempDataDir := filepath.Join(tempDir, "data")
 	envContent := `PORT=888
@@ -142,6 +147,11 @@ JWT_SECRET=legacy-port-jwt-secret
 }
 
 func TestLoadConfigFromDotEnv(t *testing.T) {
+	// Hermetic: an ambient PORT would take precedence over the .env values
+	// this test asserts (env beats file — see TestEnvPrecedenceOverDotEnv).
+	t.Setenv("PORT", "")
+	t.Setenv("DATA_DIR", "")
+	t.Setenv("JWT_SECRET", "")
 	tempDir := t.TempDir()
 	tempDataDir := filepath.Join(tempDir, "data")
 	envContent := `PORT=20140
@@ -319,6 +329,9 @@ func writeDotEnv(t *testing.T, dir, content string) {
 }
 
 func TestProvideConfig(t *testing.T) {
+	// Hermetic: an ambient PORT would override the built-in default this test
+	// pins (env beats the default).
+	t.Setenv("PORT", "")
 	v := ProvideViper()
 	cfg := ProvideConfig(v)
 	if cfg == nil {

@@ -16,14 +16,16 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// A4b: pins why escapesResolved must use os.Readlink. A junction carries
-// ModeIrregular rather than ModeSymlink, and EvalSymlinks follows a link only
-// when ModeSymlink is set — so EvalSymlinks hands a junction back unchanged and
-// an escape check built on it would silently pass. os.Readlink resolves it.
+// A4b: pins what the escape guard's os.Readlink path relies on. A junction
+// carries ModeIrregular rather than ModeSymlink, and os.Readlink handles
+// IO_REPARSE_TAG_MOUNT_POINT explicitly, so the guard sees every junction
+// regardless of what filepath.EvalSymlinks does with them.
 //
-// If anyone "simplifies" escapesResolved back to EvalSymlinks, this is the test
-// that explains why they cannot.
-func TestJunction_EvalSymlinksIsBlindAndReadlinkIsNot(t *testing.T) {
+// Note: EvalSymlinks used to hand a junction back unchanged; current Go
+// resolves it. The guard still reads the link itself so its verdict does not
+// depend on that stdlib behaviour, and TestResolveGuard_JunctionOutOfBase
+// pins the outcome.
+func TestJunction_ReadlinkIdentifiesJunction(t *testing.T) {
 	base, outside := newBase(t)
 	junction := filepath.Join(base, "evil")
 	makeJunction(t, junction, outside)
@@ -34,14 +36,6 @@ func TestJunction_EvalSymlinksIsBlindAndReadlinkIsNot(t *testing.T) {
 	}
 	if fi.Mode()&os.ModeSymlink != 0 {
 		t.Errorf("junction reports ModeSymlink; the premise of the guard has changed")
-	}
-
-	eval, err := filepath.EvalSymlinks(junction)
-	if err != nil {
-		t.Fatalf("EvalSymlinks: %v", err)
-	}
-	if eval != junction {
-		t.Errorf("EvalSymlinks resolved the junction to %q — the stdlib behaviour this test pins has changed", eval)
 	}
 
 	target, err := os.Readlink(junction)

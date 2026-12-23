@@ -1353,7 +1353,8 @@ func (h *ChatHandler) modelAliasTargets() map[string]string {
 // needs the same catalog the engine route serves but without the per-key
 // access filter: a dashboard session is not an engine API key, so the engine
 // route answers 401 to the SPA. mode is the caller's choice; the dashboard
-// uses ListModeCatalog to see every model the gateway can route.
+// uses ListModeCatalog to see every model the gateway can route and
+// ListModeConnected for the list a client can call right now.
 func (h *ChatHandler) BuildModelsListResult(ctx context.Context, mode ModelsListMode) ModelsListResult {
 	return h.buildModelsListResult(ctx, mode)
 }
@@ -1361,3 +1362,8 @@ func (h *ChatHandler) BuildModelsListResult(ctx context.Context, mode ModelsList
 // ListModeCatalog is the mode that forces the full static catalog dump plus
 // custom models, regardless of how many connections are configured.
 const ListModeCatalog = modeListCatalog
+
+// ListModeConnected is the mode the engine route answers for `?connected=1`:
+// only providers with an active connection plus the registry's noAuth
+// providers, i.e. the set a client can actually call.
+const ListModeConnected = modeListConnected

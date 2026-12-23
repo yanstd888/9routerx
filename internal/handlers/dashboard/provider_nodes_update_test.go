@@ -156,13 +156,13 @@ func TestHandleUpdateProviderNode_AnthropicStripsMessages(t *testing.T) {
 	defer cleanup()
 	router := setupTestRouter(repo)
 
-	node, err := repo.CreateProviderNode("anthropic-compatible-abc", "anthropic-compatible", "AC", `{"prefix":"ac","baseUrl":"https://ac.example.com/v1"}`)
+	node, err := repo.CreateProviderNode("anthropic-compatible-abc", "anthropic-compatible", "AC", `{"prefix":"acnode","baseUrl":"https://ac.example.com/v1"}`)
 	if err != nil || node == nil {
 		t.Fatalf("seed node: %v", err)
 	}
 
 	// apiType is ignored for anthropic nodes; /messages suffix is stripped.
-	rec := putNode(t, router, node.ID, `{"name":"AC2","prefix":"ac","apiType":"responses","baseUrl":"https://ac.example.com/v1/messages"}`)
+	rec := putNode(t, router, node.ID, `{"name":"AC2","prefix":"acnode","apiType":"responses","baseUrl":"https://ac.example.com/v1/messages"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}

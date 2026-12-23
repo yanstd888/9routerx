@@ -34,6 +34,10 @@ export interface ProviderConnection {
   updatedAt: string
   /** Masked hint of the stored credential; the raw secret is never listed. */
   apiKeyMasked?: string
+  /** RFC3339 UTC — connection is rate-limit-locked and skipped until then. */
+  rateLimitedUntil?: string
+  /** RFC3339 UTC — OAuth credential is locked and skipped until then. */
+  oauthLockedUntil?: string
   testStatus?: string | null
   lastError?: string | null
   lastErrorModel?: string | null
@@ -1862,6 +1866,16 @@ export const api = {
     request<{ success: boolean }>(`/api/combos/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
+  /**
+   * (Re)build the strongest-first combo from the chat models this gateway can
+   * actually reach, ranked by the model intelligence table. Upserts one row
+   * (`auto-intelligence`) and saves it on the `intelligence` strategy.
+   */
+  buildAutoIntelligenceCombo: (limit?: number) =>
+    request<{ status: string; id: string; name: string; models: string[]; count: number }>(
+      `/api/combos/auto-intelligence${limit ? `?limit=${encodeURIComponent(String(limit))}` : ''}`,
+      { method: 'POST' }
+    ),
   /** Dry-run a rule list: what it would add, remove and own. Writes nothing. */
   previewComboRules: (id: string, matchRules: SmartRule[]) =>
     request<ComboRulesPreview>(`/api/combos/${encodeURIComponent(id)}/smart/preview`, {
@@ -2217,6 +2231,15 @@ export const api = {
     }),
   /** Upstream GET /api/models/alias — full alias map (compatible pages merge custom + legacy rows). */
   getModelAliases: () => request<{ aliases: Record<string, string> }>('/api/models/alias'),
+  /**
+   * How many models the gateway can call right now (connection-scoped catalog).
+   *
+   * Dashboard-scoped: the engine route (GET /api/models?connected=1) demands an
+   * API key, and its 401 against a session cookie is treated as an expired
+   * session, bouncing the operator to login.
+   */
+  getAvailableModels: () =>
+    request<{ count: number; connections: number; mode: string }>('/api/models/available'),
   /** Upstream PUT /api/models/alias {model, alias}. */
   setModelAlias: (model: string, alias: string) =>
     request<{ success: boolean }>('/api/models/alias', {

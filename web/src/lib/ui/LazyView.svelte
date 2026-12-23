@@ -6,6 +6,8 @@
   // spinner reserves vertical space so the tab switch does not jump.
   import { Loader2 } from 'lucide-svelte'
   import type { Component } from 'svelte'
+  import { loadView } from '../chunkLoad'
+  import ChunkLoadError from './ChunkLoadError.svelte'
 
   interface Props {
     /**
@@ -22,11 +24,13 @@
   let { load, minHeight = 'min-h-[60vh]', ...rest }: Props & Record<string, unknown> = $props()
 </script>
 
-{#await load()}
+{#await loadView(load)}
   <div class="{minHeight} flex items-center justify-center text-text-muted">
     <Loader2 class="w-6 h-6 animate-spin text-brand-500" aria-hidden="true" />
   </div>
 {:then mod}
   {@const View = mod.default}
   <View {...rest} />
+{:catch error}
+  <ChunkLoadError {error} {minHeight} />
 {/await}

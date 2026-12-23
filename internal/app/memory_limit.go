@@ -6,6 +6,8 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+
+	"9routerx/proxy/internal/config"
 )
 
 // ParseMemoryLimit reads 9ROUTERX_GOMEMLIMIT in Go's byte-size syntax. An
@@ -51,12 +53,14 @@ func ParseMemoryLimit(raw string) (int64, error) {
 	return int64(bytes), nil
 }
 
-// ApplyMemoryLimit installs a soft memory limit only when the operator set
-// 9ROUTERX_GOMEMLIMIT. Leaving it unset preserves the historical runtime
-// behaviour, which is the safe default for existing installs.
+// ApplyMemoryLimit installs a soft memory limit on every boot. An operator
+// value (environment or .env) wins; when none is set the host-bounded
+// ~1800 MiB default from config applies, so a gateway on a small box cannot
+// grow until the OOM killer intervenes. An invalid explicit value is returned
+// as an error and never silently replaces the cap with the Go default.
 func ApplyMemoryLimit(raw string) error {
-	limit, err := ParseMemoryLimit(raw)
-	if err != nil || limit == 0 {
+	limit, err := ParseMemoryLimit(config.EffectiveMemoryLimitRequest(raw))
+	if err != nil || limit <= 0 {
 		return err
 	}
 	debug.SetMemoryLimit(limit)

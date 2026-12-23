@@ -30,17 +30,19 @@ func Executable(pid int) (string, error) {
 	if path == "" {
 		return "", fmt.Errorf("proc.Executable: no image path available for pid %d on %s", pid, runtime.GOOS)
 	}
-	return path, nil
+	return resolveImagePath(path), nil
 }
 
 // resolveImagePath normalizes a path so two lookups of the same binary agree.
-// Windows reports \Device\HarddiskVolume… prefixes and macOS reports symlinked
-// install locations, neither of which matches the form os.Executable returns.
+// Windows reports \Device\HarddiskVolume… prefixes, 8.3 short components
+// (C:\Users\SMATTA~1) and mixed case, and macOS reports symlinked install
+// locations — none of which matches the form os.Executable returns.
 func resolveImagePath(path string) string {
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return ""
 	}
+	path = longPath(path)
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		return resolved
 	}
@@ -54,5 +56,15 @@ func sameExecutable(a, b string) bool {
 	if a == "" || b == "" {
 		return false
 	}
-	return resolveImagePath(a) == resolveImagePath(b)
+	ra, rb := resolveImagePath(a), resolveImagePath(b)
+	if ra == "" || rb == "" {
+		return false
+	}
+	return equalPath(ra, rb)
 }
+
+// SameExecutable is sameExecutable for callers outside this package: a PID
+// claim is verified against a live process by comparing the two image paths
+// the same way this package does, so Windows short-name and case differences
+// do not make a live daemon look like a stranger.
+func SameExecutable(a, b string) bool { return sameExecutable(a, b) }

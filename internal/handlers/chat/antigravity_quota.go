@@ -104,6 +104,27 @@ func applyActiveStrikeBlocks(connectionID string, quotas map[string]AntigravityM
 	return quotas
 }
 
+// SetAntigravityQuotaBaseURLForTest points the live-quota discovery RPC at a
+// local stub and returns the function that restores the production endpoint.
+//
+// A 409/429 handler calls RefreshAntigravityQuota, which builds its own request
+// against antigravityQuotaBaseURL. That request carries the connection's client
+// rather than http.DefaultTransport, so internal/testnet's seal does not cover
+// it: a test that provokes a quota error without this override dials
+// cloudcode-pa.googleapis.com for real. Tests outside this package —
+// internal/integration boots the production router — cannot reach the
+// unexported var, which is why the hook is exported (same precedent as
+// SetUsageWritesSynchronousForTest).
+func SetAntigravityQuotaBaseURLForTest(url string) (restore func()) {
+	old := antigravityQuotaBaseURL
+	antigravityQuotaBaseURL = url
+	ClearAntigravityQuotaCache()
+	return func() {
+		antigravityQuotaBaseURL = old
+		ClearAntigravityQuotaCache()
+	}
+}
+
 // ClearAntigravityQuotaCache resets the in-memory cache (primarily for unit tests).
 func ClearAntigravityQuotaCache() {
 	agQuotaMu.Lock()

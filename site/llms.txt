@@ -1,6 +1,6 @@
 # 9RouterX — Official Documentation & LLM Context
 <!-- verify against freemodels.go; update on catalog change -->
-> 9RouterX is a self-hosted LLM gateway and token saver in a single Go binary that routes Claude Code, Cursor and Codex across hundreds of providers with automatic failover. It routes across 416 providers (324 API key, 41 OAuth, 37 free, 13 web cookie) and catalogs 248 free models across 37 providers, including 24 models classified as keyless.
+> 9RouterX is a self-hosted LLM gateway and token saver in a single Go binary that routes Claude Code, Cursor and Codex across hundreds of providers with automatic failover. It routes across 416 providers (323 API key, 41 OAuth, 37 free, 14 web cookie) and catalogs 248 free models across 37 providers, including 24 models classified as keyless.
 
 - Repository: https://github.com/yanstd888/9routerx
 - npm package: https://www.npmjs.com/package/9routerx

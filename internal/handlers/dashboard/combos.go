@@ -101,6 +101,10 @@ func (h *DashboardHandler) HandleCreateCombo(w http.ResponseWriter, r *http.Requ
 	if req.ID == "" {
 		req.ID = uuid.New().String()
 	}
+	// Remember whether the client actually sent a strategy before the default
+	// is applied: an omitted field must keep clearing stale state, while an
+	// explicit one (notably `priority`) is the new combo's own choice.
+	strategyProvided := req.Strategy != ""
 	if req.Strategy == "" {
 		req.Strategy = "fallback"
 	}
@@ -119,7 +123,6 @@ func (h *DashboardHandler) HandleCreateCombo(w http.ResponseWriter, r *http.Requ
 		}
 		modelsJSON = string(encoded)
 	}
-
 	// The rules are validated before anything is written: a combo created with
 	// a broken pattern would look saved and then silently match nothing.
 	rulesJSON, _, code, msg := decodeComboRules(req.MatchRules)
@@ -154,9 +157,17 @@ func (h *DashboardHandler) HandleCreateCombo(w http.ResponseWriter, r *http.Requ
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	// A strategy entry keyed by this name can only be a leftover from a deleted
-	// or renamed combo; a fresh combo starts with no override.
-	if err := h.Repo.DeleteComboStrategy(req.Name); err != nil {
+	// A submitted strategy belongs to the new combo. The old code deleted every
+	// entry under this name, which silently discarded a submitted strategy and
+	// left the combo routing on the global default instead of its own choice.
+	// With no strategy submitted, a stale entry from a deleted/renamed combo is
+	// still cleared so the new row cannot inherit it.
+	if strategyProvided {
+		if err := h.Repo.SetComboStrategy(req.Name, db.ComboStrategy{Strategy: req.Strategy}); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	} else if err := h.Repo.DeleteComboStrategy(req.Name); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -169,6 +180,7 @@ func (h *DashboardHandler) HandleCreateCombo(w http.ResponseWriter, r *http.Requ
 	// real strategy — but the response says so, because a cross-family step
 	// behaves differently from a same-family one and the operator should see
 	// that at the moment they build it, not the first time it fires.
+	// Report the families in the order the operator submitted them.
 	families, cross := models.ComboFamilies(modelIDs)
 	if cross {
 		resp["families"] = families
@@ -348,6 +360,14 @@ func (h *DashboardHandler) HandleUpdateCombo(w http.ResponseWriter, r *http.Requ
 	// entry: the old key would be inherited by the next combo taking that name.
 	if name != existing.Name {
 		if err := h.Repo.DeleteComboStrategy(existing.Name); err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	// A strategy sent with the edit is saved under the combo's current name.
+	// An omitted field leaves the stored strategy alone (partial-update rule).
+	if req.Strategy != "" {
+		if err := h.Repo.SetComboStrategy(name, db.ComboStrategy{Strategy: req.Strategy}); err != nil {
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}

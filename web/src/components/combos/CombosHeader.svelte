@@ -5,9 +5,16 @@
 
   interface Props {
     onCreateClick: () => void
+    /**
+     * Builds/refreshes the strongest-first combo from the models this gateway
+     * can actually reach. Optional so the header still renders on a page that
+     * does not offer the action.
+     */
+    onAutoIntelligence?: () => void
+    autoIntelligenceLoading?: boolean
   }
 
-  let { onCreateClick }: Props = $props()
+  let { onCreateClick, onAutoIntelligence, autoIntelligenceLoading = false }: Props = $props()
 </script>
 
 <div class="flex flex-col gap-4">
@@ -20,18 +27,30 @@
       <li>
         <span class="font-medium text-text-main">{t('Round Robin')}</span>{t('— rotates models across requests to spread load')}</li>
       <li>
+        <span class="font-medium text-text-main">{t('Intelligence')}</span>{t('— strongest model first, re-ranked on every request')}</li>
+      <li>
         <span class="font-medium text-text-main">{t('Fusion')}</span>{t('— queries all models in parallel, then a judge synthesizes one answer. Best quality, but costs the most: every request bills all panel models + the judge (N+1 calls)')}</li>
     </ul>
   </div>
 
-  <!-- Upstream parity: the header carries one control. Bulk actions live in the
-       selection bar next to the combos, so a destructive button never sits
-       permanently beside Create. -->
+  <!-- Upstream parity: the header carries the creation controls. Bulk actions
+       live in the selection bar next to the combos, so a destructive button
+       never sits permanently beside Create. -->
   <div
     class="flex flex-wrap items-center gap-2 border-t border-border pt-4"
     role="group"
     aria-label={t('Combo actions')}
   >
     <Button icon="add" size="sm" onclick={onCreateClick} class="whitespace-nowrap">{t('Create Combo')}</Button>
+    {#if onAutoIntelligence}
+      <Button
+        variant="secondary"
+        size="sm"
+        loading={autoIntelligenceLoading}
+        onclick={onAutoIntelligence}
+        title={t('Build a strongest-first combo from the models this gateway can reach')}
+        class="whitespace-nowrap"
+      >{t('Auto Intelligence')}</Button>
+    {/if}
   </div>
 </div>

@@ -38,6 +38,18 @@ var webCookieBrandExpectations = map[string]struct {
 	"uc-web":         {mustContain: "UC"},
 	"meta-web":       {mustContain: "Meta AI", mustNotContain: "Muse"},
 	"musat-web":      {mustContain: "Muse"},
+	// OmniRoute port (internal/providers/omniroute_port.go). The web-cookie
+	// lanes ported from OmniRoute keep one brand per provider too.
+	"muse-spark-web":    {mustContain: "Muse", mustNotContain: "Baidu"},
+	"kimi-web-lane":     {mustContain: "Kimi"},
+	"t3-web":            {mustContain: "t3.chat"},
+	"blackbox-web-lane": {mustContain: "Blackbox"},
+	"chatgpt-web":       {mustContain: "ChatGPT"},
+	"chatgpt-web-codex": {mustContain: "ChatGPT"},
+	"copilot-m365-web":  {mustContain: "Microsoft 365"},
+	"doubao-web":        {mustContain: "Dola"},
+	"zenmux-free":       {mustContain: "ZenMux"},
+	"hyperagent":        {mustContain: "HyperAgent"},
 }
 
 // TestWebCookieProviders_KeepTheirBrand walks every web-cookie entry in the

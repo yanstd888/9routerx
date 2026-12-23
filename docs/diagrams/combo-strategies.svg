@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 300" width="1600" height="300" role="img" aria-labelledby="cs-title cs-desc">
-  <title id="cs-title">9RouterX 13 Combo Routing Strategies</title>
-  <desc id="cs-desc">5x3 grid displaying all 13 code-verified combo routing strategies in 9RouterX: auto (zero-config default), fallback, round-robin, sticky, capacity, fusion, cache-optimized, quota-weighted, reset-aware, ttl, lkgp, smart, and tokenmaxxing.</desc>
+  <title id="cs-title">9RouterX 14 Combo Routing Strategies</title>
+  <desc id="cs-desc">5x3 grid displaying all 14 code-verified combo routing strategies in 9RouterX: auto (zero-config default), fallback, intelligence, round-robin, sticky, capacity, fusion, cache-optimized, quota-weighted, reset-aware, ttl, lkgp, smart, and tokenmaxxing.</desc>
   <defs>
     <pattern id="grid-cs" width="32" height="32" patternUnits="userSpaceOnUse">
       <path d="M 32 0 L 0 0 0 32" fill="none" stroke="rgb(236,238,242)" stroke-opacity="0.035" stroke-width="1" />
@@ -18,7 +18,7 @@
   <rect width="1600" height="300" fill="url(#grid-cs)" />
 
   
-  <text x="56" y="34" fill="#eceef2" font-size="18" font-weight="700" class="font-sans">13 Combo Routing Strategies</text>
+  <text x="56" y="34" fill="#eceef2" font-size="18" font-weight="700" class="font-sans">14 Combo Routing Strategies</text>
   <text x="1540" y="34" text-anchor="end" fill="rgb(236,238,242)" fill-opacity="0.6" font-size="12.5" class="font-mono">handlers/chat/combo.go | auto = zero-config default</text>
 
   
@@ -154,5 +154,14 @@
     <path d="M 15 17 L 22 21 L 29 17 M 15 28 L 22 24 L 29 28 M 14 22.5 H 30" fill="none" stroke="#f97316" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
     <text x="38" y="26.5" fill="#eceef2" font-size="13.5" font-weight="700" class="font-mono">tokenmaxxing</text>
     <text x="16" y="49" fill="rgb(236,238,242)" fill-opacity="0.66" font-size="11" class="font-sans">Advanced combo strategy (see wiki/combos.html).</text>
+  </g>
+
+  <g transform="translate(956, 212)">
+    <rect width="284" height="66" rx="12" fill="rgb(18,19,22)" fill-opacity="0.62" stroke="rgb(236,238,242)" stroke-opacity="0.1" stroke-width="1">
+      <animate attributeName="stroke" values="rgb(236,238,242);rgb(59,130,246);rgb(236,238,242)" dur="6s" begin="2.4s" repeatCount="indefinite" />
+    </rect>
+    <path d="M 14 29 H 30 M 17 29 V 24 H 21 V 29 M 22 29 V 19 H 26 V 29 M 27 29 V 14 H 31 V 29" fill="none" stroke="#e0a447" stroke-width="1.6" stroke-linejoin="round" />
+    <text x="40" y="26.5" fill="#eceef2" font-size="13.5" font-weight="700" class="font-mono">intelligence</text>
+    <text x="16" y="49" fill="rgb(236,238,242)" fill-opacity="0.66" font-size="11" class="font-sans">Strongest model first, ranked per request.</text>
   </g>
 </svg>

@@ -572,6 +572,12 @@ func (h *ChatHandler) applyComboStrategy(strategy string, models []string, combo
 		return rotated
 	case "capacity":
 		return h.applyCapacityOrder(models)
+	case "intelligence":
+		// Intelligence: re-rank the combo's members by the model intelligence
+		// table (strongest first) on every request, so the operator lists the
+		// models they allow and the gateway picks the order. Unknown models
+		// sort behind every known one, stable within the unknown group.
+		return providers.SortByIntelligence(models)
 	default:
 		out := make([]string, len(models))
 		copy(out, models)
@@ -801,11 +807,15 @@ func (h *ChatHandler) routeComboModels(ctx context.Context, body []byte, comboMo
 	// defeat the evaluation they exist to perform. Every other strategy,
 	// including the omniroute ones, was previously exempt too because the
 	// check sat after their early returns.
-	if strategy != "smart" && strategy != "tokenmaxxing" && h.comboRespectsStoredOrder(comboName) {
+	if strategy != "smart" && strategy != "tokenmaxxing" && strategy != "intelligence" && h.comboRespectsStoredOrder(comboName) {
 		return ctx, slices.Clone(comboModels)
 	}
 	var ordered []string
 	switch strategy {
+	case "intelligence":
+		// Intelligence: re-rank by the model intelligence table at request
+		// time (strongest first), then walk that order with normal fallback.
+		return ctx, providers.SortByIntelligence(comboModels)
 	case "smart":
 		return h.applySmartRouting(ctx, body, comboModels, comboName)
 	case "tokenmaxxing":
@@ -862,9 +872,10 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 	//
 	// RespectStoredOrder skips the rotation and walks the stored list as-is,
 	// so the order the operator arranged in the editor is the fallback chain.
-	// The smart and tokenmaxxing strategies are exempt: they compute dynamic
-	// ranking (by task suitability and quota allowance respectively), so honoring
-	// stored order would defeat the evaluation they exist to perform.
+	// The smart, tokenmaxxing and intelligence strategies are exempt: they
+	// compute dynamic ranking (by task suitability, quota allowance and model
+	// intelligence respectively), so honoring stored order would defeat the
+	// evaluation they exist to perform.
 	//
 	// The key's model policy is applied to the seats BEFORE routing: the
 	// entry-point gate only saw the requested id, so every seat behind a combo
