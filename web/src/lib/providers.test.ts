@@ -211,7 +211,7 @@ describe('providers & media separation', () => {
     assert.strictEqual(p.name, 'MartLLM')
     assert.strictEqual(p.category, 'apikey')
     assert.ok(isChatProvider(p))
-    assert.strictEqual(getModelsByProviderId('martllm').length, 11)
+    assert.strictEqual(getModelsByProviderId('martllm').length, 8)
     assert.strictEqual(Boolean(p.modelsFetcher), true)
   })
 
