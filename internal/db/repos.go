@@ -67,12 +67,11 @@ type Repo struct {
 	// column list by the answer instead of failing on a hand-built fixture.
 	combosBudgetProbe schemaProbe
 	// apiKeyUsageMu guards the batched per-key usage counters
-	// (apiKeyUsagePending / apiKeyUsageLastFlush) that RecordApiKeyUsage
-	// aggregates between flushes. It lives on the Repo for the same reason
-	// settingsCache does: the pending increments belong to one database.
-	apiKeyUsageMu        sync.Mutex
-	apiKeyUsagePending   map[string]*apiKeyUsageDelta
-	apiKeyUsageLastFlush time.Time
+	// (apiKeyUsagePending) that RecordApiKeyUsage aggregates between flushes.
+	// It lives on the Repo for the same reason settingsCache does: the pending
+	// increments belong to one database.
+	apiKeyUsageMu      sync.Mutex
+	apiKeyUsagePending map[string]*apiKeyUsageDelta
 	// guardrailPolicyGen bumps on every guardrail policy write, so a policy
 	// resolution cached by the chat path can tell its answer predates the
 	// write without polling the table on every request.

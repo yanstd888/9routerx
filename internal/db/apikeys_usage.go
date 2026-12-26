@@ -7,12 +7,11 @@ import (
 	"time"
 )
 
-// apiKeyUsageFlushInterval bounds how long per-key usage increments are
-// aggregated before an authenticated request writes them. One second turns a
+// ApiKeyUsageFlushInterval bounds how long per-key usage increments are
+// aggregated before the background ticker writes them. One second turns a
 // burst of hundreds of requests per second into one UPDATE per key per second,
-// while a quiet install still writes on its next request: the first increment
-// after the interval flushes immediately.
-const apiKeyUsageFlushInterval = time.Second
+// while the shutdown hook still drains the last batch on exit.
+const ApiKeyUsageFlushInterval = time.Second
 
 // apiKeyUsageDelta is one key's unwritten usage: how many authenticated
 // requests arrived and the newest of their timestamps.
@@ -23,11 +22,10 @@ type apiKeyUsageDelta struct {
 
 // RecordApiKeyUsage counts one authenticated request for keyID.
 //
-// The increment is aggregated in memory and written by the first request that
-// lands after apiKeyUsageFlushInterval — one UPDATE per key per interval
-// instead of one per request, which is what the auth middleware used to pay on
-// every call. The returned error is a flush error, not a lost count: a batch
-// that could not be written stays pending and the next request retries it.
+// The increment is aggregated in memory and written by the background ticker
+// (internal/app/server.go) every ApiKeyUsageFlushInterval — one UPDATE per key
+// per interval instead of one per request, which is what the auth middleware
+// used to pay on every call. It never writes on the request path.
 func (r *Repo) RecordApiKeyUsage(keyID string) error {
 	if r == nil || keyID == "" {
 		return nil
@@ -52,8 +50,8 @@ func (r *Repo) RecordApiKeyUsage(keyID string) error {
 }
 
 // FlushApiKeyUsage writes every pending increment as one UPDATE per key and
-// clears the batch. A key whose write fails stays pending, and the flush clock
-// is reset so the next request retries it immediately.
+// clears the batch. A key whose write fails stays pending, so the next tick
+// retries it.
 func (r *Repo) FlushApiKeyUsage() error {
 	if r == nil {
 		return nil
@@ -61,7 +59,6 @@ func (r *Repo) FlushApiKeyUsage() error {
 	r.apiKeyUsageMu.Lock()
 	batch := r.apiKeyUsagePending
 	r.apiKeyUsagePending = nil
-	r.apiKeyUsageLastFlush = time.Now().UTC()
 	r.apiKeyUsageMu.Unlock()
 	if len(batch) == 0 {
 		return nil
@@ -98,8 +95,6 @@ func (r *Repo) FlushApiKeyUsage() error {
 			cp := *d
 			r.apiKeyUsagePending[keyID] = &cp
 		}
-		// Retry on the very next request instead of waiting out the interval.
-		r.apiKeyUsageLastFlush = time.Time{}
 		r.apiKeyUsageMu.Unlock()
 	}
 	return firstErr
