@@ -23,9 +23,9 @@ const codexImageMaxFrameBytes = 8 << 20
 // by frame rather than buffered whole: a Responses turn can emit many partial
 // images before the final one, and nothing here needs them once the result
 // arrives.
-func parseCodexImageStream(r io.Reader) (imageB64 string, usage *codexImageUsage) {
+func parseCodexImageStream(r io.Reader) (imageB64 string, usage *codexImageUsage, err error) {
 	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	scanner.Buffer(make([]byte, 0, 64*1024), codexImageMaxFrameBytes)
 
 	event := ""
 	data := strings.Builder{}
@@ -85,8 +85,13 @@ func parseCodexImageStream(r io.Reader) (imageB64 string, usage *codexImageUsage
 			flush()
 		}
 	}
+	// A scanner error (connection reset, oversized line) used to be swallowed,
+	// so a truncated stream looked like "no image returned".
+	if err := scanner.Err(); err != nil {
+		return imageB64, usage, err
+	}
 	flush()
-	return imageB64, usage
+	return imageB64, usage, nil
 }
 
 // codexResponseItem decodes the frame body and returns the item it carries,

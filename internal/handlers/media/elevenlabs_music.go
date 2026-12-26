@@ -15,6 +15,7 @@ import (
 	"github.com/yanstd888/9routerx/internal/handlers/shared"
 	"github.com/yanstd888/9routerx/internal/handlerutil"
 	"github.com/yanstd888/9routerx/internal/log"
+	"github.com/yanstd888/9routerx/internal/middleware"
 	"github.com/yanstd888/9routerx/internal/usagetracker"
 )
 
@@ -35,7 +36,7 @@ type MusicGenerationRequest struct {
 func (h *MediaHandler) HandleAudioMusic(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read request body")
+		middleware.WriteBodyReadError(w, r, err)
 		return
 	}
 	if err := r.Body.Close(); err != nil {

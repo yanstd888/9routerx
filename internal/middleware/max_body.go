@@ -76,6 +76,20 @@ func MaxBodyByPath(defaultBytes int64, rules []BodyLimitRule) func(http.Handler)
 	}
 }
 
+// CapBody re-applies the request's body ceiling at the handler boundary, for
+// handlers that read the body themselves. The route middleware already wraps
+// every request, so in production this only re-wraps the same limit; it keeps a
+// handler mounted without that middleware (tests, embedded use) from doing an
+// unbounded io.ReadAll. The ceiling comes from the request context so a raised
+// operator limit is never silently shrunk back to the default.
+func CapBody(w http.ResponseWriter, r *http.Request) {
+	limit := int64(DefaultMaxBodySize)
+	if ctxLimit, ok := BodyLimitFromContext(r.Context()); ok && ctxLimit > 0 {
+		limit = ctxLimit
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
+}
+
 // BodyLimitForPath resolves the ceiling for a path: the default unless a rule
 // suffix matches and asks for more.
 func BodyLimitForPath(path string, defaultBytes int64, rules []BodyLimitRule) int64 {

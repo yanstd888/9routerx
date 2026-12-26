@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/yanstd888/9routerx/internal/handlerutil"
+	"github.com/yanstd888/9routerx/internal/middleware"
 	"github.com/yanstd888/9routerx/internal/modelhealth"
 )
 
@@ -52,7 +53,7 @@ func (h *DashboardHandler) HandleGetModelHealth(w http.ResponseWriter, r *http.R
 func (h *DashboardHandler) HandleSaveModelHealth(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
+		middleware.WriteBodyReadError(w, r, err)
 		return
 	}
 	defer func() { _ = r.Body.Close() }()

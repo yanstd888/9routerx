@@ -14,6 +14,7 @@ import (
 	"github.com/yanstd888/9routerx/internal/db"
 	"github.com/yanstd888/9routerx/internal/guardrails"
 	"github.com/yanstd888/9routerx/internal/handlerutil"
+	"github.com/yanstd888/9routerx/internal/middleware"
 )
 
 // maxGuardrailLogLimit bounds the audit page so a query cannot ask for every
@@ -146,7 +147,7 @@ func (h *DashboardHandler) HandleListGuardrailLogs(w http.ResponseWriter, r *htt
 func (h *DashboardHandler) guardrailPolicyFromBody(w http.ResponseWriter, r *http.Request, id *string) (*db.GuardrailPolicy, bool) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
+		middleware.WriteBodyReadError(w, r, err)
 		return nil, false
 	}
 	defer func() { _ = r.Body.Close() }()

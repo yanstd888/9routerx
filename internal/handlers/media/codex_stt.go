@@ -158,7 +158,7 @@ func (h *MediaHandler) tryCodexSTTConn(w http.ResponseWriter, r *http.Request, b
 		return err
 	}
 
-	resp, err := h.postCodexTranscribe(r.Context(), connData, apiKey, accountID, wav)
+	resp, cancel, err := h.postCodexTranscribe(r.Context(), connData, apiKey, accountID, wav)
 	if err != nil {
 		return err
 	}
@@ -166,15 +166,17 @@ func (h *MediaHandler) tryCodexSTTConn(w http.ResponseWriter, r *http.Request, b
 		// One forced refresh and one retry: a token the lazy check considered
 		// valid can still have been revoked upstream (upstream 421f2262).
 		_ = resp.Body.Close()
+		cancel()
 		forced, _, ferr := h.ChatH.ForceRefreshOAuthToken(conn.ID)
 		if ferr == nil && forced != "" && forced != apiKey {
 			apiKey = forced
-			resp, err = h.postCodexTranscribe(r.Context(), connData, apiKey, accountID, wav)
+			resp, cancel, err = h.postCodexTranscribe(r.Context(), connData, apiKey, accountID, wav)
 			if err != nil {
 				return err
 			}
 		}
 	}
+	defer cancel()
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
@@ -280,18 +282,20 @@ func validateCodexSTTForm(form *codexSTTForm) error {
 // postCodexTranscribe sends the file-only multipart request upstream. The
 // pooled client already carries the connection's proxy when one is set, which
 // is the Go consolidation of upstream's direct/proxied fetch split.
-func (h *MediaHandler) postCodexTranscribe(ctx context.Context, connData *chat.ConnectionData, apiKey, accountID string, wav []byte) (*http.Response, error) {
+func (h *MediaHandler) postCodexTranscribe(ctx context.Context, connData *chat.ConnectionData, apiKey, accountID string, wav []byte) (*http.Response, context.CancelFunc, error) {
 	boundary := "----9router-codex-stt"
 	var body bytes.Buffer
 	fmt.Fprintf(&body, "--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\nContent-Type: audio/wav\r\n\r\n", boundary)
 	body.Write(wav)
 	body.WriteString("\r\n--" + boundary + "--\r\n")
 
+	// The timeout must cover the body read too, so the caller owns the cancel:
+	// canceling here would abort resp.Body before it is consumed.
 	ctx, cancel := context.WithTimeout(ctx, codexSTTTimeout)
-	defer cancel()
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, codexSTTUpstream, bytes.NewReader(body.Bytes()))
 	if err != nil {
-		return nil, codexSTTFailure(502, codexSTTFailedMsg)
+		cancel()
+		return nil, nil, codexSTTFailure(502, codexSTTFailedMsg)
 	}
 	httpReq.Header.Set("Authorization", "Bearer "+apiKey)
 	httpReq.Header.Set("ChatGPT-Account-Id", accountID)
@@ -301,9 +305,15 @@ func (h *MediaHandler) postCodexTranscribe(ctx context.Context, connData *chat.C
 
 	client, clientErr := h.ChatH.GetClientForConnection(connData)
 	if clientErr != nil {
-		return nil, clientErr
+		cancel()
+		return nil, nil, clientErr
 	}
-	return client.Do(httpReq)
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	return resp, cancel, nil
 }
 
 // readCodexSTTResponse bounds and validates the upstream answer: a JSON
