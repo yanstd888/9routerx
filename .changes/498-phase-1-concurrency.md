@@ -1,6 +1,6 @@
 ## Fixed
 
-- `internal/handlers/dashboard/arena.go`, `proxypools.go`, `proxypools_harvest.go`: the job channels are buffered to the batch size, so a producer cannot block forever when every worker exits after `RecoverWorker` swallows a panic.
+- `internal/handlers/dashboard/arena.go`, `proxypools.go`, `proxypools_harvest.go`: the job channels are buffered to the batch size, so a producer cannot block forever when every worker exits after `RecoverWorker` swallows a panic. An incomplete batch is never reported as a healthy verdict: arena fills unproduced entries with a member error, the pool probe returns 503 without persisting a failed health state, and the harvest aborts without updating the pool.
 - `internal/handlers/dashboard/usage_providers.go`: the four usage-fetch goroutines now go through `runUsageFetch`, which always sends a result on the buffered channel in a defer. A panic can no longer leave the receiver blocked on `<-creditsCh`, `<-subsCh`, `<-billingCh`, or `<-userCh`.
 - `internal/handlers/chat/usage.go`: the per-key cost/request accounting closure now guards `repo == nil`, matching the ledger closure above it instead of panicking inside the worker.
 
@@ -12,8 +12,8 @@
 
 ## Verification
 
-- New test `TestRunUsageFetchSendsZeroValueOnPanic` forces a panic inside the fetch function and asserts the result channel still receives.
-- `HOME=/tmp/9rx-testhome ROUTERX_BLOCK_NET=1 go test -count=1 ./internal/handlers/dashboard -run TestRunUsageFetchSendsZeroValueOnPanic` passes.
+- New tests `TestRunUsageFetchSendsZeroValueOnPanic` and `TestWritePoolProbeResultIncompleteDoesNotPersist` force a worker panic / an incomplete probe and assert the channel still receives and no failed pool verdict is persisted.
+- `HOME=/tmp/9rx-testhome ROUTERX_BLOCK_NET=1 go test -count=1 ./internal/handlers/dashboard -run 'TestRunUsageFetchSendsZeroValueOnPanic|TestWritePoolProbeResultIncompleteDoesNotPersist'` passes.
 - `go vet ./...` exits 0.
 - `ROUTERX_BLOCK_NET=1 go test ./... -count=1` exits 0.
 - `govulncheck ./...` reports no vulnerabilities.

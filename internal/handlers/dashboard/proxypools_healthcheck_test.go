@@ -365,3 +365,12 @@ func TestDeleteFailedPoolSucceedsAfterHealthCheck(t *testing.T) {
 		t.Fatalf("delete live rotating pool = %d, want 200 (rotation is not a pin): %s", del.Code, del.Body.String())
 	}
 }
+
+func TestWritePoolProbeResultIncompleteDoesNotPersist(t *testing.T) {
+	h := &DashboardHandler{}
+	rec := httptest.NewRecorder()
+	h.writePoolProbeResult(rec, "pool-1", poolProbeResult{Incomplete: true, Total: 3})
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("incomplete probe = %d, want 503: %s", rec.Code, rec.Body.String())
+	}
+}

@@ -103,6 +103,11 @@ func (h *DashboardHandler) HandleArenaRun(w http.ResponseWriter, r *http.Request
 	}
 	close(jobs)
 	wg.Wait()
+	for i := range results {
+		if results[i].Member == "" {
+			results[i] = arenaResult{Member: req.Members[i], Error: "worker did not produce a result"}
+		}
+	}
 
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"results": results,

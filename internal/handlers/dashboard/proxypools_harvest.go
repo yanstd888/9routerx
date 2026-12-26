@@ -3,6 +3,7 @@ package dashboard
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -115,7 +116,11 @@ func (h *DashboardHandler) HandleHarvestProxyPool(w http.ResponseWriter, r *http
 		// alive scores EVERY added entry, true or false; the membership test
 		// below must walk this map, not a filtered copy of the survivors, or
 		// a dead entry fails the "scored" check and falls through to keep.
-		alive := probeCandidates(r.Context(), h, added)
+		alive, err := probeCandidates(r.Context(), h, added)
+		if err != nil {
+			handlerutil.WriteJSONError(w, http.StatusServiceUnavailable, "proxy probe incomplete; pool not updated")
+			return
+		}
 		kept := make([]string, 0, len(final))
 		for _, u := range final {
 			if scored, wasScored := alive[u]; wasScored {
@@ -185,7 +190,7 @@ func normalizeProxyCandidate(raw string) string {
 // probeCandidates scores the batch concurrently through the pool test's own
 // dual-target probe, so a harvest verdict agrees with the verdict the test
 // button would give the same entry.
-func probeCandidates(ctx context.Context, h *DashboardHandler, candidates []string) map[string]bool {
+func probeCandidates(ctx context.Context, h *DashboardHandler, candidates []string) (map[string]bool, error) {
 	out := make(map[string]bool, len(candidates))
 	var mu sync.Mutex
 	jobs := make(chan string, len(candidates))
@@ -210,7 +215,10 @@ func probeCandidates(ctx context.Context, h *DashboardHandler, candidates []stri
 	}
 	close(jobs)
 	wg.Wait()
-	return out
+	if len(out) != len(candidates) {
+		return nil, fmt.Errorf("proxy probe incomplete: %d of %d candidates scored", len(out), len(candidates))
+	}
+	return out, nil
 }
 
 // harvestProbeTimeout bounds one candidate's dual probe; it mirrors the pool
