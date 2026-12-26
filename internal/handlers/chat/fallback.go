@@ -1787,7 +1787,7 @@ func (h *ChatHandler) applyTokenSavers(ctx context.Context, body []byte, claudeN
 	if h.TokenSaver.HeadroomEnabled() {
 		if url, timeoutMs := h.TokenSaver.HeadroomEndpoint(); url != "" {
 			client := headroom.NewClient(url, "", nil)
-			if next, did, err := client.Compress(ctx, out, "", timeoutMs); err == nil && did {
+			if next, did, err := client.Compress(ctx, out, "", timeoutMs, h.TokenSaver.RTKIntensity()); err == nil && did {
 				out = next
 			}
 		}

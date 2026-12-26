@@ -40,7 +40,7 @@ func TestHeadroomClient_NativeToolOutputCompression(t *testing.T) {
 		]}`, longText)
 
 		client := NewClient(ts.URL, "key", nil)
-		resBody, compressed, err := client.Compress(context.Background(), []byte(body), "gpt-5.6", 1000)
+		resBody, compressed, err := client.Compress(context.Background(), []byte(body), "gpt-5.6", 1000, "standard")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -75,14 +75,14 @@ func TestHeadroomClient_NativeToolOutputCompression(t *testing.T) {
 		jsonBody := []byte(`{"model": "gpt-5.6", "input": [
 			{"type": "function_call_output", "call_id": "c1", "output": "{\"result\": 1}"}
 		]}`)
-		if _, compressed, _ := client.Compress(context.Background(), jsonBody, "gpt-5.6", 1000); compressed {
+		if _, compressed, _ := client.Compress(context.Background(), jsonBody, "gpt-5.6", 1000, "standard"); compressed {
 			t.Error("a JSON payload must not be projected")
 		}
 
 		messageBody := []byte(`{"model": "gpt-5.6", "input": [
 			{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "long text here"}]}
 		]}`)
-		if _, compressed, _ := client.Compress(context.Background(), messageBody, "gpt-5.6", 1000); compressed {
+		if _, compressed, _ := client.Compress(context.Background(), messageBody, "gpt-5.6", 1000, "standard"); compressed {
 			t.Error("an all-message input must not be projected")
 		}
 		if calls != 0 {
@@ -102,7 +102,7 @@ func TestHeadroomClient_NativeToolOutputCompression(t *testing.T) {
 		]}`, longText)
 
 		client := NewClient(ts.URL, "key", nil)
-		resBody, compressed, err := client.Compress(context.Background(), []byte(body), "gpt-5.6", 1000)
+		resBody, compressed, err := client.Compress(context.Background(), []byte(body), "gpt-5.6", 1000, "standard")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -131,7 +131,7 @@ func TestHeadroomClient_NativeToolOutputCompression(t *testing.T) {
 		]}`, longText)
 
 		client := NewClient(ts.URL, "key", nil)
-		if _, compressed, _ := client.Compress(context.Background(), []byte(body), "gpt-5.6", 1000); compressed {
+		if _, compressed, _ := client.Compress(context.Background(), []byte(body), "gpt-5.6", 1000, "standard"); compressed {
 			t.Error("a longer response must not be written back")
 		}
 	})

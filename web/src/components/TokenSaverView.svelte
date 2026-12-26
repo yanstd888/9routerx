@@ -19,7 +19,7 @@
   // State
   let rtkEnabled = $state(true)
   let rtkMode = $state<'simple' | 'advance'>('simple')
-  let rtkIntensity = $state<'minimal' | 'standard' | 'aggressive'>('standard')
+  let rtkIntensity = $state<'minimal' | 'standard' | 'aggressive' | 'extreme'>('standard')
   let rtkMaxLines = $state(100)
   let rtkMaxChars = $state(8000)
   let rtkDeduplicate = $state(true)
@@ -242,7 +242,7 @@
     if (settings) {
       if (typeof settings.rtkEnabled === 'boolean') rtkEnabled = settings.rtkEnabled
       if (settings.rtkMode === 'simple' || settings.rtkMode === 'advance') rtkMode = settings.rtkMode
-      if (settings.rtkIntensity === 'minimal' || settings.rtkIntensity === 'standard' || settings.rtkIntensity === 'aggressive') rtkIntensity = settings.rtkIntensity
+      if (settings.rtkIntensity === 'minimal' || settings.rtkIntensity === 'standard' || settings.rtkIntensity === 'aggressive' || settings.rtkIntensity === 'extreme') rtkIntensity = settings.rtkIntensity
       if (typeof settings.rtkMaxLines === 'number' && settings.rtkMaxLines > 0) rtkMaxLines = settings.rtkMaxLines
       if (typeof settings.rtkMaxChars === 'number' && settings.rtkMaxChars > 0) rtkMaxChars = settings.rtkMaxChars
       if (typeof settings.rtkDeduplicate === 'boolean') rtkDeduplicate = settings.rtkDeduplicate
@@ -305,7 +305,7 @@
     patchSetting({ rtkMode: mode })
   }
 
-  function handleSelectRtkIntensity(intensity: 'minimal' | 'standard' | 'aggressive') {
+  function handleSelectRtkIntensity(intensity: 'minimal' | 'standard' | 'aggressive' | 'extreme') {
     rtkIntensity = intensity
     if (intensity === 'minimal') {
       rtkMaxLines = 200
@@ -313,6 +313,9 @@
     } else if (intensity === 'aggressive') {
       rtkMaxLines = 50
       rtkMaxChars = 4000
+    } else if (intensity === 'extreme') {
+      rtkMaxLines = 20
+      rtkMaxChars = 1600
     } else {
       rtkMaxLines = 100
       rtkMaxChars = 8000
@@ -973,7 +976,8 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
                 {#each [
                   { id: 'minimal', label: 'Minimal', desc: 'Preserve maximal context (2x lines & chars)' },
                   { id: 'standard', label: 'Standard', desc: 'Balanced token savings & context' },
-                  { id: 'aggressive', label: 'Aggressive', desc: 'Maximum compression (50% lines & chars)' }
+                  { id: 'aggressive', label: 'Aggressive', desc: 'Maximum compression (50% lines & chars)' },
+                  { id: 'extreme', label: 'Extreme', desc: 'Most restrictive (80% lines & chars)' }
                 ] as item}
                   <button
                     type="button"

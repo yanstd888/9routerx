@@ -3,6 +3,7 @@ package headroom
 
 import (
 	"fmt"
+	"strings"
 )
 
 // HeadroomStats carries token counts reported by the compressor.
@@ -31,6 +32,28 @@ const (
 	// Updated from "reported token delta, but outbound JSON shrank <5%" in decolua/9router#4855.
 	HeadroomPhantomWarningText = "reported token delta, but messages and outbound JSON shrank <5%"
 )
+
+// IntensityMinShrinkRatio maps an RTK intensity to the phantom-savings shrink
+// ratio. Higher intensity = more sensitive phantom detection = the compressor
+// must shrink more to justify the lossy round trip, so more requests are sent
+// uncompressed. "extreme" is the most protective setting: it skips compression
+// unless the savings are unambiguous.
+var IntensityMinShrinkRatio = map[string]float64{
+	"minimal":    0.02,
+	"standard":   DefaultMinShrinkRatio,
+	"aggressive": 0.10,
+	"extreme":    0.20,
+}
+
+// MinShrinkRatioForIntensity returns the phantom-savings shrink ratio for a
+// given RTK intensity, falling back to DefaultMinShrinkRatio for unknown
+// values. Empty intensity means standard.
+func MinShrinkRatioForIntensity(intensity string) float64 {
+	if ratio, ok := IntensityMinShrinkRatio[strings.ToLower(intensity)]; ok {
+		return ratio
+	}
+	return DefaultMinShrinkRatio
+}
 
 // IsHeadroomPhantomSavings reports whether Headroom reported positive token savings
 // but BOTH messageBytes and bodyBytes failed to shrink by at least minShrinkRatio (default 0.05).
