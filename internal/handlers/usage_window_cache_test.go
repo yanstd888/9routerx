@@ -2,6 +2,7 @@
 package handlers
 
 import (
+	"context"
 	json "encoding/json/v2"
 	"fmt"
 	"net/http"
@@ -167,6 +168,37 @@ func TestUsageWindowCache_RowWrittenDuringFoldIsNotSkipped(t *testing.T) {
 	got := usageStatsBody(t, repo, "24h")
 	if got.TotalRequests != 2 {
 		t.Errorf("second poll: requests = %d, want 2: a row newer than the watermark was skipped", got.TotalRequests)
+	}
+}
+
+// A ledger prune deletes rows the cached aggregate folded. MAX(timestamp)
+// cannot see a delete at the old end, so without the prune epoch the next poll
+// keeps reporting spend for rows that no longer exist.
+func TestUsageWindowCache_PruneRebuilds(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+	resetUsageWindowCache()
+	t.Cleanup(resetUsageWindowCache)
+
+	now := time.Now().UTC()
+	seedHistoryAt(t, repo, now.Add(-3*time.Hour), "openai", "gpt-5.5", "conn-1", "sk-a", 100, 10, 0.01, 0)
+	seedHistoryAt(t, repo, now.Add(-time.Hour), "openai", "gpt-5.5", "conn-1", "sk-a", 200, 20, 0.02, 0)
+
+	if got := usageStatsBody(t, repo, "24h"); got.TotalRequests != 2 {
+		t.Fatalf("first poll: requests = %d, want 2", got.TotalRequests)
+	}
+
+	if _, err := repo.PruneUsageHistory(context.Background(), 2*time.Hour); err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+
+	got := usageStatsBody(t, repo, "24h")
+	if got.TotalRequests != 1 {
+		t.Errorf("after prune: requests = %d, want 1: the cached aggregate kept a pruned row", got.TotalRequests)
+	}
+	if got.TotalPromptTokens != 200 {
+		t.Errorf("after prune: prompt tokens = %d, want 200", got.TotalPromptTokens)
 	}
 }
 

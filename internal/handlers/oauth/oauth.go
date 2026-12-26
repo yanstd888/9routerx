@@ -125,7 +125,12 @@ func (h *OAuthHandler) HandleOAuthKiroSocialAuthorize(w http.ResponseWriter, r *
 	}
 
 	// Generate PKCE challenge
-	codeVerifier := randomString(64)
+	codeVerifier, err := pkceCodeVerifier()
+	if err != nil {
+		log.Error("oauth", "kiro social PKCE verifier generation failed", "error", err)
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to generate PKCE verifier")
+		return
+	}
 	codeChallenge := sha256Base64(codeVerifier)
 	state := randomString(32)
 
@@ -353,6 +358,18 @@ func randomString(n int) string {
 		b[i] = letters[int(b[i])%len(letters)]
 	}
 	return string(b)
+}
+
+// pkceCodeVerifier returns an RFC 7636 code verifier: 43 unreserved characters
+// (base64url of 32 random bytes, no padding), inside the 43–128 range with 256
+// bits of entropy. crypto/rand only, no math/rand fallback: a predictable
+// verifier lets an observer redeem the authorization code.
+func pkceCodeVerifier() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("generate PKCE code verifier: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
 func sha256Base64(input string) string {

@@ -137,6 +137,26 @@ func TestUsageChartSingleScanPerCacheEntry(t *testing.T) {
 	}
 }
 
+// TestUsageChartCacheKeyIncludesWindow pins the key: 7d and 30d share the kind
+// and the UTC day, so a kind+day key served the 7d slice for a 30d request.
+func TestUsageChartCacheKeyIncludesWindow(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+	resetChartWindowCache()
+	t.Cleanup(resetChartWindowCache)
+
+	if got := chartBodies(t, repo, "7d"); len(got) != 7 {
+		t.Fatalf("7d buckets = %d, want 7", len(got))
+	}
+	if got := chartBodies(t, repo, "30d"); len(got) != 30 {
+		t.Fatalf("30d buckets after 7d = %d, want 30: a shared cache key returns the 7d slice", len(got))
+	}
+	if got := chartBodies(t, repo, "7d"); len(got) != 7 {
+		t.Fatalf("7d buckets after 30d = %d, want 7", len(got))
+	}
+}
+
 // TestUsageChartAllPeriodSingleScan pins the same guarantee for `all`, whose
 // span is derived from the oldest recorded row once per cache entry.
 func TestUsageChartAllPeriodSingleScan(t *testing.T) {

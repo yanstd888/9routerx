@@ -357,9 +357,11 @@ func subtractFrom(t *rawTotals, row db.UsageHistoryRow, promptTok, complTok, cac
 // sliding window, so a `24h` window read every five seconds reports the totals
 // it would have reported had it been re-folded from scratch.
 //
-// The rows that left the window are the ones the cache already folded, and they
-// are still in the table because usageHistory is never pruned. Reading them back
-// and subtracting is exact: the same per-row values go down as went up.
+// The rows that left the window are the ones the cache already folded. They
+// stay in the table until a ledger prune deletes them; a prune bumps
+// db.LedgerPruneEpoch and the cache rebuilds instead of subtracting rows that
+// are gone. Until then reading them back and subtracting is exact: the same
+// per-row values go down as went up.
 func (a *rawAggregate) subtractOutOfWindow(repo *db.Repo, oldCutoff, newCutoff string) error {
 	if newCutoff <= oldCutoff {
 		return nil
@@ -403,6 +405,10 @@ type rawWindowEntry struct {
 	// rdCutoff is the window's lower bound in requestDetails' millisecond
 	// RFC3339 spelling at the time of the last error fold.
 	rdCutoff string
+	// pruneEpoch is db.LedgerPruneEpoch when this entry was folded. A prune
+	// deletes rows the aggregate counted at the old end, which the watermark
+	// cannot see, so a changed epoch forces a rebuild.
+	pruneEpoch uint64
 }
 
 // rawWindowCache caches one aggregate per window shape.
@@ -461,6 +467,13 @@ func (c *rawWindowCache) getRawWindow(repo *db.Repo, window usagePeriod) (*rawAg
 		if err != nil || entry.rollupSig != dailyRollupSignature(count, newest) {
 			return c.rebuild(repo, key, cutoff, rdCutoff, now)
 		}
+	}
+
+	// A ledger prune deletes rows the aggregate folded, and MAX(timestamp)
+	// cannot see a delete at the old end. The epoch is the only signal, so a
+	// change rebuilds before any delta or subtraction trusts the cached totals.
+	if entry.pruneEpoch != db.LedgerPruneEpoch() {
+		return c.rebuild(repo, key, cutoff, rdCutoff, now)
 	}
 
 	watermark, err := repo.GetUsageHistoryWatermark()
@@ -594,6 +607,10 @@ func dailyRollupSignature(count int64, newest string) string {
 // nothing is silently dropped. Reading it afterwards would skip exactly that
 // row.
 func (c *rawWindowCache) rebuildAgg(repo *db.Repo, key, cutoff, rdCutoff string, now time.Time) (*rawAggregate, error) {
+	// Read the prune epoch before the rows, for the same reason as the
+	// watermark: a prune after this read leaves the entry on the old epoch, so
+	// the next poll rebuilds instead of folding a delta over deleted rows.
+	pruneEpoch := db.LedgerPruneEpoch()
 	watermark, err := repo.GetUsageHistoryWatermark()
 	if err != nil {
 		return nil, err
@@ -609,7 +626,7 @@ func (c *rawWindowCache) rebuildAgg(repo *db.Repo, key, cutoff, rdCutoff string,
 		agg.foldRow(rows[i])
 	}
 
-	entry := &rawWindowEntry{agg: agg, watermark: watermark, cutoff: cutoff, fetchedAt: now, rdCutoff: rdCutoff}
+	entry := &rawWindowEntry{agg: agg, watermark: watermark, cutoff: cutoff, fetchedAt: now, rdCutoff: rdCutoff, pruneEpoch: pruneEpoch}
 	if watermark != "" && watermark <= cutoff {
 		// Nothing in this window has been written yet. An empty watermark would
 		// let the first delta re-read from the window start, which is correct but

@@ -609,8 +609,9 @@ func codexOnlyModelSlug(model string) bool {
 	if lower == providers.CodexAutoReviewModel {
 		return true
 	}
-	// gpt-5.<x> and gpt-6.<x>.
-	if len(lower) > 7 && (strings.HasPrefix(lower, "gpt-5.") || strings.HasPrefix(lower, "gpt-6.")) {
+	// gpt-5.<x> and gpt-6.<x>. The prefix is 6 bytes, so require at least one
+	// character after it: single-digit variants like gpt-5.2 are 7 chars.
+	if len(lower) > len("gpt-5.") && (strings.HasPrefix(lower, "gpt-5.") || strings.HasPrefix(lower, "gpt-6.")) {
 		return true
 	}
 	// gpt-6-<variant>.

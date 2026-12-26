@@ -17,9 +17,11 @@ func TestCodexOnlyModelSlug(t *testing.T) {
 	}{
 		{name: "gpt-5.6 variant", model: "gpt-5.6-terra", want: true},
 		{name: "gpt-5.4 variant", model: "gpt-5.4-mini", want: true},
-		// gpt-5.5 itself is a plain OpenAI slug — upstream matches /^gpt-[56]\./
-		// only, so a bare "gpt-5.5" with no variant suffix stays off codex.
-		{name: "gpt-5.5 is not codex", model: "gpt-5.5", want: false},
+		// Single-digit variants are 7 characters: the length guard must admit
+		// them or the exact #4405 misrouting stays.
+		{name: "gpt-5.2 single digit", model: "gpt-5.2", want: true},
+		{name: "gpt-6.1 single digit", model: "gpt-6.1", want: true},
+		{name: "gpt-5.5", model: "gpt-5.5", want: true},
 		{name: "gpt-6 dotted variant", model: "gpt-6.1-sol", want: true},
 		{name: "gpt-6 dashed variant", model: "gpt-6-astra", want: true},
 		{name: "extended context variant", model: "gpt-6-sol[1m]", want: true},

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -416,7 +417,10 @@ func resetChartWindowCache() {
 // building it on a miss and advancing it from a delta otherwise. The caller
 // receives a copy: the cached buckets are mutated in place by the next poll.
 func (c *chartWindowCache) getBuckets(repo *db.Repo, now time.Time, kind string, count int) []chartBucket {
-	key := kind + ":" + dayKeyFor(now)
+	// The window length is part of the key: 7d and 30d share kind and day but
+	// hold different bucket counts, so keying on kind+day alone served the 7d
+	// slice for a 30d request.
+	key := kind + ":" + strconv.Itoa(count) + ":" + dayKeyFor(now)
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
