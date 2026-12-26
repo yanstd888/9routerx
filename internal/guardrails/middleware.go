@@ -13,11 +13,47 @@ import (
 )
 
 // maxScanBody caps how much of a request body is read for scanning. A larger
-// body is forwarded unscanned rather than buffered without bound, so a hostile
-// client cannot make the gateway hold an arbitrarily large body in memory on
-// the guardrails path — and a request that is not inspected is still delivered
-// intact.
+// body cannot be inspected without buffering it, so the tap decides by policy:
+// with a guardrail policy configured for the key it rejects the request, and
+// only with no policy at all does it forward the body unscanned (there is
+// nothing to bypass in that case).
 const maxScanBody = 8 << 20 // 8 MiB
+
+// Fail-closed responses. Each one is written only when a policy is actually
+// configured for the request: an unguarded install keeps the historical
+// pass-through behaviour.
+const (
+	guardrailTooLargeMessage    = "Request body exceeds the guardrail scan limit for a key with an active guardrail policy. Send a smaller body, or disable the policy for this key."
+	guardrailUnscannableMessage = "Request body is not scannable JSON while a guardrail policy is active for this key. Multipart and raw uploads are not supported on guarded keys."
+	guardrailUnreadableMessage  = "Request body could not be read while a guardrail policy is active for this key; the request was not forwarded."
+	guardrailUnavailableMessage = "Guardrail policy could not be resolved; the request was not forwarded."
+)
+
+// policyActive reports whether an enabled guardrail policy resolves for the
+// target, and whether the policy store could be read at all.
+func policyActive(store PolicyStore, target Target) (bool, error) {
+	guard, err := ResolveChain(store, target)
+	if err != nil {
+		return false, err
+	}
+	return guard.Enabled(), nil
+}
+
+// rejectUnscannable writes the fail-closed response for a body the tap could not
+// inspect and reports true. It reports false when no policy is configured, so
+// the caller keeps the historical forward-unscanned behaviour.
+func rejectUnscannable(w http.ResponseWriter, store PolicyStore, target Target, status int, message string) bool {
+	active, err := policyActive(store, target)
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusServiceUnavailable, guardrailUnavailableMessage)
+		return true
+	}
+	if !active {
+		return false
+	}
+	handlerutil.WriteJSONError(w, status, message)
+	return true
+}
 
 // joinReadCloser reattaches the unread remainder of a request body to the
 // prefix already consumed for a size check, while keeping the original Close.
@@ -55,26 +91,41 @@ func Inbound(store PolicyStore, audit Audit, sw Switch) func(http.Handler) http.
 				return
 			}
 
-			// A body whose declared size exceeds the cap is forwarded
-			// unscanned. The cap bounds memory; truncating instead would hand
-			// the handler a corrupt request while claiming to have inspected
-			// it.
+			// A body whose declared size exceeds the cap cannot be scanned.
+			// Forwarding it unscanned would let a guarded key bypass its
+			// policy with one large Content-Length, so a configured policy
+			// turns it into a 413 instead.
 			if r.ContentLength > maxScanBody {
+				if rejectUnscannable(w, store, target, http.StatusRequestEntityTooLarge, guardrailTooLargeMessage) {
+					return
+				}
 				next.ServeHTTP(w, r)
 				return
 			}
 
 			body, err := io.ReadAll(io.LimitReader(r.Body, maxScanBody+1))
 			if err != nil {
-				// An unreadable body is not this middleware's error to define;
-				// let the real handler reject it.
+				// An unreadable body cannot be scanned. Without a policy the
+				// real handler still owns the error; with one, fail closed.
+				if rejectUnscannable(w, store, target, http.StatusBadRequest, guardrailUnreadableMessage) {
+					return
+				}
+				next.ServeHTTP(w, r)
+				return
+			}
+			if len(body) == 0 {
+				r.Body = io.NopCloser(bytes.NewReader(body))
 				next.ServeHTTP(w, r)
 				return
 			}
 			if int64(len(body)) > maxScanBody {
 				// The length was unknown (chunked upload) and the body is over
-				// the cap: put the consumed prefix back in front of the live
-				// stream so the handler receives it byte for byte, unscanned.
+				// the cap. Without a policy, put the consumed prefix back in
+				// front of the live stream so the handler receives it byte for
+				// byte; with one, reject rather than deliver it unscanned.
+				if rejectUnscannable(w, store, target, http.StatusRequestEntityTooLarge, guardrailTooLargeMessage) {
+					return
+				}
 				r.Body = joinReadCloser{io.MultiReader(bytes.NewReader(body), r.Body), r.Body}
 				next.ServeHTTP(w, r)
 				return
@@ -84,7 +135,11 @@ func Inbound(store PolicyStore, audit Audit, sw Switch) func(http.Handler) http.
 			var payload map[string]any
 			if err := json.Unmarshal(body, &payload); err != nil {
 				// Non-JSON body (a proxy relay, a raw upload) has no text
-				// structure to walk; the handler owns it.
+				// structure to walk. Without a policy the handler owns it;
+				// with one, an uninspectable body must not be delivered.
+				if rejectUnscannable(w, store, target, http.StatusBadRequest, guardrailUnscannableMessage) {
+					return
+				}
 				r.Body = io.NopCloser(bytes.NewReader(body))
 				next.ServeHTTP(w, r)
 				return
@@ -99,7 +154,14 @@ func Inbound(store PolicyStore, audit Audit, sw Switch) func(http.Handler) http.
 			// chain runs in order (strictest action wins); off, this resolves to
 			// the single most-specific engine — the historical behaviour.
 			guard, err := ResolveChain(store, target)
-			if err != nil || !guard.Enabled() {
+			if err != nil {
+				// Fail closed: an unreadable policy store is not permission to
+				// deliver the body unscanned. 503, not 4xx: the request itself
+				// is fine.
+				handlerutil.WriteJSONError(w, http.StatusServiceUnavailable, guardrailUnavailableMessage)
+				return
+			}
+			if !guard.Enabled() {
 				r.Body = io.NopCloser(bytes.NewReader(body))
 				next.ServeHTTP(w, r)
 				return

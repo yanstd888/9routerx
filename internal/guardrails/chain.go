@@ -3,6 +3,7 @@ package guardrails
 
 import (
 	json "encoding/json/v2"
+	"log/slog"
 	"os"
 )
 
@@ -125,6 +126,10 @@ func ResolveChain(store PolicyStore, t Target) (*Chain, error) {
 		for _, p := range policies {
 			cfg, err := parsePolicyConfig(p.Config)
 			if err != nil {
+				// A malformed row must not take the gateway down, but it must
+				// not vanish either: an operator who mistyped a policy would
+				// otherwise believe it is enforced when it is skipped.
+				slog.Warn("guardrails: skipping malformed policy config", "scope", sc.Scope, "scope_id", sc.ScopeID, "error", err)
 				continue
 			}
 			if len(cfg.Detectors) == 0 && len(cfg.CustomPatterns) == 0 {

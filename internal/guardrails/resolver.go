@@ -7,6 +7,7 @@ import (
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 )
 
@@ -121,8 +122,9 @@ func Resolve(store PolicyStore, t Target) (*Engine, error) {
 		for _, p := range policies {
 			cfg, err := parsePolicyConfig(p.Config)
 			if err != nil {
-				// A malformed row must not take the whole gateway's traffic
-				// down with it; skip it and keep the last good resolution.
+				// Skipping keeps one bad row from taking traffic down, but the
+				// skip is logged: a silently ignored policy looks enforced.
+				slog.Warn("guardrails: skipping malformed policy config", "scope", sc.Scope, "scope_id", sc.ScopeID, "error", err)
 				continue
 			}
 			if len(cfg.Detectors) == 0 && len(cfg.CustomPatterns) == 0 {
