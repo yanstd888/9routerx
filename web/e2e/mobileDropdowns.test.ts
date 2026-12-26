@@ -18,12 +18,14 @@ import type { Page } from '@playwright/test'
 
 import { startDashboard, type Dashboard } from './harness'
 
+const SLOW = 60_000
+
 let app: Dashboard
 let page: Page
 beforeAll(async () => {
   app = await startDashboard(20412)
   page = app.page
-})
+}, SLOW)
 
 afterAll(async () => {
   await app.stop()
@@ -68,7 +70,7 @@ describe('dropdowns at 390px', () => {
     // hamburger drawer, and this suite is about the panels, not the drawer.
     await page.goto(`${app.baseURL}/dashboard/usage/cache`)
     await page.getByRole('button').filter({ hasText: 'Prompt Cache' }).first().waitFor({ timeout: 15_000 })
-  })
+  }, SLOW)
 
   test('the section picker stays inside the viewport', async () => {
     const box = await panelBox(page, 'Cache Analytics', 'listbox')

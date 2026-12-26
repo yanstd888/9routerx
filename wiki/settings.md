@@ -133,6 +133,7 @@ recording off entirely is the **Zero-Trace / Headless** option.
 |---|---|---|
 | Enable Observability | on / off | Master switch for request recording |
 | Observability Mode | `full`, `errors_only`, `off` | `full` records every request; `errors_only` keeps only failures for debugging; `off` records nothing |
+| Disable Payload Truncation | on / off (default off) | Store full request messages and response content in new request details; applies to new requests only and increases database size |
 | Diagnostics Retention | `1d` … `30d`, or `Unlimited` | How long diagnostic rows are kept. `1d` suits a low-memory box |
 | Max Request Records | number (min 500, step 500) | Hard cap on stored diagnostic rows |
 | Usage Ledger Retention | `Off`, `30d` … `365d` | How long the usage ledger is kept. **`Off` (keep forever) is the recommended default** — the ledger drives your budgets, so pruning it moves spend into per-key carryover |

@@ -96,7 +96,7 @@ var scopedWriteSettingKeys = map[string]bool{
 	"headroomEnabled": true, "headroomUrl": true, "headroomCodeAware": true,
 	"headroomKompress": true, "headroomTimeoutMs": true,
 	"semanticCacheEnabled": true, "semanticCacheTTL": true, "semanticCacheMaxEntries": true,
-	"enableObservability": true, "observabilityMode": true, "retentionDays": true,
+	"enableObservability": true, "observabilityMode": true, "disablePayloadTruncation": true, "retentionDays": true,
 	"maxRequestRecords": true, "usageHistoryRetentionDays": true,
 	"displayCurrency": true, "navVisibility": true, "hiddenModels": true,
 	"watermarkEnabled": true, "watermarkText": true, "watermarkStripProviders": true,
