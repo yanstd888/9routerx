@@ -537,6 +537,37 @@ func isCompatibleNodeProviderID(providerID string) bool {
 		strings.HasPrefix(providerID, "custom-embedding-")
 }
 
+// mergeConnectionPayload returns the MutateConnectionData callback used when a
+// create overwrites an existing row: the stored payload is replaced by the
+// incoming one, except that a proxy-pool binding the caller did not mention is
+// kept. The login modal never carries proxyPoolId, so a plain overwrite unbound
+// the operator's pool after every re-login; an explicit unbind goes through the
+// edit path. The callback can run again after a SQLITE_BUSY retry, so it
+// rebuilds its map from scratch instead of editing the previous attempt's.
+func mergeConnectionPayload(dataStr string, hasProxyPoolField bool) func(map[string]any) error {
+	return func(fields map[string]any) error {
+		next := make(map[string]any)
+		if err := json.Unmarshal([]byte(dataStr), &next); err != nil {
+			return fmt.Errorf("decode connection data: %w", err)
+		}
+		if !hasProxyPoolField {
+			if prevPool, _ := fields["proxyPoolId"].(string); strings.TrimSpace(prevPool) != "" {
+				next["proxyPoolId"] = prevPool
+				if prevPSD, ok := fields["providerSpecificData"].(map[string]any); ok {
+					if prevPSDPool, _ := prevPSD["proxyPoolId"].(string); strings.TrimSpace(prevPSDPool) != "" {
+						mergeMapField(next, "providerSpecificData", map[string]any{"proxyPoolId": prevPSDPool})
+					}
+				}
+			}
+		}
+		clear(fields)
+		for key, value := range next {
+			fields[key] = value
+		}
+		return nil
+	}
+}
+
 // HandleCreateConnection handles POST /api/connections.
 // Builds the connection data payload (apiKey + providerSpecificData +
 // testStatus + proxyPoolId) and inserts the row with an explicit priority.
@@ -680,46 +711,6 @@ func (h *DashboardHandler) HandleCreateConnection(w http.ResponseWriter, r *http
 		return
 	}
 
-	// preserveUnmentionedProxyPool keeps a stored proxy-pool binding when the
-	// incoming payload does not mention one. A re-login (re-OAuth, re-key) posts
-	// the connection's identity and a fresh credential, but the login modal
-	// never carries proxyPoolId — so the overwrite below used to write a data
-	// blob without it and the operator's configured pool came back as "none"
-	// after every login. An explicit unbind (proxyPoolId: null on the edit path)
-	// goes through HandleUpdateConnection, not here, so omission on a create
-	// means "leave it as it was".
-	preserveUnmentionedProxyPool := func(existingData string) string {
-		if hasProxyPoolField {
-			return dataStr
-		}
-		var prev map[string]any
-		if existingData == "" || json.Unmarshal([]byte(existingData), &prev) != nil {
-			return dataStr
-		}
-		prevPool, _ := prev["proxyPoolId"].(string)
-		if strings.TrimSpace(prevPool) == "" {
-			return dataStr
-		}
-		var merged map[string]any
-		if json.Unmarshal([]byte(dataStr), &merged) != nil || merged == nil {
-			return dataStr
-		}
-		if _, has := merged["proxyPoolId"]; has {
-			return dataStr
-		}
-		merged["proxyPoolId"] = prevPool
-		if psd, ok := prev["providerSpecificData"].(map[string]any); ok {
-			prevPSDPool, _ := psd["proxyPoolId"].(string)
-			if strings.TrimSpace(prevPSDPool) != "" {
-				mergeMapField(merged, "providerSpecificData", map[string]any{"proxyPoolId": prevPSDPool})
-			}
-		}
-		if encoded, err := json.Marshal(merged); err == nil {
-			return string(encoded)
-		}
-		return dataStr
-	}
-
 	// A create that reuses a name that is already in use used to replace the
 	// stored key without a word: a script naming rows "Key 1", "Key 2", … kept
 	// the existing pool entries and handed back a success. A caller that means
@@ -746,7 +737,10 @@ func (h *DashboardHandler) HandleCreateConnection(w http.ResponseWriter, r *http
 			// Overwriting rewrites the row in place, keeping its id and its
 			// place in the rotation; adding a second row with the same name would
 			// leave the account picker with two candidates it cannot tell apart.
-			if err := h.Repo.ReplaceProviderConnectionPayload(existing.ID, name, preserveUnmentionedProxyPool(existing.Data)); err != nil {
+			// The merge runs against the row as stored inside one transaction:
+			// the pool binding read from a snapshot taken earlier could
+			// otherwise carry a stale payload over a concurrent token refresh.
+			if err := h.Repo.MutateConnectionData(existing.ID, mergeConnectionPayload(dataStr, hasProxyPoolField)); err != nil {
 				handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
@@ -790,7 +784,7 @@ func (h *DashboardHandler) HandleCreateConnection(w http.ResponseWriter, r *http
 				handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
-			if err := h.Repo.ReplaceProviderConnectionPayload(dup.ID, connectionDisplayName(dup), preserveUnmentionedProxyPool(dup.Data)); err != nil {
+			if err := h.Repo.MutateConnectionData(dup.ID, mergeConnectionPayload(dataStr, hasProxyPoolField)); err != nil {
 				handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 				return
 			}

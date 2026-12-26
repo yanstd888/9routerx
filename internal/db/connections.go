@@ -187,11 +187,11 @@ func (r *Repo) UpsertProviderConnectionFull(id, provider, authType, name string,
 	return nil
 }
 
-// mutateConnectionAttempts bounds the retry loop in MutateConnectionData. A
+// mutateAttempts bounds the retry loop in MutateConnectionData and MutateKV. A
 // transaction that read before another writer committed cannot upgrade to a
 // write and gets SQLITE_BUSY immediately (the busy handler cannot help), so
 // retrying the whole transaction is the only driver-agnostic fix.
-const mutateConnectionAttempts = 5
+const mutateAttempts = 5
 
 // MutateConnectionData applies mutate to a connection's data payload in one
 // transaction. The callback sees the opened payload (sealed credentials
@@ -204,7 +204,7 @@ const mutateConnectionAttempts = 5
 // idempotent; it must not have side effects outside the map it edits.
 func (r *Repo) MutateConnectionData(id string, mutate func(fields map[string]any) error) error {
 	var err error
-	for attempt := 1; attempt <= mutateConnectionAttempts; attempt++ {
+	for attempt := 1; attempt <= mutateAttempts; attempt++ {
 		err = r.mutateConnectionDataOnce(id, mutate)
 		if err == nil || !isSQLiteBusy(err) {
 			return err
