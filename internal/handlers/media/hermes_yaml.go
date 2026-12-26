@@ -193,10 +193,10 @@ func parseHermesAuxRoles(yaml string) map[string]hermesAuxRole {
 // the block we just wrote.
 func upsertModelBlock(yaml, block string) string {
 	if modelBlockRE.MatchString(yaml) {
-		return modelBlockRE.ReplaceAllString(yaml, block)
+		return modelBlockRE.ReplaceAllLiteralString(yaml, block)
 	}
 	if modelScalarRE.MatchString(yaml) {
-		return modelScalarRE.ReplaceAllString(yaml, block)
+		return modelScalarRE.ReplaceAllLiteralString(yaml, block)
 	}
 	if yaml == "" {
 		return block
@@ -206,7 +206,7 @@ func upsertModelBlock(yaml, block string) string {
 
 func upsertDelegationBlock(yaml, block string) string {
 	if delegationBlockRE.MatchString(yaml) {
-		return delegationBlockRE.ReplaceAllString(yaml, block)
+		return delegationBlockRE.ReplaceAllLiteralString(yaml, block)
 	}
 	if yaml == "" || strings.HasSuffix(yaml, "\n") {
 		return yaml + block
@@ -215,7 +215,7 @@ func upsertDelegationBlock(yaml, block string) string {
 }
 
 func removeDelegationBlock(yaml string) string {
-	return delegationBlockRE.ReplaceAllString(yaml, "")
+	return delegationBlockRE.ReplaceAllLiteralString(yaml, "")
 }
 
 // auxRoleRE builds the matcher for one role key inside the auxiliary body.
@@ -237,11 +237,11 @@ func upsertHermesAuxRole(yaml, role, roleBlock string) string {
 	}
 	body := m[1]
 	if re.MatchString(body) {
-		body = re.ReplaceAllString(body, roleBlock)
+		body = re.ReplaceAllLiteralString(body, roleBlock)
 	} else {
 		body += roleBlock
 	}
-	return auxBlockRE.ReplaceAllString(yaml, "auxiliary:\n"+body)
+	return auxBlockRE.ReplaceAllLiteralString(yaml, "auxiliary:\n"+body)
 }
 
 // removeHermesAuxRole drops one role from "auxiliary:", and drops the whole
@@ -251,20 +251,20 @@ func removeHermesAuxRole(yaml, role string) string {
 	if m == nil {
 		return yaml
 	}
-	body := auxRoleRE(role).ReplaceAllString(m[1], "")
+	body := auxRoleRE(role).ReplaceAllLiteralString(m[1], "")
 	if strings.TrimSpace(body) == "" {
-		return auxBlockRE.ReplaceAllString(yaml, "")
+		return auxBlockRE.ReplaceAllLiteralString(yaml, "")
 	}
-	return auxBlockRE.ReplaceAllString(yaml, "auxiliary:\n"+body)
+	return auxBlockRE.ReplaceAllLiteralString(yaml, "auxiliary:\n"+body)
 }
 
 // removeModelBlock removes either the mapping block or the scalar sentinel.
 func removeModelBlock(yaml string) string {
 	out := yaml
 	if modelBlockRE.MatchString(out) {
-		out = modelBlockRE.ReplaceAllString(out, "")
+		out = modelBlockRE.ReplaceAllLiteralString(out, "")
 	} else if modelScalarRE.MatchString(out) {
-		out = modelScalarRE.ReplaceAllString(out, "")
+		out = modelScalarRE.ReplaceAllLiteralString(out, "")
 	}
 	return strings.TrimLeft(out, "\n")
 }
@@ -274,7 +274,7 @@ func upsertEnvVar(envText, key, value string) string {
 	re := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `=.*$`)
 	line := key + "=" + value
 	if re.MatchString(envText) {
-		return re.ReplaceAllString(envText, line)
+		return re.ReplaceAllLiteralString(envText, line)
 	}
 	if envText != "" && !strings.HasSuffix(envText, "\n") {
 		return envText + "\n" + line + "\n"
