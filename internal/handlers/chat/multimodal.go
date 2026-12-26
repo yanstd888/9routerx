@@ -3,6 +3,7 @@ package chat
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	json "github.com/yanstd888/9routerx/internal/fastjson"
 	"github.com/yanstd888/9routerx/internal/middleware"
@@ -230,7 +231,7 @@ func rewriteMultipartFormField(body []byte, contentType, key, value string) ([]b
 		}
 		for {
 			part, err := mr.NextPart()
-			if err == io.EOF {
+			if errors.Is(err, io.EOF) {
 				break
 			}
 			if err != nil {
