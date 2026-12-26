@@ -197,6 +197,50 @@ func TestBillingAttributionHistory(t *testing.T) {
 	}
 }
 
+// TestBillingTeamIDsForKeys proves the batch read returns each key's current
+// team, omits unknown keys, and spans the 500-key chunk boundary identically
+// to a single query.
+func TestBillingTeamIDsForKeys(t *testing.T) {
+	repo := openEphemeralSchemaDB(t)
+	createTeamRow(t, repo, "alpha", "Alpha", 0, "")
+	createTeamRow(t, repo, "beta", "Beta", 0, "")
+
+	const n = 501 // one past the chunk size
+	ids := make([]string, n)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("key-%03d", i)
+		if _, err := repo.RawDB().Exec(
+			`INSERT INTO apiKeys (id, key, createdAt) VALUES (?, ?, '2026-11-01T00:00:00Z')`,
+			ids[i], "sk-"+ids[i],
+		); err != nil {
+			t.Fatalf("seed api key %s: %v", ids[i], err)
+		}
+	}
+	if err := repo.SetApiKeyBillingTeam(ids[0], "alpha"); err != nil {
+		t.Fatalf("assign alpha: %v", err)
+	}
+	if err := repo.SetApiKeyBillingTeam(ids[n-1], "beta"); err != nil {
+		t.Fatalf("assign beta: %v", err)
+	}
+
+	got := repo.BillingTeamIDsForKeys(append(ids, "no-such-key"))
+	if len(got) != n {
+		t.Fatalf("BillingTeamIDsForKeys size = %d, want %d (unknown key omitted)", len(got), n)
+	}
+	if got[ids[0]] != "alpha" || got[ids[n-1]] != "beta" {
+		t.Errorf("attribution = %s=%q, %s=%q; want alpha and beta", ids[0], got[ids[0]], ids[n-1], got[ids[n-1]])
+	}
+	if got[ids[1]] != "" {
+		t.Errorf("unassigned key %s = %q, want empty", ids[1], got[ids[1]])
+	}
+	if _, ok := got["no-such-key"]; ok {
+		t.Errorf("unknown key present in result")
+	}
+	if empty := repo.BillingTeamIDsForKeys(nil); len(empty) != 0 {
+		t.Errorf("nil input = %v, want empty map", empty)
+	}
+}
+
 // TestTeamUsageAttributionFollowsTheKey is the bitemporal contract end to
 // end: a key moves from team A to team B, and the report for the window
 // covering the team-A period still shows team A's usage, because the ledger

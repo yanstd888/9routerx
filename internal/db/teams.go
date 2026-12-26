@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/google/uuid"
@@ -288,6 +289,24 @@ func (r *Repo) BillingTeamIDsForKeys(keyIDs []string) map[string]string {
 	if r == nil || r.db == nil || len(keyIDs) == 0 {
 		return map[string]string{}
 	}
+	out := make(map[string]string, len(keyIDs))
+	// Chunk the IN list to stay well under SQLite's bound-variable limit; the
+	// result is identical to one query over the whole slice.
+	const chunkSize = 500
+	for start := 0; start < len(keyIDs); start += chunkSize {
+		end := min(start+chunkSize, len(keyIDs))
+		chunk, err := r.billingTeamIDsForKeysChunk(keyIDs[start:end])
+		if err != nil {
+			return map[string]string{}
+		}
+		maps.Copy(out, chunk)
+	}
+	return out
+}
+
+// billingTeamIDsForKeysChunk runs one bounded IN query. Missing keys are
+// absent from the result; unassigned keys map to the empty string.
+func (r *Repo) billingTeamIDsForKeysChunk(keyIDs []string) (map[string]string, error) {
 	args := make([]any, len(keyIDs))
 	for i, id := range keyIDs {
 		args[i] = id
@@ -297,7 +316,7 @@ func (r *Repo) BillingTeamIDsForKeys(keyIDs []string) map[string]string {
 		query, args...,
 	)
 	if err != nil {
-		return map[string]string{}
+		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 
@@ -309,5 +328,8 @@ func (r *Repo) BillingTeamIDsForKeys(keyIDs []string) map[string]string {
 		}
 		out[id] = teamID
 	}
-	return out
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
