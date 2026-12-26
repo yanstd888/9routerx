@@ -64,10 +64,34 @@ const (
 // stream body gives cannot-unmarshal-object-into-Go-struct-field (502).
 // Response shape mirrors the other relays: relay headers stripped, status/body
 // passed through.
-const netlifyRelayCode = `exports.handler = async (event) => {
+const netlifyRelayCode = `const RELAY_SECRET = "__9R_RELAY_SECRET__";
+const ALLOWED_HOSTS = __9R_RELAY_ALLOWED_HOSTS__;
+
+function hostOf(target) {
+  try {
+    return new URL(target).host.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+function isAllowedHost(host) {
+  if (ALLOWED_HOSTS.length === 0) return true;
+  return ALLOWED_HOSTS.some((allowed) => host === allowed || host.endsWith("." + allowed));
+}
+
+exports.handler = async (event) => {
   const headers = {};
   for (const [k, v] of Object.entries(event.headers || {})) {
     headers[k.toLowerCase()] = v;
+  }
+
+  if (headers["x-relay-secret"] !== RELAY_SECRET) {
+    return {
+      statusCode: 401,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ error: "Unauthorized relay request" }),
+    };
   }
 
   const target = headers["x-relay-target"];
@@ -81,11 +105,27 @@ const netlifyRelayCode = `exports.handler = async (event) => {
     };
   }
 
+  const targetHost = hostOf(target);
+  if (!targetHost) {
+    return {
+      statusCode: 400,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ error: "Invalid x-relay-target header" }),
+    };
+  }
+  if (!isAllowedHost(targetHost)) {
+    return {
+      statusCode: 403,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ error: "Target host is not allowed by this relay" }),
+    };
+  }
+
   const targetUrl = target.replace(/\/$/, "") + relayPath;
   const forwardHeaders = { ...event.headers };
   for (const k of Object.keys(forwardHeaders)) {
     const lower = k.toLowerCase();
-    if (lower === "x-relay-target" || lower === "x-relay-path" || lower === "host") {
+    if (lower === "x-relay-target" || lower === "x-relay-path" || lower === "x-relay-secret" || lower === "host") {
       delete forwardHeaders[k];
     }
   }
@@ -231,8 +271,9 @@ func buildStoredZip(files []netlifyZipEntry) []byte {
 
 // buildRelayFunctionZip returns the single-file zip Netlify expects for a
 // `runtime=js` function upload, together with the SHA256 it must announce.
-func buildRelayFunctionZip() ([]byte, string) {
-	zip := buildStoredZip([]netlifyZipEntry{{name: netlifyFunctionName + ".js", data: []byte(netlifyRelayCode)}})
+// The shared secret and host allowlist are baked into the deployed function.
+func buildRelayFunctionZip(secret string, allowedHosts []string) ([]byte, string) {
+	zip := buildStoredZip([]netlifyZipEntry{{name: netlifyFunctionName + ".js", data: []byte(relayScript(netlifyRelayCode, secret, allowedHosts))}})
 	sum := sha256.Sum256(zip)
 	return zip, hex.EncodeToString(sum[:])
 }
@@ -480,13 +521,13 @@ func uploadNetlifyDeployAssets(ctx context.Context, client *http.Client, token s
 
 // netlifyDeployRelay runs the whole digest-deploy flow and returns the relay
 // URL the gateway must call.
-func netlifyDeployRelay(ctx context.Context, client *http.Client, token, siteName string) (string, error) {
+func netlifyDeployRelay(ctx context.Context, client *http.Client, token, siteName, secret string, allowedHosts []string) (string, error) {
 	siteID, siteURL, err := createNetlifySite(ctx, client, token, siteName)
 	if err != nil {
 		return "", err
 	}
 
-	relayZip, relaySHA := buildRelayFunctionZip()
+	relayZip, relaySHA := buildRelayFunctionZip(secret, allowedHosts)
 	indexContent, indexSHA := buildIndexFile()
 
 	deploy, err := createNetlifyDeploy(ctx, client, token, siteID, indexSHA, relaySHA)

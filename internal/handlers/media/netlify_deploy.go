@@ -29,9 +29,10 @@ func (h *MediaHandler) HandleNetlifyDeploy(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var reqBody struct {
-		NetlifyToken string `json:"netlifyToken"`
-		SiteName     string `json:"siteName"`
-		ProjectName  string `json:"projectName"`
+		NetlifyToken string   `json:"netlifyToken"`
+		SiteName     string   `json:"siteName"`
+		ProjectName  string   `json:"projectName"`
+		AllowedHosts []string `json:"allowedHosts"`
 	}
 	if err := json.Unmarshal(body, &reqBody); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid JSON body")
@@ -49,15 +50,20 @@ func (h *MediaHandler) HandleNetlifyDeploy(w http.ResponseWriter, r *http.Reques
 		rawName = reqBody.SiteName
 	}
 	siteName := sanitizeNetlifySiteName(rawName)
+	secret, err := newRelaySecret()
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to generate relay secret")
+		return
+	}
 
-	deployURL, err := netlifyDeployRelay(r.Context(), h.Client, token, siteName)
+	deployURL, err := netlifyDeployRelay(r.Context(), h.Client, token, siteName, secret, reqBody.AllowedHosts)
 	if err != nil {
 		handlerutil.WriteJSONError(w, netlifyErrorStatus(err), netlifyErrorMessage(err))
 		return
 	}
 
 	pool, err := h.Repo.InsertProxyPool(db.ProxyPoolData{
-		Name: siteName, ProxyURL: deployURL, NoProxy: "", Type: "netlify", StrictProxy: false,
+		Name: siteName, ProxyURL: deployURL, NoProxy: "", Type: "netlify", StrictProxy: false, RelaySecret: secret,
 	})
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())

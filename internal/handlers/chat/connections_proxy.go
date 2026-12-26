@@ -138,7 +138,7 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) (*http.Cl
 				return nil, fmt.Errorf("proxy pool %q is assigned but carries no url", connData.ProxyPoolID)
 			}
 			logProxyOnce(connData.ProxyPoolID, proxyURLStr, proxyType)
-			return h.relayClient(proxyURLStr), nil
+			return h.relayClient(proxyURLStr, pool.RelaySecret), nil
 		}
 
 		// Every pool-backed binding gets the failover client — including a
@@ -161,7 +161,9 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) (*http.Cl
 		proxyURL := connData.ConnectionProxyURL
 		if connData.ProviderSpecificData != nil {
 			if u, ok := connData.ProviderSpecificData["vercelRelayUrl"].(string); ok && strings.TrimSpace(u) != "" {
-				return h.relayClient(strings.TrimSpace(u)), nil
+				// A legacy per-connection relay URL carries no deployed secret:
+				// it predates the gate, so the relay accepts it as before.
+				return h.relayClient(strings.TrimSpace(u), ""), nil
 			}
 			if en, ok := connData.ProviderSpecificData["connectionProxyEnabled"].(bool); ok {
 				proxyEnabled = en
@@ -267,11 +269,13 @@ func (h *ChatHandler) getClientForConnection(connData *ConnectionData) (*http.Cl
 // relayClient is the client a relay pool hands out: the connection's own client
 // with an edge relay wrapped around its transport.
 //
-// Clients are cached per relay URL for the same reason the CONNECT ones are —
-// each pins a transport and its idle sockets — and the cache is the same map,
-// namespaced so a relay and an HTTP proxy on one URL cannot share an entry.
-func (h *ChatHandler) relayClient(relayURL string) *http.Client {
-	cacheKey := relayCachePrefix + relayURL
+// Clients are cached per relay URL and secret for the same reason the CONNECT
+// ones are — each pins a transport and its idle sockets — and the cache is the
+// same map, namespaced so a relay and an HTTP proxy on one URL cannot share an
+// entry. The secret is part of the key so redeploying a pool with a new secret
+// never reuses a client that carries the old one.
+func (h *ChatHandler) relayClient(relayURL, secret string) *http.Client {
+	cacheKey := relayCachePrefix + relayURL + "\x00" + secret
 	proxyClientsMu.RLock()
 	client, ok := proxyClients[cacheKey]
 	proxyClientsMu.RUnlock()
@@ -296,7 +300,7 @@ func (h *ChatHandler) relayClient(relayURL string) *http.Client {
 		}
 	}
 	clone := *base
-	clone.Transport = internalproxy.RelayTransport(relayURL, base.Transport)
+	clone.Transport = internalproxy.RelayTransportWithSecret(relayURL, secret, base.Transport)
 	proxyClients[cacheKey] = &clone
 	return &clone
 }

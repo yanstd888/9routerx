@@ -145,7 +145,7 @@ func TestNetlifyRelayBundleRejectsMissingTargetHeader(t *testing.T) {
 // exact bundle bytes. A malformed header would make Netlify answer 400 on the
 // function upload, which is indistinguishable from a bad token at the UI.
 func TestBuildRelayFunctionZipIsAReadableZip(t *testing.T) {
-	zipBytes, sha := buildRelayFunctionZip()
+	zipBytes, sha := buildRelayFunctionZip("test-relay-secret", nil)
 
 	want := sha256.Sum256(zipBytes)
 	if sha != hex.EncodeToString(want[:]) {
@@ -175,7 +175,7 @@ func TestBuildRelayFunctionZipIsAReadableZip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read bundle entry: %v", err)
 	}
-	if string(got) != netlifyRelayCode {
+	if string(got) != relayScript(netlifyRelayCode, "test-relay-secret", nil) {
 		t.Error("extracted bundle differs from the relay code that gets deployed")
 	}
 }
@@ -265,7 +265,7 @@ func TestNetlifyDeployRelayRoundTrip(t *testing.T) {
 	f := newNetlifyFake(t)
 	useNetlifyFake(t, f)
 
-	_, relaySHA := buildRelayFunctionZip()
+	_, relaySHA := buildRelayFunctionZip("test-relay-secret", nil)
 	_, indexSHA := buildIndexFile()
 
 	f.routes["POST /api/v1/sites"] = func(w http.ResponseWriter, body []byte) {
@@ -316,7 +316,7 @@ func TestNetlifyDeployRelayRoundTrip(t *testing.T) {
 		writeJSON(w, http.StatusOK, map[string]any{"id": "deploy_1", "state": "ready"})
 	}
 
-	got, err := netlifyDeployRelay(t.Context(), fakeHandlerClient(), "nfp_test", "netlify-relay")
+	got, err := netlifyDeployRelay(t.Context(), fakeHandlerClient(), "nfp_test", "netlify-relay", "test-relay-secret", nil)
 	if err != nil {
 		t.Fatalf("netlifyDeployRelay: %v", err)
 	}
@@ -369,7 +369,7 @@ func TestNetlifyDeployRelaySkipsAssetsNetlifyAlreadyHas(t *testing.T) {
 		writeJSON(w, http.StatusOK, map[string]any{"state": "ready"})
 	}
 
-	if _, err := netlifyDeployRelay(t.Context(), fakeHandlerClient(), "nfp_test", "a"); err != nil {
+	if _, err := netlifyDeployRelay(t.Context(), fakeHandlerClient(), "nfp_test", "a", "test-relay-secret", nil); err != nil {
 		t.Fatalf("netlifyDeployRelay: %v", err)
 	}
 	for _, c := range f.calls {
@@ -403,7 +403,7 @@ func TestNetlifyDeployRelayPollsUntilReady(t *testing.T) {
 		writeJSON(w, http.StatusOK, map[string]any{"state": "ready"})
 	}
 
-	if _, err := netlifyDeployRelay(t.Context(), fakeHandlerClient(), "nfp_test", "a"); err != nil {
+	if _, err := netlifyDeployRelay(t.Context(), fakeHandlerClient(), "nfp_test", "a", "test-relay-secret", nil); err != nil {
 		t.Fatalf("netlifyDeployRelay: %v", err)
 	}
 	if polls < 3 {
@@ -428,7 +428,7 @@ func TestNetlifyDeployRelaySurfacesFailedDeploy(t *testing.T) {
 		writeJSON(w, http.StatusOK, map[string]any{"state": "error", "error_message": "Function build failed"})
 	}
 
-	_, err := netlifyDeployRelay(t.Context(), fakeHandlerClient(), "nfp_test", "a")
+	_, err := netlifyDeployRelay(t.Context(), fakeHandlerClient(), "nfp_test", "a", "test-relay-secret", nil)
 	if err == nil {
 		t.Fatal("a deploy in state error must fail, not return a relay URL")
 	}
@@ -454,7 +454,7 @@ func TestNetlifyDeployRelayTimesOut(t *testing.T) {
 		writeJSON(w, http.StatusOK, map[string]any{"state": "uploading"})
 	}
 
-	_, err := netlifyDeployRelay(t.Context(), fakeHandlerClient(), "nfp_test", "a")
+	_, err := netlifyDeployRelay(t.Context(), fakeHandlerClient(), "nfp_test", "a", "test-relay-secret", nil)
 	if err == nil || !strings.Contains(err.Error(), "timed out") {
 		t.Errorf("error = %v, want a deploy timeout", err)
 	}
@@ -472,7 +472,7 @@ func TestNetlifyDeployRelayMapsTakenSiteName(t *testing.T) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"message": "name taken"})
 	}
 
-	_, err := netlifyDeployRelay(t.Context(), fakeHandlerClient(), "nfp_test", "taken")
+	_, err := netlifyDeployRelay(t.Context(), fakeHandlerClient(), "nfp_test", "taken", "test-relay-secret", nil)
 	var apiErr *netlifyError
 	if !errors.As(err, &apiErr) {
 		t.Fatalf("error = %v, want a netlifyError carrying the upstream status", err)
@@ -496,7 +496,7 @@ func TestNetlifyDeployRelayPropagatesUpstreamStatusAndMessage(t *testing.T) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"message": "Access Denied"})
 	}
 
-	_, err := netlifyDeployRelay(t.Context(), fakeHandlerClient(), "nfp_test", "taken")
+	_, err := netlifyDeployRelay(t.Context(), fakeHandlerClient(), "nfp_test", "taken", "test-relay-secret", nil)
 	var apiErr *netlifyError
 	if !errors.As(err, &apiErr) {
 		t.Fatalf("error = %v, want a netlifyError", err)
@@ -517,7 +517,7 @@ func TestNetlifyDeployRelayReportsMissingSiteURL(t *testing.T) {
 		writeJSON(w, http.StatusCreated, map[string]any{"id": "s1"})
 	}
 
-	_, err := netlifyDeployRelay(t.Context(), fakeHandlerClient(), "nfp_test", "a")
+	_, err := netlifyDeployRelay(t.Context(), fakeHandlerClient(), "nfp_test", "a", "test-relay-secret", nil)
 	var apiErr *netlifyError
 	if !errors.As(err, &apiErr) {
 		t.Fatalf("error = %v, want a netlifyError", err)
@@ -539,7 +539,7 @@ func TestNetlifyDeployRelaySurfacesUploadFailure(t *testing.T) {
 		writeJSON(w, http.StatusCreated, map[string]any{"id": "s1", "ssl_url": "https://a.netlify.app"})
 	}
 	f.routes["POST /api/v1/sites/s1/deploys"] = func(w http.ResponseWriter, _ []byte) {
-		_, relaySHA := buildRelayFunctionZip()
+		_, relaySHA := buildRelayFunctionZip("test-relay-secret", nil)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"id":                 "d1",
 			"required":           []string{},
@@ -550,7 +550,7 @@ func TestNetlifyDeployRelaySurfacesUploadFailure(t *testing.T) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"message": "Function zip is invalid"})
 	}
 
-	_, err := netlifyDeployRelay(t.Context(), fakeHandlerClient(), "nfp_test", "a")
+	_, err := netlifyDeployRelay(t.Context(), fakeHandlerClient(), "nfp_test", "a", "test-relay-secret", nil)
 	var apiErr *netlifyError
 	if !errors.As(err, &apiErr) {
 		t.Fatalf("error = %v, want a netlifyError", err)
@@ -616,7 +616,7 @@ func TestHandleNetlifyDeployCreatesPool(t *testing.T) {
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{"id": "site_1", "ssl_url": "https://relay-x.netlify.app/"})
 	}
-	_, relaySHA := buildRelayFunctionZip()
+	_, relaySHA := buildRelayFunctionZip("test-relay-secret", nil)
 	_, indexSHA := buildIndexFile()
 	f.routes["POST /api/v1/sites/site_1/deploys"] = func(w http.ResponseWriter, _ []byte) {
 		writeJSON(w, http.StatusOK, map[string]any{

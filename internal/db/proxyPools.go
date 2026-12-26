@@ -29,6 +29,10 @@ type ProxyPool struct {
 	Type        string   `json:"type"`     // "http", "vercel", "cloudflare", "deno", "netlify"
 	NoProxy     string   `json:"noProxy"`
 	StrictProxy bool     `json:"strictProxy"`
+	// RelaySecret is data.relaySecret: the shared secret a deployed edge relay
+	// requires on every request. Empty for pools deployed before the gate
+	// existed (and for non-relay pools).
+	RelaySecret string `json:"-"`
 	// TestStatus is the proxyPools.testStatus column: "failed" marks a pool
 	// whose last probe failed. Rotation never picks a failed pool (a dead
 	// member must be replaced by the healthy ones, not retried forever).
@@ -206,6 +210,7 @@ func (r *Repo) GetProxyPool(poolID string) (*ProxyPool, error) {
 		pool.Type = "http"
 	}
 	pool.NoProxy = handlerutil.GetString(raw, "noProxy")
+	pool.RelaySecret = handlerutil.GetString(raw, "relaySecret")
 	if sp, ok := raw["strictProxy"].(bool); ok {
 		pool.StrictProxy = sp
 	}
@@ -314,6 +319,10 @@ type ProxyPoolData struct {
 	StrictProxy  bool    `json:"strictProxy"`
 	LastTestedAt *string `json:"lastTestedAt"`
 	LastError    *string `json:"lastError"`
+	// RelaySecret is the shared secret baked into a deployed edge relay. It is
+	// last and omitempty so pools written before it existed stay byte
+	// identical (the Next.js dashboard shares this column).
+	RelaySecret string `json:"relaySecret,omitempty"`
 }
 
 // InsertProxyPool inserts a new proxy pool row and returns the pool object in

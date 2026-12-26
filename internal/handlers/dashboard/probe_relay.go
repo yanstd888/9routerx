@@ -42,7 +42,7 @@ func splitRelayTarget(rawURL string) (probeRelayTarget, bool) {
 // twice over: it can pass while production traffic through the relay fails, and
 // it can fail while the relay path is healthy — and it publishes the operator's
 // egress IP on the very request they ran to confirm a proxy was in place.
-func newProbeRelayClient(relayURL, upstreamURL string) *http.Client {
+func newProbeRelayClient(relayURL, upstreamURL, secret string) *http.Client {
 	relay, err := url.Parse(strings.TrimSpace(relayURL))
 	if err != nil || relay.Host == "" {
 		return nil
@@ -59,6 +59,7 @@ func newProbeRelayClient(relayURL, upstreamURL string) *http.Client {
 			base:   constants.DefaultHTTPTransportConfig.NewTransport(),
 			relay:  relay,
 			target: target,
+			secret: secret,
 		},
 	}
 }
@@ -70,6 +71,7 @@ type probeRelayRoundTripper struct {
 	base   http.RoundTripper
 	relay  *url.URL
 	target probeRelayTarget
+	secret string
 }
 
 func (t *probeRelayRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -89,5 +91,8 @@ func (t *probeRelayRoundTripper) RoundTrip(req *http.Request) (*http.Response, e
 	relayed.RequestURI = ""
 	relayed.Header.Set("x-relay-target", t.target.origin)
 	relayed.Header.Set("x-relay-path", t.target.path)
+	if t.secret != "" {
+		relayed.Header.Set("x-relay-secret", t.secret)
+	}
 	return base.RoundTrip(relayed)
 }

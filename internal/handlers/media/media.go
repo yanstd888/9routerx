@@ -481,20 +481,25 @@ func (h *MediaHandler) forwardSystemoneRequest(w http.ResponseWriter, r *http.Re
 	resp, err := client.Do(req)
 	if err != nil && r.Context().Err() == nil {
 		// Transport-level failure only (proxy block, DNS, reset): retry once
-		// direct before failing. A real upstream status (e.g. 403 account
+		// direct before failing, but never around an assigned proxy (see
+		// directReplayError). A real upstream status (e.g. 403 account
 		// verification) must surface — retrying direct against the same
 		// target would mask it. A canceled request is neither: the caller is
 		// gone, so the retry would make a fresh connection for nobody.
-		directReq, err2 := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(finalBody))
-		if err2 == nil {
-			directReq.Header = req.Header.Clone()
-			resp2, err3 := directHTTPClient.Do(directReq)
-			if err3 == nil {
-				if resp != nil {
-					_ = resp.Body.Close()
+		if refusal := directReplayError(client, req, err); refusal != nil {
+			err = refusal
+		} else {
+			directReq, err2 := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(finalBody))
+			if err2 == nil {
+				directReq.Header = req.Header.Clone()
+				resp2, err3 := directHTTPClient.Do(directReq)
+				if err3 == nil {
+					if resp != nil {
+						_ = resp.Body.Close()
+					}
+					resp = resp2
+					err = nil
 				}
-				resp = resp2
-				err = nil
 			}
 		}
 	}
@@ -1193,7 +1198,13 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 				continue
 			}
 			for k, v := range r.Header {
+				if !forwardableUpstreamHeader(k) {
+					continue
+				}
 				req.Header[k] = v
+			}
+			for k, v := range providerCfg.StaticHeaders {
+				req.Header.Set(k, v)
 			}
 			handlerutil.SetAuthHeader(req, apiKey, providerCfg.AuthHeader, providerCfg.AuthScheme)
 			client, clientErr := h.ChatH.GetClientForConnection(connData)
@@ -1604,6 +1615,9 @@ func (h *MediaHandler) forwardMediaRequest(w http.ResponseWriter, r *http.Reques
 	}
 
 	for k, v := range r.Header {
+		if !forwardableUpstreamHeader(k) {
+			continue
+		}
 		req.Header[k] = v
 	}
 	req.Header.Del("Host")

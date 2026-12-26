@@ -269,18 +269,24 @@ func (h *MediaHandler) tryAntigravitySearchConn(w http.ResponseWriter, r *http.R
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		// Transport-level failure (proxy block, DNS, reset): retry once direct
-		// before giving up on this account. Never retry on a real upstream
+		// only when no proxy was assigned. Never retry on a real upstream
 		// status — the direct client hits the same mock/sandbox and would
 		// mask the true error (e.g. 403 VALIDATION_REQUIRED became 200).
-		directReq, err2 := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(searchBytes))
-		if err2 == nil {
-			directReq.Header = httpReq.Header.Clone()
-			if resp2, err3 := directHTTPClient.Do(directReq); err3 == nil {
-				if resp != nil {
-					_ = resp.Body.Close()
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		if r.Context().Err() == nil {
+			if refusal := directReplayError(client, httpReq, err); refusal != nil {
+				err = refusal
+			} else {
+				directReq, err2 := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(searchBytes))
+				if err2 == nil {
+					directReq.Header = httpReq.Header.Clone()
+					if resp2, err3 := directHTTPClient.Do(directReq); err3 == nil {
+						resp = resp2
+						err = nil
+					}
 				}
-				resp = resp2
-				err = nil
 			}
 		}
 	}

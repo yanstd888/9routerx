@@ -29,6 +29,12 @@ func proxiesViaAssignment(client *http.Client) bool {
 	return transportProxyIsAssigned(client.Transport)
 }
 
+// ProxiesViaAssignment reports whether client routes through a proxy the
+// operator deliberately assigned rather than one inherited from the
+// environment. Exported for callers outside this package that decide whether a
+// failed proxied request may be retried direct.
+func ProxiesViaAssignment(client *http.Client) bool { return proxiesViaAssignment(client) }
+
 func transportProxyIsAssigned(rt http.RoundTripper) bool {
 	switch t := rt.(type) {
 	case nil:

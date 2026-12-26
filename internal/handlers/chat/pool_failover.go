@@ -193,7 +193,7 @@ func roundTripWithPoolFailover(req *http.Request, poolID string, ordered []strin
 // SSRF-guarded proxy transport.
 func proxyMemberTransport(pool *db.ProxyPool, proxyURLStr string, base http.RoundTripper) http.RoundTripper {
 	if pool != nil && pool.IsEdgeRelay() {
-		return internalproxy.RelayTransport(proxyURLStr, base)
+		return internalproxy.RelayTransportWithSecret(proxyURLStr, pool.RelaySecret, base)
 	}
 	return internalproxy.NewSafeTransportForProxy(proxyURLStr)
 }
@@ -214,7 +214,9 @@ type poolFailoverTransport struct {
 func (t *poolFailoverTransport) rtFor(pool *db.ProxyPool, u string) http.RoundTripper {
 	key := u
 	if pool.IsEdgeRelay() {
-		key = relayCachePrefix + u
+		// The secret is part of the key: a redeploy that rotates it must not
+		// reuse a transport still carrying the old value.
+		key = relayCachePrefix + u + "\x00" + pool.RelaySecret
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
