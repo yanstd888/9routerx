@@ -537,10 +537,14 @@ func validateProviderKey(ctx context.Context, provider string, cfg providers.Pro
 	case "ollama-local":
 		return validateOllamaLocal(ctx, psd)
 	case "gemini":
+		// The key rides in a header, not ?key=: a query string ends up in
+		// proxy logs, browser history and *url.Error text. Never echo
+		// err.Error() here either, since it can print the request URL.
 		status, _, err := validateProbeDo(ctx, http.MethodGet,
-			"https://generativelanguage.googleapis.com/v1/models?key="+apiKey, nil, nil)
+			"https://generativelanguage.googleapis.com/v1/models",
+			map[string]string{"x-goog-api-key": apiKey}, nil)
 		if err != nil {
-			return validateOutcome{supported: true, message: err.Error()}
+			return validateOutcome{supported: true, message: validateNodeNetworkMessage(err)}
 		}
 		return validateOutcome{valid: status == http.StatusOK, supported: true}
 	case "xiaomi-tokenplan":

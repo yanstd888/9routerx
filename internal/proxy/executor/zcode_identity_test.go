@@ -92,6 +92,45 @@ func TestZcodeSystemBlocksCarryAssetPrefixes(t *testing.T) {
 	}
 }
 
+// TestZcodeSystemBlocksKeepPrefixOverridesVerbatim pins that the two prefix
+// overrides reach the request unchanged: the stable prefix starts with a
+// newline and the gateway compares both prefixes byte-exact, so trimming an
+// override that was copied from the embedded value would quietly send a
+// different identity. A blank override counts as unset.
+func TestZcodeSystemBlocksKeepPrefixOverridesVerbatim(t *testing.T) {
+	asset := zcodeIdentityValues()
+
+	t.Setenv("ZCODE_IDENTITY_CLI_PREFIX", asset.CliPrefix)
+	t.Setenv("ZCODE_IDENTITY_STABLE_PREFIX", asset.StablePrefix)
+	blocks := zcodeSystemBlocks(nil)
+	if got := blocks[0].(map[string]any)["text"]; got != asset.CliPrefix {
+		t.Errorf("cli prefix override was altered: %q", got)
+	}
+	if got := blocks[1].(map[string]any)["text"]; got != asset.StablePrefix {
+		t.Errorf("stable prefix override was altered (leading newline kept = %v)", strings.HasPrefix(got.(string), "\n"))
+	}
+
+	t.Setenv("ZCODE_IDENTITY_CLI_PREFIX", " "+asset.CliPrefix+"\n")
+	t.Setenv("ZCODE_IDENTITY_STABLE_PREFIX", asset.StablePrefix+" ")
+	blocks = zcodeSystemBlocks(nil)
+	if got := blocks[0].(map[string]any)["text"]; got != " "+asset.CliPrefix+"\n" {
+		t.Errorf("cli prefix override lost its surrounding whitespace: %q", got)
+	}
+	if got := blocks[1].(map[string]any)["text"]; got != asset.StablePrefix+" " {
+		t.Errorf("stable prefix override lost its trailing whitespace: %q", got)
+	}
+
+	t.Setenv("ZCODE_IDENTITY_CLI_PREFIX", "  \n ")
+	t.Setenv("ZCODE_IDENTITY_STABLE_PREFIX", "\t")
+	blocks = zcodeSystemBlocks(nil)
+	if got := blocks[0].(map[string]any)["text"]; got != asset.CliPrefix {
+		t.Errorf("blank cli prefix override did not fall back to the asset: %q", got)
+	}
+	if got := blocks[1].(map[string]any)["text"]; got != asset.StablePrefix {
+		t.Errorf("blank stable prefix override did not fall back to the asset: %q", got)
+	}
+}
+
 // TestZcodeIdentityAssetIgnoresUnknownKeys pins that the decode does not insist
 // on a closed schema: the capture carries a `source` note, and a future capture
 // may add more. Tightening the struct must not turn that into a request error.

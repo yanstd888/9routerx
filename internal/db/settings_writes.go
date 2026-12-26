@@ -83,6 +83,16 @@ func (r *Repo) updateSettings(merge func(existing map[string]any) error) error {
 	return nil
 }
 
+// MutateSettingsRaw merges into the settings row under the settings write lock.
+//
+// A caller that reads the row, changes one key and calls UpdateSettingsRaw is a
+// read-modify-write outside the lock: a concurrent save in between is written
+// back from the stale copy and its keys are lost. The merge runs on the row as
+// it is, so use this whenever the new value depends on the old one.
+func (r *Repo) MutateSettingsRaw(merge func(existing map[string]any) error) error {
+	return r.updateSettings(merge)
+}
+
 // InvalidateSettingsReadCache makes the next per-request settings read
 // (guardrail kill-switch, rate-limit defaults) recompute. Writers that update
 // the settings row outside updateSettings — a backup restore, a provider-node

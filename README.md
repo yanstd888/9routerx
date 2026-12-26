@@ -18,7 +18,7 @@
 
 [Quick Start](#quick-start) • [Clients](#supported-ai-coding-clients) • [Capabilities](#core-capabilities) • [Free Models](#free-ai-providers-and-keyless-models-catalog) • [Comparison](#how-9routerx-compares) • [Deployment](#deployment) • [FAQ](#frequently-asked-questions-faq) • [Docs](#documentation) • [Wiki](https://9routerx.yanstd.dev/)
 
-**Read this README in:** [English](README.md) • [Bahasa Indonesia](docs/i18n/id/README.md) • [中文](docs/i18n/zh-CN/README.md) • [日本語](docs/i18n/ja/README.md) • [Español](docs/i18n/es/README.md) • [Português](docs/i18n/pt-BR/README.md)
+**Read this README in:** [English](README.md) • [Bahasa Indonesia](docs/i18n/id/README.md) • [Русский](docs/i18n/ru/README.md) • [中文](docs/i18n/zh-CN/README.md) • [日本語](docs/i18n/ja/README.md) • [Español](docs/i18n/es/README.md) • [Português](docs/i18n/pt-BR/README.md)
 
 </div>
 

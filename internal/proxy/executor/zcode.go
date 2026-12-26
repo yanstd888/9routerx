@@ -66,25 +66,38 @@ func zcodeIdentityError() error {
 }
 
 const (
-	zcodeAppVersion       = "4.0.0.10870"
+	zcodeAppVersion       = "4.2.1"
 	zcodeReleaseChannel   = "production"
 	zcodeSessionPrefix    = "session_"
 	zcodeDefaultMaxTokens = 8192
 )
 
-// zcodeAppVersion is the full four-segment build of the installed ZCode
-// desktop, not the three-segment marketing version (3.16.3). Since
-// 2026-11-27 the free-plan gateway silently degrades any request whose
-// `x-zcode-app-version` is stale or truncated: it answers HTTP 200 with the
-// empty success envelope and no completion, instead of the 3012 the identity
-// gate used to send. The full build serves. Verified live 2026-12-12 by a
-// probe matrix on one connection: 3.16.3 / 3.18.0 / 4.0.0 all degraded, the
-// four-segment build served on the first try, on the JSON lane and the
-// event-stream lane alike. The env override above stays the escape hatch for
-// the next rotation.
+// zcodeAppVersion mirrors the appVersion the installed ZCode desktop sends on
+// the plan lane. The client rotated on 2026-12-14: 4.2.1 (build 87f28184)
+// dropped the old four-segment desktop build scheme and now reports the plain
+// three-segment marketing version in both `user-agent` and
+// `x-zcode-app-version` (out/metadata/build-meta.json in the shipped deb).
+// Since 2026-11-27 a stale version can degrade requests into the silent empty
+// success envelope instead of an honest 3012, so the mirror has to move with
+// the client. Verified against the 4.2.1 linux-arm64 bundle: the agent
+// resolves its version through ZCODE_APP_VERSION (env override below) and
+// sends `ZCode/<version>` with no SDK suffix. The env override stays the
+// escape hatch for the next rotation.
 
 func zcodeEnvOr(key, fallback string) string {
 	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return fallback
+}
+
+// zcodeEnvVerbatimOr returns an override exactly as it was set. The gateway
+// compares both system prefixes byte-exact and the embedded stable prefix
+// starts with a newline, so trimming an override copied from the embedded
+// value would hand the gateway a different identity than the original.
+// Whitespace only decides whether the override counts as set.
+func zcodeEnvVerbatimOr(key, fallback string) string {
+	if v, ok := os.LookupEnv(key); ok && strings.TrimSpace(v) != "" {
 		return v
 	}
 	return fallback
@@ -94,10 +107,12 @@ func zcodeAppVer() string {
 	return zcodeEnvOr("ZCODE_IDENTITY_APP_VERSION", zcodeAppVersion)
 }
 
+// zcodeOSCategory mirrors the client's normalizeOsCategory: darwin maps to
+// "macos", not "mac", since ZCode 4.2.1 (H3s/vQc in the agent bundle).
 func zcodeOSCategory() string {
 	switch runtime.GOOS {
 	case "darwin":
-		return "mac"
+		return "macos"
 	case "windows":
 		return "windows"
 	default:
@@ -150,23 +165,26 @@ func zcodeSessionID(conversationKey, seed string) string {
 }
 
 // zcodeLLMHeaders builds the full identity header bundle the start-plan gateway
-// inspects. Mirrors identity.js:buildLlmHeaders (g6n face).
+// inspects. Mirrors the 4.2.1 agent's createRuntimeAiSdkModelExecutionConfig
+// default headers (SQc in glm/zcode.cjs): plain `ZCode/<version>` user-agent —
+// the SDK suffix the 3.x desktop appended ("ai-sdk/provider-utils/…") is gone —
+// plus X-Platform / X-Os-Category / X-Os-Version / X-ZCode-Agent.
 func zcodeLLMHeaders(sessionID, requestID, traceID, queryID string) map[string]string {
 	asset := zcodeIdentityValues()
-	// The compound user-agent carries the app version too; a stale version in
-	// either the header or the UA degrades the request to an empty envelope,
-	// so both spell the same four-segment build.
+	// The user-agent carries the app version too; a stale version in either
+	// the header or the UA degrades the request to an empty envelope, so both
+	// spell the same version.
 	h := map[string]string{
 		"http-referer":         "https://zcode.z.ai",
-		"user-agent":           "ZCode/" + zcodeAppVer() + " ai-sdk/provider-utils/4.0.27 runtime/node.js/24",
+		"user-agent":           "ZCode/" + zcodeAppVer(),
 		"x-title":              "Z Code@electron",
 		"x-release-channel":    zcodeEnvOr("ZCODE_IDENTITY_RELEASE_CHANNEL", zcodeReleaseChannel),
-		"x-client-language":    zcodeEnvOr("ZCODE_IDENTITY_LANGUAGE", "en"),
+		"x-client-language":    zcodeEnvOr("ZCODE_IDENTITY_LANGUAGE", "en-US"),
 		"x-client-timezone":    zcodeEnvOr("ZCODE_IDENTITY_TIMEZONE", "UTC"),
 		"x-zcode-agent":        "glm",
 		"x-platform":           zcodePlatform(),
 		"x-os-category":        zcodeOSCategory(),
-		"x-os-version":         zcodeEnvOr("ZCODE_IDENTITY_OS_VERSION", "unknown"),
+		"x-os-version":         zcodeEnvOr("ZCODE_IDENTITY_OS_VERSION", "6.8.0-51-generic"),
 		"x-zcode-app-version":  zcodeAppVer(),
 		"anthropic-version":    asset.AnthropicVersion,
 		"anthropic-beta":       asset.AnthropicBeta,
@@ -222,7 +240,10 @@ func zcodeNormalizeSystem(system any) string {
 // content-inspects. Without the exact cliPrefix and stablePrefix, the gateway
 // returns 405 / code 3012 ("unusual activity").
 //
-// Port of system-prompt.js:buildSystem.
+// Port of system-prompt.js:buildSystem. The asset carries the 4.2.1 capture
+// ("You are ZCode, an interactive agent" cli prefix and the rebuilt identity
+// section); ZCODE_IDENTITY_CLI_PREFIX / ZCODE_IDENTITY_STABLE_PREFIX override
+// either half so the next client rotation is probeable without a rebuild.
 func zcodeSystemBlocks(clientSystem any) []any {
 	dynamic := zcodeNormalizeSystem(clientSystem)
 	dynamicText := ""
@@ -230,14 +251,16 @@ func zcodeSystemBlocks(clientSystem any) []any {
 		dynamicText = "\n\n" + dynamic
 	}
 	asset := zcodeIdentityValues()
+	cli := zcodeEnvVerbatimOr("ZCODE_IDENTITY_CLI_PREFIX", asset.CliPrefix)
+	stable := zcodeEnvVerbatimOr("ZCODE_IDENTITY_STABLE_PREFIX", asset.StablePrefix)
 	return []any{
 		map[string]any{
 			"type": "text",
-			"text": asset.CliPrefix,
+			"text": cli,
 		},
 		map[string]any{
 			"type":          "text",
-			"text":          asset.StablePrefix,
+			"text":          stable,
 			"cache_control": map[string]any{"type": "ephemeral"},
 		},
 		map[string]any{

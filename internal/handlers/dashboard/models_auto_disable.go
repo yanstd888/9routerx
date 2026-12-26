@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/yanstd888/9routerx/internal/db"
 	"github.com/yanstd888/9routerx/internal/handlerutil"
 )
 
@@ -85,12 +86,6 @@ func (h *DashboardHandler) HandleAutoDisableModels(w http.ResponseWriter, r *htt
 	}
 	sort.Strings(want)
 
-	current, err := h.disabledModelsFor(req.Provider)
-	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-
 	result := autoDisableResult{
 		Provider:        req.Provider,
 		Disabled:        []string{},
@@ -98,59 +93,61 @@ func (h *DashboardHandler) HandleAutoDisableModels(w http.ResponseWriter, r *htt
 		Total:           len(want),
 		DryRun:          req.DryRun,
 	}
-	merged := make([]string, 0, len(current)+len(want))
-	merged = append(merged, current...)
-	inCurrent := make(map[string]bool, len(current))
-	for _, id := range current {
-		inCurrent[id] = true
-	}
-	for _, id := range want {
-		if inCurrent[id] {
-			result.AlreadyDisabled = append(result.AlreadyDisabled, id)
-			continue
-		}
-		inCurrent[id] = true
-		merged = append(merged, id)
-		result.Disabled = append(result.Disabled, id)
-	}
-	sort.Strings(merged)
 
-	if req.DryRun || len(result.Disabled) == 0 {
+	// The preview reads without writing, so it can fill the result straight from
+	// the current row.
+	if req.DryRun {
+		current, err := h.disabledModelsFor(req.Provider)
+		if err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		_, result.Disabled, result.AlreadyDisabled = mergeDisabledModels(current, want)
 		handlerutil.WriteJSON(w, http.StatusOK, result)
 		return
 	}
 
-	encoded, err := json.Marshal(merged)
+	// The merge runs on the row as stored inside one transaction: a read here and
+	// a write later would let a concurrent run disable a model in between, and
+	// this write would put the stale list back. The callback can run again after
+	// a SQLITE_BUSY retry, so it rebuilds the result slices from this attempt's
+	// row instead of appending to the previous attempt's.
+	err = h.Repo.MutateKV("disabledModels", req.Provider, func(old string) (string, error) {
+		merged, disabled, already := mergeDisabledModels(disabledModelIDs(old), want)
+		result.Disabled = disabled
+		result.AlreadyDisabled = already
+		if len(disabled) == 0 {
+			// Everything named is already off: leave the row byte-for-byte alone.
+			return "", db.ErrNoChange
+		}
+		encoded, err := json.Marshal(merged)
+		if err != nil {
+			return "", err
+		}
+		return string(encoded), nil
+	})
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to marshal models")
-		return
-	}
-	if err := h.Repo.SetKV("disabledModels", req.Provider, string(encoded)); err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	// A model that just left the listing has to leave every combo it was in,
-	// the same way a manual disable does.
-	h.reconcileSmartCombosBestEffort(r.Context(), "models auto-disabled")
+	if len(result.Disabled) > 0 {
+		// A model that just left the listing has to leave every combo it was in,
+		// the same way a manual disable does.
+		h.reconcileSmartCombosBestEffort(r.Context(), "models auto-disabled")
+	}
 	handlerutil.WriteJSON(w, http.StatusOK, result)
 }
 
-// disabledModelsFor reads one provider's disabled list, tolerating a missing
-// row (a provider nobody has disabled anything on yet) and a malformed one
-// (a row written by an older build) by answering an empty list rather than an
-// error — the caller is about to overwrite it anyway.
-func (h *DashboardHandler) disabledModelsFor(provider string) ([]string, error) {
-	kv, err := h.Repo.GetKVScope("disabledModels")
-	if err != nil {
-		return nil, err
-	}
-	raw, ok := kv[provider]
-	if !ok || strings.TrimSpace(raw) == "" {
-		return nil, nil
+// disabledModelIDs parses one stored disabled list, tolerating a missing or
+// malformed row (written by an older build) by answering an empty list rather
+// than an error — the caller is about to rewrite it anyway.
+func disabledModelIDs(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
 	}
 	var ids []string
 	if err := json.Unmarshal([]byte(raw), &ids); err != nil {
-		return nil, nil
+		return nil
 	}
 	out := make([]string, 0, len(ids))
 	for _, id := range ids {
@@ -158,5 +155,39 @@ func (h *DashboardHandler) disabledModelsFor(provider string) ([]string, error) 
 			out = append(out, id)
 		}
 	}
-	return out, nil
+	return out
+}
+
+// mergeDisabledModels folds want into current and reports the sorted union plus
+// which wanted ids were new and which were already off. It is pure so the
+// handler's retryable callback and its dry-run preview decide the same way.
+func mergeDisabledModels(current, want []string) (merged, disabled, already []string) {
+	merged = make([]string, 0, len(current)+len(want))
+	merged = append(merged, current...)
+	disabled = []string{}
+	already = []string{}
+	inCurrent := make(map[string]bool, len(current))
+	for _, id := range current {
+		inCurrent[id] = true
+	}
+	for _, id := range want {
+		if inCurrent[id] {
+			already = append(already, id)
+			continue
+		}
+		inCurrent[id] = true
+		merged = append(merged, id)
+		disabled = append(disabled, id)
+	}
+	sort.Strings(merged)
+	return merged, disabled, already
+}
+
+// disabledModelsFor reads one provider's disabled list from the KV scope.
+func (h *DashboardHandler) disabledModelsFor(provider string) ([]string, error) {
+	kv, err := h.Repo.GetKVScope("disabledModels")
+	if err != nil {
+		return nil, err
+	}
+	return disabledModelIDs(kv[provider]), nil
 }

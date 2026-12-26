@@ -183,16 +183,19 @@ func TestIsZcodeEmptyEnvelopeError_scopesOnlyTheEmptyEnvelope(t *testing.T) {
 }
 
 // The plan gateway silently degrades requests whose app version is stale or
-// truncated, so the version the executor sends must be a full four-segment
-// desktop build. A regression to the three-segment marketing version here
-// reads to the user as an empty completion, not an error.
-func TestZcodeAppVersionIsAFourSegmentDesktopBuild(t *testing.T) {
+// truncated, so the version the executor sends must be the version the current
+// client ships. ZCode 4.2.1 (2026-12-14) dropped the old four-segment desktop
+// build scheme for the plain marketing version, so the invariant is now
+// "matches the pinned capture and carries at least three segments".
+func TestZcodeAppVersionMatchesThePinnedClientBuild(t *testing.T) {
 	// zcodeAppVer() honors the ZCODE_IDENTITY_APP_VERSION override; pin the
 	// default so an inherited env value cannot break this assertion.
 	t.Setenv("ZCODE_IDENTITY_APP_VERSION", "")
 	ver := zcodeAppVer()
-	segments := strings.Count(ver, ".") + 1
-	if segments != 4 {
-		t.Errorf("zcode app version %q has %d segments, want 4 (a truncated version is silently degraded to an empty completion since 2026-11-27)", ver, segments)
+	if ver != zcodeAppVersion {
+		t.Errorf("zcode app version %q does not match the pinned capture %q", ver, zcodeAppVersion)
+	}
+	if segments := strings.Count(ver, ".") + 1; segments < 3 {
+		t.Errorf("zcode app version %q has %d segments, want at least 3 (a truncated version is silently degraded to an empty completion since 2026-11-27)", ver, segments)
 	}
 }

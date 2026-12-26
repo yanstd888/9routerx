@@ -130,7 +130,10 @@ func TestSaveDeviceConnectionCodeBuddyPersistsExpiry(t *testing.T) {
 	defer cleanup()
 	handler := NewOAuthHandler(db.NewRepo(database))
 	before := time.Now()
-	conn := handler.saveDeviceConnection("codebuddy-cn", deviceTokens{access: "access", refresh: "refresh", expiresIn: 3600})
+	conn, err := handler.saveDeviceConnection("codebuddy-cn", deviceTokens{access: "access", refresh: "refresh", expiresIn: 3600})
+	if err != nil {
+		t.Fatalf("save device connection: %v", err)
+	}
 	if conn.id == "" {
 		t.Fatal("CodeBuddy connection not saved")
 	}

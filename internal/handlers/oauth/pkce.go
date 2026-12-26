@@ -649,42 +649,27 @@ func (h *OAuthHandler) completePKCEExchange(ctx context.Context, ex *pkceExchang
 	}
 	connName := connectionDisplayName(ex.provider, ex.name, email, ex.cfg.display)
 	connID := ex.cfg.connPrefix + shortHash(tokens.AccessToken)
-	if err := h.persistConnection(connID, ex.provider, connName, dataMap, tokens.RefreshToken); err != nil {
+	if err := h.persistConnection(connID, ex.provider, connName, dataMap); err != nil {
 		return pkceExchangeResult{}, exchangeFail(http.StatusInternalServerError, "failed to save connection: %v", err)
 	}
 	return pkceExchangeResult{ConnectionID: connID, Name: connName, Email: email}, nil
 }
 
-// persistConnection upserts a connection row, keeping the stored refresh token
-// when the provider's response omitted one (Codex only rotates it on the
-// first exchange).
-func (h *OAuthHandler) persistConnection(connID, provider, connName string, dataMap map[string]any, refreshToken string) error {
+// persistConnection upserts a connection row. The upsert is a single
+// statement: the old SELECT-then-UPDATE/INSERT lost a concurrent exchange, and
+// it keeps an existing refreshToken when this payload has none (Codex rotates
+// it only on the first exchange). Credential sealing runs inside the same
+// transaction, so nothing is stored in the clear even if the process dies
+// mid-write.
+func (h *OAuthHandler) persistConnection(connID, provider, connName string, dataMap map[string]any) error {
 	if h.Repo == nil || h.Repo.RawDB() == nil {
 		return nil
-	}
-	if refreshToken == "" {
-		var existing string
-		if err := h.Repo.RawDB().QueryRowContext(context.Background(), "SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing); err == nil && existing != "" {
-			var old map[string]any
-			if jerr := json.Unmarshal([]byte(existing), &old); jerr == nil {
-				if rt, ok := old["refreshToken"].(string); ok && rt != "" {
-					dataMap["refreshToken"] = rt
-				}
-			}
-		}
 	}
 	dataBytes, err := json.Marshal(dataMap)
 	if err != nil {
 		return fmt.Errorf("marshal connection data: %w", err)
 	}
-	var existing string
-	if err := h.Repo.RawDB().QueryRowContext(context.Background(), "SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing); err == nil && existing != "" {
-		// Through the repo: it seals the credential fields before the write,
-		// which a raw UPDATE bypasses.
-		return h.Repo.UpdateConnectionData(connID, string(dataBytes))
-	}
-	priority := h.Repo.ResolveDefaultPriority(provider)
-	return h.Repo.CreateProviderConnectionFull(connID, provider, "oauth", connName, &priority, string(dataBytes))
+	return h.Repo.UpsertProviderConnectionFull(connID, provider, "oauth", connName, nil, string(dataBytes))
 }
 
 // HandlePKCEExchange exchanges the authorization code and stores the connection.

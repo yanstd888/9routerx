@@ -162,17 +162,9 @@ func (r *Repo) SetProviderLimits(ctx context.Context, nodeID string, limits Prov
 	if nodeID == "" {
 		return fmt.Errorf("set provider limits: empty node id")
 	}
-	if limits.RPM < 0 || limits.TPM < 0 || limits.Concurrency < 0 ||
-		limits.TokenQuota < 0 || limits.QueueTimeoutMs < 0 {
-		return fmt.Errorf("set provider limits %s: limits are counts and cannot be negative", nodeID)
-	}
-	expiresAt := strings.TrimSpace(limits.ContractExpiresAt)
-	if expiresAt != "" {
-		parsed, err := time.Parse(time.RFC3339, expiresAt)
-		if err != nil {
-			return fmt.Errorf("set provider limits %s: contractExpiresAt must be RFC3339: %w", nodeID, err)
-		}
-		expiresAt = parsed.UTC().Format(time.RFC3339)
+	expiresAt, err := normalizeProviderLimits(limits)
+	if err != nil {
+		return fmt.Errorf("set provider limits %s: %w", nodeID, err)
 	}
 	res, err := r.db.ExecContext(ctx, `
 		UPDATE providerNodes
@@ -187,6 +179,95 @@ func (r *Repo) SetProviderLimits(ctx context.Context, nodeID string, limits Prov
 	}
 	if n, err := res.RowsAffected(); err == nil && n == 0 {
 		return ErrNoSuchProviderNode
+	}
+	return nil
+}
+
+// normalizeProviderLimits rejects a policy the limiter or the expiry gate could
+// not read, and returns the canonical contract timestamp. It is shared by the
+// total write and the transactional one so both refuse the same values.
+func normalizeProviderLimits(limits ProviderLimits) (string, error) {
+	if limits.RPM < 0 || limits.TPM < 0 || limits.Concurrency < 0 ||
+		limits.TokenQuota < 0 || limits.QueueTimeoutMs < 0 {
+		return "", errors.New("limits are counts and cannot be negative")
+	}
+	expiresAt := strings.TrimSpace(limits.ContractExpiresAt)
+	if expiresAt != "" {
+		parsed, err := time.Parse(time.RFC3339, expiresAt)
+		if err != nil {
+			return "", fmt.Errorf("contractExpiresAt must be RFC3339: %w", err)
+		}
+		expiresAt = parsed.UTC().Format(time.RFC3339)
+	}
+	return expiresAt, nil
+}
+
+// MutateProviderLimits applies mutate to one node's policy in a transaction.
+//
+// The dashboard's PUT is a read-modify-write: two operators editing different
+// fields of the same node would otherwise each write a policy computed from a
+// stale row and drop the other's edit. Under contention mutate may run more
+// than once, so it must be idempotent and rebuild its answer from the limits it
+// is handed. A node id that names no row is ErrNoSuchProviderNode, and a mutate
+// error aborts the write unchanged.
+func (r *Repo) MutateProviderLimits(ctx context.Context, nodeID string, mutate func(*ProviderLimits) error) error {
+	if r == nil || r.db == nil {
+		return fmt.Errorf("mutate provider limits: nil repo")
+	}
+	if nodeID == "" {
+		return fmt.Errorf("mutate provider limits: empty node id")
+	}
+	var err error
+	for attempt := 1; attempt <= mutateAttempts; attempt++ {
+		err = r.mutateProviderLimitsOnce(ctx, nodeID, mutate)
+		if err == nil || errors.Is(err, ErrNoSuchProviderNode) || !isSQLiteBusy(err) {
+			return err
+		}
+		time.Sleep(time.Duration(attempt) * 5 * time.Millisecond)
+	}
+	return err
+}
+
+func (r *Repo) mutateProviderLimitsOnce(ctx context.Context, nodeID string, mutate func(*ProviderLimits) error) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("mutate provider limits %s: %w", nodeID, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var limits ProviderLimits
+	err = scanProviderLimits(tx.QueryRowContext(ctx,
+		`SELECT `+providerLimitColumns+` FROM providerNodes WHERE id = ? LIMIT 1`, nodeID,
+	).Scan, &limits)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNoSuchProviderNode
+	}
+	if err != nil {
+		return fmt.Errorf("mutate provider limits %s: %w", nodeID, err)
+	}
+	if err := mutate(&limits); err != nil {
+		return err
+	}
+	expiresAt, err := normalizeProviderLimits(limits)
+	if err != nil {
+		return fmt.Errorf("mutate provider limits %s: %w", nodeID, err)
+	}
+	res, err := tx.ExecContext(ctx, `
+		UPDATE providerNodes
+		   SET rpmLimit = ?, tpmLimit = ?, concurrencyLimit = ?, tokenQuota = ?,
+		       queueTimeoutMs = ?, contractExpiresAt = ?
+		 WHERE id = ?`,
+		limits.RPM, limits.TPM, limits.Concurrency, limits.TokenQuota,
+		limits.QueueTimeoutMs, expiresAt, nodeID,
+	)
+	if err != nil {
+		return fmt.Errorf("mutate provider limits %s: %w", nodeID, err)
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return ErrNoSuchProviderNode
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("mutate provider limits %s: commit: %w", nodeID, err)
 	}
 	return nil
 }

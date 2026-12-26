@@ -264,33 +264,53 @@ func (h *DashboardHandler) refreshUsageCredentials(ctx context.Context, conn *mo
 	return result, nil
 }
 
-// persistUsageTokens stores the refreshed token material back on the row.
-func (h *DashboardHandler) persistUsageTokens(conn *models.ProviderConnection, raw map[string]any, result *oauth.TokenResult) {
+// persistUsageTokens stores the refreshed token material back on the row and
+// folds the merged payload into the caller's snapshot, so the quota read that
+// follows uses the rotated token. The merge runs inside one transaction on the
+// freshly opened payload: a plain read-modify-write raced the background
+// refresher and could drop the other writer's rotated refresh token.
+func (h *DashboardHandler) persistUsageTokens(conn *models.ProviderConnection, snapshot map[string]any, result *oauth.TokenResult) {
+	var merged map[string]any
+	err := h.Repo.MutateConnectionData(conn.ID, func(fields map[string]any) error {
+		applyUsageTokenResult(fields, conn.Provider, result)
+		merged = fields
+		return nil
+	})
+	// The exchange already spent the old refresh token, so the caller must read
+	// quota with the new access token even when the row could not be updated.
+	if err != nil {
+		applyUsageTokenResult(snapshot, conn.Provider, result)
+		return
+	}
+	for key, value := range merged {
+		snapshot[key] = value
+	}
+}
+
+// applyUsageTokenResult folds one refresh result into a connection payload.
+func applyUsageTokenResult(fields map[string]any, provider string, result *oauth.TokenResult) {
 	// Kiro writes its OAuth token into both fields on login (HandleKiroAPIKey,
 	// HandleKiroImport), so apiKey mirrors accessToken there. Rotating only
 	// accessToken would leave the stale copy in place for every reader that takes
 	// apiKey. An api_key connection whose key differs from the OAuth token keeps
 	// its own key — that one is not ours to overwrite.
-	stored, _ := raw["accessToken"].(string)
-	oauth.SyncMirroredAPIKey(raw, conn.Provider, stored, result.AccessToken)
+	stored, _ := fields["accessToken"].(string)
+	oauth.SyncMirroredAPIKey(fields, provider, stored, result.AccessToken)
 	if result.APIKey != "" {
-		raw["apiKey"] = result.APIKey
+		fields["apiKey"] = result.APIKey
 	}
 	if result.AccessToken != "" {
-		raw["accessToken"] = result.AccessToken
+		fields["accessToken"] = result.AccessToken
 	}
 	if result.RefreshToken != "" {
-		raw["refreshToken"] = result.RefreshToken
+		fields["refreshToken"] = result.RefreshToken
 	}
 	if result.ExpiresIn > 0 {
-		raw["expiresIn"] = result.ExpiresIn
-		raw["expiresAt"] = time.Now().Add(time.Duration(result.ExpiresIn) * time.Second).UTC().Format(time.RFC3339)
+		fields["expiresIn"] = result.ExpiresIn
+		fields["expiresAt"] = time.Now().Add(time.Duration(result.ExpiresIn) * time.Second).UTC().Format(time.RFC3339)
 	}
 	if result.ProjectID != "" {
-		raw["projectId"] = result.ProjectID
+		fields["projectId"] = result.ProjectID
 	}
-	oauth.MergeProviderSpecificData(raw, result.ProviderSpecificData)
-	if encoded, err := json.Marshal(raw); err == nil {
-		_ = h.Repo.UpdateConnectionData(conn.ID, string(encoded))
-	}
+	oauth.MergeProviderSpecificData(fields, result.ProviderSpecificData)
 }

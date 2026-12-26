@@ -997,7 +997,7 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Icon:          "hub",
 		ServiceKinds:  []string{"llm"},
 		Website:       "https://martllm.com",
-		Notice:        &Notice{Text: "OpenAI-compatible API. One API key reaches every chat model, billed pay-as-you-go. Model ids carry the vendor (e.g. anthropic/claude-sonnet-5.5, google/gemini-3.8-flash, deepseek/deepseek-v4-flash) and are fetched live from the provider.", APIKeyURL: "https://martllm.com/dashboard"},
+		Notice:        &Notice{Text: "OpenAI-compatible API. One API key reaches many chat models, billed pay-as-you-go. Model ids carry the vendor (e.g. google/gemini-3.8-flash, deepseek/deepseek-v4-flash, z-ai/glm-5.3) and are fetched live from the provider.", APIKeyURL: "https://martllm.com/dashboard"},
 		ModelsFetcher: &Fetcher{URL: "https://api.martllm.com/v1/models", Type: "openai"},
 	},
 	"aimlapi": {

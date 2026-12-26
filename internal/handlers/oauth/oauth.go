@@ -245,13 +245,16 @@ func (h *OAuthHandler) HandleOAuthKiroSocialExchange(w http.ResponseWriter, r *h
 	data, err := json.Marshal(dataMap)
 	if err != nil {
 		log.Error("oauth", "marshal Kiro social data failed", "error", err)
-	} else if h.Repo != nil && h.Repo.RawDB() != nil {
-		now := currentTimestamp()
-		if _, err := h.Repo.RawDB().ExecContext(context.Background(),
-			`INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, ?, 'oauth', ?, 1, ?, ?, ?)`,
-			connID, "kiro", "Kiro Social", string(data), now, now,
-		); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to process connection data")
+		return
+	}
+	if h.Repo != nil && h.Repo.RawDB() != nil {
+		if err := h.Repo.UpsertProviderConnectionFull(connID, "kiro", "oauth", "Kiro Social", nil, string(data)); err != nil {
 			log.Error("oauth", "save Kiro social connection failed", "error", err)
+			// The token is one-shot and the row was not written: answering
+			// success would burn it with nothing stored, so let the client retry.
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, fmt.Sprintf("failed to save connection: %v", err))
+			return
 		}
 	}
 

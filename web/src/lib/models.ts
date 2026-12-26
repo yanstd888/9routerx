@@ -2682,18 +2682,6 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
   ],
 "martllm": [
     {
-      "id": "anthropic/claude-sonnet-5.5",
-      "name": "Claude Sonnet 5.5"
-    },
-    {
-      "id": "anthropic/claude-haiku-5.5",
-      "name": "Claude Haiku 5.5"
-    },
-    {
-      "id": "anthropic/claude-opus-5.5",
-      "name": "Claude Opus 5.5"
-    },
-    {
       "id": "google/gemini-3.8-flash",
       "name": "Gemini 3.8 Flash"
     },
