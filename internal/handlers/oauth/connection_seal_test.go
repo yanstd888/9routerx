@@ -23,11 +23,14 @@ func TestDeviceConnectionIsSealedAtRest(t *testing.T) {
 	repo.SetVault(v)
 	h := NewOAuthHandler(repo)
 
-	conn := h.saveDeviceConnection("testprovider", deviceTokens{
+	conn, err := h.saveDeviceConnection("testprovider", deviceTokens{
 		access:  "access-secret",
 		refresh: "refresh-secret",
 		email:   "user@example.com",
 	})
+	if err != nil {
+		t.Fatalf("save device connection: %v", err)
+	}
 	if conn.id == "" {
 		t.Fatal("device connection was not saved")
 	}

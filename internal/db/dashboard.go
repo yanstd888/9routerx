@@ -637,6 +637,59 @@ func (r *Repo) SetKV(scope, key, value string) error {
 	return nil
 }
 
+// MutateKV applies mutate to one key's stored value in a transaction. A plain
+// read-then-SetKV loses the other writer's entries when two requests merge into
+// the same JSON blob (two auto-disable runs each adding a model id). An empty
+// old value means the key does not exist yet; returning ErrNoChange skips the
+// write. Under contention mutate may run more than once, so it must be
+// idempotent.
+func (r *Repo) MutateKV(scope, key string, mutate func(old string) (string, error)) error {
+	var err error
+	for attempt := 1; attempt <= mutateAttempts; attempt++ {
+		err = r.mutateKVOnce(scope, key, mutate)
+		if err == nil || !isSQLiteBusy(err) {
+			return err
+		}
+		time.Sleep(time.Duration(attempt) * 5 * time.Millisecond)
+	}
+	return err
+}
+
+func (r *Repo) mutateKVOnce(scope, key string, mutate func(old string) (string, error)) error {
+	if r == nil || r.db == nil {
+		return fmt.Errorf("mutate kv [%s] %s: nil repo", scope, key)
+	}
+	ctx := context.Background()
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("mutate kv [%s] %s: %w", scope, key, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var old string
+	err = tx.QueryRowContext(ctx, `SELECT value FROM kv WHERE scope = ? AND key = ?`, scope, key).Scan(&old)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("mutate kv [%s] %s: %w", scope, key, err)
+	}
+	next, err := mutate(old)
+	if err != nil {
+		if errors.Is(err, ErrNoChange) {
+			return nil
+		}
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO kv (scope, key, value) VALUES (?, ?, ?) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value`,
+		scope, key, next,
+	); err != nil {
+		return fmt.Errorf("mutate kv [%s] %s: %w", scope, key, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("mutate kv [%s] %s: commit: %w", scope, key, err)
+	}
+	return nil
+}
+
 // KVEntry is one key-value pair written by SetKVMany.
 type KVEntry struct {
 	Key   string

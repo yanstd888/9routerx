@@ -278,24 +278,13 @@ func (h *OAuthHandler) HandleKiroAPIKey(w http.ResponseWriter, r *http.Request) 
 // saveKiroAPIKeyConnection stores an api_key connection (authType differs
 // from the oauth default in saveSpecialConnection).
 func (h *OAuthHandler) saveKiroAPIKeyConnection(w http.ResponseWriter, connID, name, email string, dataMap map[string]any) {
-	now := currentTimestamp()
 	dataBytes, err := json.Marshal(dataMap)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to marshal connection data")
 		return
 	}
 	if h.Repo != nil && h.Repo.RawDB() != nil {
-		var existing string
-		err := h.Repo.RawDB().QueryRowContext(context.Background(), "SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing)
-		if err == nil && existing != "" {
-			_, err = h.Repo.RawDB().ExecContext(context.Background(),
-				"UPDATE providerConnections SET name = ?, data = ?, updatedAt = ? WHERE id = ?", name, string(dataBytes), now, connID)
-		} else {
-			_, err = h.Repo.RawDB().ExecContext(context.Background(),
-				"INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, ?, 'api_key', ?, 1, ?, ?, ?)",
-				connID, "kiro", name, string(dataBytes), now, now)
-		}
-		if err != nil {
+		if err := h.Repo.UpsertProviderConnectionFull(connID, "kiro", "api_key", name, nil, string(dataBytes)); err != nil {
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, fmt.Sprintf("failed to save connection: %v", err))
 			return
 		}

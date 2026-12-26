@@ -17,7 +17,7 @@ func TestSaveDeviceConnectionZcode_reusesAccountRowAndIdentity(t *testing.T) {
 	defer cleanup()
 	handler := NewOAuthHandler(db.NewRepo(database))
 
-	first := handler.saveDeviceConnection("zcode", deviceTokens{
+	first, err := handler.saveDeviceConnection("zcode", deviceTokens{
 		access: "plan-jwt-one",
 		email:  "user@example.com",
 		extra: map[string]any{
@@ -26,11 +26,14 @@ func TestSaveDeviceConnectionZcode_reusesAccountRowAndIdentity(t *testing.T) {
 			"accountUUID": "acct-1",
 		},
 	})
+	if err != nil {
+		t.Fatalf("first login: %v", err)
+	}
 	if first.id == "" {
 		t.Fatal("first login inserted no connection")
 	}
 
-	second := handler.saveDeviceConnection("zcode", deviceTokens{
+	second, err := handler.saveDeviceConnection("zcode", deviceTokens{
 		access: "plan-jwt-two",
 		email:  "user@example.com",
 		extra: map[string]any{
@@ -39,6 +42,9 @@ func TestSaveDeviceConnectionZcode_reusesAccountRowAndIdentity(t *testing.T) {
 			"accountUUID": "acct-1",
 		},
 	})
+	if err != nil {
+		t.Fatalf("second login: %v", err)
+	}
 	if second.id != first.id {
 		t.Fatalf("re-login created a second row: %q vs %q", second.id, first.id)
 	}
@@ -81,8 +87,14 @@ func TestSaveDeviceConnectionZcode_separateAccountsStaySeparate(t *testing.T) {
 	defer cleanup()
 	handler := NewOAuthHandler(db.NewRepo(database))
 
-	a := handler.saveDeviceConnection("zcode", deviceTokens{access: "jwt-a", email: "a@example.com"})
-	b := handler.saveDeviceConnection("zcode", deviceTokens{access: "jwt-b", email: "b@example.com"})
+	a, err := handler.saveDeviceConnection("zcode", deviceTokens{access: "jwt-a", email: "a@example.com"})
+	if err != nil {
+		t.Fatalf("save a: %v", err)
+	}
+	b, err := handler.saveDeviceConnection("zcode", deviceTokens{access: "jwt-b", email: "b@example.com"})
+	if err != nil {
+		t.Fatalf("save b: %v", err)
+	}
 	if a.id == "" || b.id == "" || a.id == b.id {
 		t.Fatalf("expected two distinct rows, got %q and %q", a.id, b.id)
 	}

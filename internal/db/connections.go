@@ -22,6 +22,10 @@ const providerConnectionColumns = `id, provider, authType, name, email, priority
 // last, ties break on the most recently updated row.
 const connectionSortOrder = `ORDER BY CASE WHEN priority IS NULL THEN 999999 ELSE priority END ASC, updatedAt DESC`
 
+// ErrNoChange tells MutateConnectionData to drop its transaction without
+// writing: the callback returns it when the payload already holds the value.
+var ErrNoChange = errors.New("no change")
+
 // scanConnection fills a connection from a row shaped like
 // providerConnectionColumns. Both *sql.Row and *sql.Rows satisfy it, so the
 // single-row and list readers cannot drift apart in column order.
@@ -116,6 +120,159 @@ func (r *Repo) ResolveDefaultPriority(provider string) int {
 		return next
 	}
 	return 1
+}
+
+// UpsertProviderConnectionFull inserts or updates one connection atomically.
+//
+// The old callers read the row, then INSERTed or UPDATEd: two concurrent logins
+// for the same account both read "no row", both inserted, and one got a UNIQUE
+// violation while its token was already spent. ON CONFLICT(id) makes the second
+// writer an update instead. The credential fields are sealed inside the same
+// transaction, so the row never commits with a plaintext secret in `data`, and
+// a stored refresh token survives a payload that omits it.
+func (r *Repo) UpsertProviderConnectionFull(id, provider, authType, name string, priority *int, dataJSON string) error {
+	if r == nil || r.db == nil {
+		return fmt.Errorf("upsert provider connection %s: nil repo", id)
+	}
+	if dataJSON == "" {
+		dataJSON = "{}"
+	}
+	ctx := context.Background()
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("upsert provider connection %s: %w", id, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var priorityArg any
+	if priority != nil {
+		priorityArg = *priority
+	}
+
+	// The priority for a new row is resolved inside the INSERT: a separate
+	// SELECT first would open a read snapshot, and upgrading it to a write
+	// after another connection committed fails with SQLITE_BUSY instead of
+	// waiting. One statement never needs an upgrade.
+	now := nowUTC()
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO providerConnections (id, provider, authType, name, priority, isActive, data, createdAt, updatedAt)
+		VALUES (?, ?, ?, ?, COALESCE(?, (SELECT MAX(priority) + 1 FROM providerConnections WHERE provider = ?), 1), 1, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			name = CASE WHEN excluded.name = '' THEN providerConnections.name ELSE excluded.name END,
+			data = CASE
+				WHEN json_extract(excluded.data, '$.refreshToken') IS NULL
+				 AND json_extract(providerConnections.data, '$.refreshToken') IS NOT NULL
+				THEN json_set(excluded.data, '$.refreshToken', json_extract(providerConnections.data, '$.refreshToken'))
+				ELSE excluded.data
+			END,
+			updatedAt = excluded.updatedAt`,
+		id, provider, authType, name, priorityArg, provider, dataJSON, now, now,
+	); err != nil {
+		return fmt.Errorf("upsert provider connection %s: %w", id, err)
+	}
+	sealed, err := r.sealConnectionDataOn(tx, id, dataJSON)
+	if err != nil {
+		return err
+	}
+	if sealed != dataJSON {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE providerConnections SET data = ? WHERE id = ?`, sealed, id,
+		); err != nil {
+			return fmt.Errorf("upsert provider connection %s: redact data: %w", id, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("upsert provider connection %s: commit: %w", id, err)
+	}
+	return nil
+}
+
+// mutateAttempts bounds the retry loop in MutateConnectionData and MutateKV. A
+// transaction that read before another writer committed cannot upgrade to a
+// write and gets SQLITE_BUSY immediately (the busy handler cannot help), so
+// retrying the whole transaction is the only driver-agnostic fix.
+const mutateAttempts = 5
+
+// MutateConnectionData applies mutate to a connection's data payload in one
+// transaction. The callback sees the opened payload (sealed credentials
+// re-injected) and edits it in place; the result is re-sealed and stored before
+// commit. A caller-side read-modify-write loses the other writer's fields when
+// two writers interleave (a refresh rotation dropping another's new refresh
+// token), while field-level SQL cannot express every merge the callbacks do.
+//
+// Under contention the callback may run more than once, so it must be
+// idempotent; it must not have side effects outside the map it edits.
+func (r *Repo) MutateConnectionData(id string, mutate func(fields map[string]any) error) error {
+	var err error
+	for attempt := 1; attempt <= mutateAttempts; attempt++ {
+		err = r.mutateConnectionDataOnce(id, mutate)
+		if err == nil || !isSQLiteBusy(err) {
+			return err
+		}
+		time.Sleep(time.Duration(attempt) * 5 * time.Millisecond)
+	}
+	return err
+}
+
+// isSQLiteBusy matches the driver's busy/locked errors by message so the repo
+// layer does not take a dependency on the sqlite driver package.
+func isSQLiteBusy(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "SQLITE_BUSY") || strings.Contains(msg, "database is locked")
+}
+
+func (r *Repo) mutateConnectionDataOnce(id string, mutate func(fields map[string]any) error) error {
+	if r == nil || r.db == nil {
+		return fmt.Errorf("mutate connection data %s: nil repo", id)
+	}
+	ctx := context.Background()
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("mutate connection data %s: %w", id, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var raw string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT data FROM providerConnections WHERE id = ? LIMIT 1`, id,
+	).Scan(&raw); err != nil {
+		return fmt.Errorf("mutate connection data %s: %w", id, err)
+	}
+	fields, ok := decodeObject(raw)
+	if !ok {
+		fields = map[string]any{}
+	}
+	if r.sealingEnabled() {
+		if opened, ok := decodeObject(r.openConnectionData(id, raw, readSealedPair(tx, id))); ok {
+			fields = opened
+		}
+	}
+	if err := mutate(fields); err != nil {
+		if errors.Is(err, ErrNoChange) {
+			return nil
+		}
+		return err
+	}
+	encoded, err := json.Marshal(fields)
+	if err != nil {
+		return fmt.Errorf("mutate connection data %s: marshal: %w", id, err)
+	}
+	sealed, err := r.sealConnectionDataOn(tx, id, string(encoded))
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE providerConnections SET data = ?, updatedAt = ? WHERE id = ?`, sealed, nowUTC(), id,
+	); err != nil {
+		return fmt.Errorf("mutate connection data %s: write: %w", id, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("mutate connection data %s: commit: %w", id, err)
+	}
+	return nil
 }
 
 // NextConnectionPriority returns max(priority) + 1 for a provider, or 1 when the

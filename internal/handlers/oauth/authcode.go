@@ -2,7 +2,6 @@
 package oauth
 
 import (
-	"context"
 	json "encoding/json/v2"
 	"fmt"
 	"io"
@@ -263,7 +262,6 @@ func (h *OAuthHandler) HandleAuthCodeExchange(w http.ResponseWriter, r *http.Req
 		connName = cfg.display
 	}
 	connID := cfg.connPrefix + shortHash(credential)
-	now := currentTimestamp()
 	dataMap := map[string]any{"apiKey": credential, "accessToken": tokens.AccessToken}
 	if tokens.RefreshToken != "" {
 		dataMap["refreshToken"] = tokens.RefreshToken
@@ -283,29 +281,7 @@ func (h *OAuthHandler) HandleAuthCodeExchange(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if h.Repo != nil && h.Repo.RawDB() != nil {
-		var existing string
-		err := h.Repo.RawDB().QueryRowContext(context.Background(), "SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing)
-		if err == nil && existing != "" {
-			if tokens.RefreshToken == "" {
-				var old map[string]any
-				if jerr := json.Unmarshal([]byte(existing), &old); jerr == nil {
-					if rt, ok := old["refreshToken"].(string); ok && rt != "" {
-						dataMap["refreshToken"] = rt
-					}
-				}
-				dataBytes, _ = json.Marshal(dataMap)
-			}
-			_, err = h.Repo.RawDB().ExecContext(context.Background(),
-				"UPDATE providerConnections SET name = ?, data = ?, updatedAt = ? WHERE id = ?",
-				connName, string(dataBytes), now, connID,
-			)
-		} else {
-			_, err = h.Repo.RawDB().ExecContext(context.Background(),
-				"INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, ?, 'oauth', ?, 1, ?, ?, ?)",
-				connID, body.Provider, connName, string(dataBytes), now, now,
-			)
-		}
-		if err != nil {
+		if err := h.Repo.UpsertProviderConnectionFull(connID, body.Provider, "oauth", connName, nil, string(dataBytes)); err != nil {
 			handlerutil.WriteJSONError(w, http.StatusInternalServerError, fmt.Sprintf("failed to save connection: %v", err))
 			return
 		}

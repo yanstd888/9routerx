@@ -134,43 +134,47 @@ func (h *DashboardHandler) HandleUpdateProviderNodeLimits(w http.ResponseWriter,
 	}
 
 	ctx := r.Context()
-	current, err := h.Repo.GetProviderLimits(ctx, id)
+	// The merge runs against the row as stored inside one transaction, so a
+	// concurrent edit of another field cannot be written back from a stale read.
+	// The callback can run again after a SQLITE_BUSY retry: it starts from the
+	// limits it is handed and rebuilds merged from them each time.
+	var merged db.ProviderLimits
+	err = h.Repo.MutateProviderLimits(ctx, id, func(current *db.ProviderLimits) error {
+		merged = *current
+		pairs := []struct {
+			field  string
+			patch  *int
+			target *int
+		}{
+			{"rpm", patch.RPM, &merged.RPM},
+			{"tpm", patch.TPM, &merged.TPM},
+			{"concurrency", patch.Concurrency, &merged.Concurrency},
+			{"tokenQuota", patch.TokenQuota, &merged.TokenQuota},
+			{"queueTimeoutMs", patch.QueueTimeoutMs, &merged.QueueTimeoutMs},
+		}
+		for _, p := range pairs {
+			v, err := mergeLimit(p.patch, p.target)
+			if err != nil {
+				return &limitPatchError{field: p.field, err: err}
+			}
+			*p.target = v
+		}
+		if patch.ContractExpiresAt != nil {
+			expires, err := normalizeContractExpiry(*patch.ContractExpiresAt)
+			if err != nil {
+				return &limitPatchError{field: "contractExpiresAt", err: err}
+			}
+			merged.ContractExpiresAt = expires
+		}
+		*current = merged
+		return nil
+	})
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-
-	merged := current
-	pairs := []struct {
-		field  string
-		patch  *int
-		target *int
-	}{
-		{"rpm", patch.RPM, &merged.RPM},
-		{"tpm", patch.TPM, &merged.TPM},
-		{"concurrency", patch.Concurrency, &merged.Concurrency},
-		{"tokenQuota", patch.TokenQuota, &merged.TokenQuota},
-		{"queueTimeoutMs", patch.QueueTimeoutMs, &merged.QueueTimeoutMs},
-	}
-	for _, p := range pairs {
-		v, err := mergeLimit(p.patch, p.target)
-		if err != nil {
-			handlerutil.WriteJSONError(w, http.StatusBadRequest, p.field+": "+err.Error())
+		var patchErr *limitPatchError
+		if errors.As(err, &patchErr) {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, patchErr.Error())
 			return
 		}
-		*p.target = v
-	}
-
-	if patch.ContractExpiresAt != nil {
-		expires, err := normalizeContractExpiry(*patch.ContractExpiresAt)
-		if err != nil {
-			handlerutil.WriteJSONError(w, http.StatusBadRequest, "contractExpiresAt: "+err.Error())
-			return
-		}
-		merged.ContractExpiresAt = expires
-	}
-
-	if err := h.Repo.SetProviderLimits(ctx, id, merged); err != nil {
 		if errors.Is(err, db.ErrNoSuchProviderNode) {
 			handlerutil.WriteJSONError(w, http.StatusNotFound, "provider node not found")
 			return
@@ -190,6 +194,16 @@ func (h *DashboardHandler) HandleUpdateProviderNodeLimits(w http.ResponseWriter,
 		"limits": res,
 	})
 }
+
+// limitPatchError carries one refused patch field out of the retryable mutate
+// callback, so the handler can answer 400 with the field name instead of a 500.
+type limitPatchError struct {
+	field string
+	err   error
+}
+
+func (e *limitPatchError) Error() string { return e.field + ": " + e.err.Error() }
+func (e *limitPatchError) Unwrap() error { return e.err }
 
 // normalizeContractExpiry validates the operator's timestamp and stores it in the
 // canonical shape the dispatch gate parses (RFC3339 UTC, or "" for no expiry).

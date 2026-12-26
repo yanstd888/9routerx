@@ -129,7 +129,7 @@ func (h *OAuthHandler) saveDevinCredential(token, name string, browser bool) (pk
 	if name == "" {
 		name = "Devin Desktop"
 	}
-	if err := h.persistConnection(id, "devin-desktop", name, data, ""); err != nil {
+	if err := h.persistConnection(id, "devin-desktop", name, data); err != nil {
 		return pkceExchangeResult{}, fmt.Errorf("save Devin connection: %w", err)
 	}
 	return pkceExchangeResult{ConnectionID: id, Name: name}, nil
