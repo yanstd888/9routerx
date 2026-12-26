@@ -303,6 +303,9 @@ func applyObservabilitySettings(s *SettingsData, raw map[string]any) {
 	if v := handlerutil.GetString(raw, "observabilityMode"); v != "" {
 		s.ObservabilityMode = v
 	}
+	if v, ok := raw["disablePayloadTruncation"].(bool); ok {
+		s.DisablePayloadTruncation = v
+	}
 	if v := settingsInt(raw["retentionDays"]); v >= 0 && raw["retentionDays"] != nil {
 		s.RetentionDays = v
 	}

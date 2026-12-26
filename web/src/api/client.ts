@@ -487,6 +487,8 @@ export interface Settings {
   /** Serve requests from the account that frees up first when all are cooling down. */
   forceFallback?: boolean
   enableObservability?: boolean
+  /** Store untruncated request messages and response content in new request details. */
+  disablePayloadTruncation?: boolean
   /** Proxy harvester daemon (default off: it dials public proxy feeds). */
   proxyHarvestEnabled?: boolean
   proxyHarvestTarget?: number

@@ -215,8 +215,11 @@ type SettingsData struct {
 	ProviderOverrides          map[string]ProviderOverrides    `json:"providerOverrides,omitempty"`
 	EnableObservability        bool                            `json:"enableObservability"`
 	ObservabilityMode          string                          `json:"observabilityMode,omitempty"`
-	RetentionDays              int                             `json:"retentionDays,omitempty"`
-	MaxRequestRecords          int                             `json:"maxRequestRecords,omitempty"`
+	// DisablePayloadTruncation stores full request messages and response
+	// content in new requestDetails rows. Default OFF: payloads stay truncated.
+	DisablePayloadTruncation bool `json:"disablePayloadTruncation,omitempty"`
+	RetentionDays            int  `json:"retentionDays,omitempty"`
+	MaxRequestRecords        int  `json:"maxRequestRecords,omitempty"`
 	// UsageHistoryRetentionDays bounds how far back the usage ledger is kept.
 	// It is a separate knob from RetentionDays on purpose: that one governs
 	// requestDetails, which is diagnostics nothing bills from, while this one

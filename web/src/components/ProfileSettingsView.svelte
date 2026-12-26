@@ -123,6 +123,7 @@
   }
   let sessionTimeout = $state('24h')
   let enableObservability = $state(false)
+  let disablePayloadTruncation = $state(false)
   let observabilityMode = $state<'full' | 'errors_only' | 'off'>('full')
   // Proxy harvester daemon: defaults match the backend's (off, 50 alive target,
   // 60-minute loop). Zero is never put in the inputs: the server ignores it.
@@ -408,6 +409,7 @@
       untrack(() => hydrateRequireLogin(settings.requireLogin))
       untrack(() => hydrateBackgroundAnimation(settings.backgroundAnimation))
       enableObservability = !!settings.enableObservability
+      disablePayloadTruncation = !!settings.disablePayloadTruncation
       proxyHarvestEnabled = !!settings.proxyHarvestEnabled
       if (typeof settings.proxyHarvestTarget === 'number' && settings.proxyHarvestTarget > 0) proxyHarvestTarget = settings.proxyHarvestTarget
       if (typeof settings.proxyHarvestLoopMinutes === 'number' && settings.proxyHarvestLoopMinutes >= 1) proxyHarvestLoopMinutes = settings.proxyHarvestLoopMinutes
@@ -462,6 +464,7 @@
         hydrateRequireLogin(s.requireLogin)
         hydrateBackgroundAnimation(s.backgroundAnimation)
         enableObservability = !!s.enableObservability
+        disablePayloadTruncation = !!s.disablePayloadTruncation
         proxyHarvestEnabled = !!s.proxyHarvestEnabled
         if (typeof s.proxyHarvestTarget === 'number' && s.proxyHarvestTarget > 0) proxyHarvestTarget = s.proxyHarvestTarget
         if (typeof s.proxyHarvestLoopMinutes === 'number' && s.proxyHarvestLoopMinutes >= 1) proxyHarvestLoopMinutes = s.proxyHarvestLoopMinutes
@@ -630,6 +633,7 @@
         ...(backgroundAnimationKnown ? { backgroundAnimation } : {}),
         sessionTimeout,
         enableObservability,
+        disablePayloadTruncation,
         proxyHarvestEnabled,
         proxyHarvestTarget,
         proxyHarvestLoopMinutes,
@@ -1734,6 +1738,21 @@
 
       <div class="space-y-4 text-xs">
         <p class="text-text-muted leading-relaxed">{t('Manage real-time request logging, retention limits, and storage compaction for diagnostic tables.')}</p>
+
+        <div class="flex items-center justify-between gap-3 p-3 rounded-xl bg-bg border border-border">
+          <div>
+            <p class="text-xs font-medium text-text-main">{t('Disable Payload Truncation')}</p>
+            <p class="text-[11px] text-text-subtle">
+              {t('Store full request messages and response content in new request details. Applies to new requests only and increases database size.')}
+            </p>
+          </div>
+          <Toggle
+            checked={disablePayloadTruncation}
+            size="sm"
+            label={t('Disable Payload Truncation')}
+            onChange={(val) => (disablePayloadTruncation = val)}
+          />
+        </div>
 
         <!-- Observability Mode & Retention Controls -->
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
