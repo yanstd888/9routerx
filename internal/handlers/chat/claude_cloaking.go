@@ -160,7 +160,7 @@ func randomUUID() string {
 // metadata.user_id into a Claude Messages request body.
 func applyClaudeCloaking(body []byte, apiKey, sessionID string) []byte {
 	var req map[string]any
-	if err := json.Unmarshal(body, &req); err != nil {
+	if err := json.UnmarshalNumbered(body, &req); err != nil {
 		return body
 	}
 	// `null` unmarshals without error and leaves req nil; the writes below would panic.
