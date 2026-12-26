@@ -2,6 +2,7 @@
 package guardrails
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -279,6 +280,64 @@ func TestOutboundBlockBeforeStatusUsesRealStatus(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), "billing@acme-corp.com") {
 		t.Errorf("blocked address reached the client: %q", rec.Body.String())
+	}
+}
+
+// TestOutboundPolicyUnavailableBeforeStatusUses451 pins the status split: an
+// unreadable policy is not a retryable upstream failure, and 502 would put it in
+// that class.
+func TestOutboundPolicyUnavailableBeforeStatusUses451(t *testing.T) {
+	rec := httptest.NewRecorder()
+	out := NewOutboundFor(rec, FailClosedEngine(), nil, FormatOpenAI)
+	if out == nil {
+		t.Fatal("fail-closed engine must produce a tap")
+	}
+	out.Write([]byte(chunk("hello")))
+
+	if rec.Code != http.StatusUnavailableForLegalReasons {
+		t.Fatalf("status = %d, want 451", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), "hello") {
+		t.Errorf("blocked content reached the client: %q", rec.Body.String())
+	}
+}
+
+// TestOutboundPolicyUnavailableAfterCommitIsExplicit covers the committed
+// stream: a normal stop/message_stop reads as a complete answer, so the client
+// must get an error event it can raise.
+func TestOutboundPolicyUnavailableAfterCommitIsExplicit(t *testing.T) {
+	cases := []struct {
+		name   string
+		format StreamFormat
+		want   []string
+		absent []string
+	}{
+		{"openai", FormatOpenAI, []string{`"type":"guardrail_error"`, `"code":"policy_unavailable"`, "data: [DONE]"}, nil},
+		{"claude", FormatClaude, []string{"event: error", `"type":"error"`}, []string{"message_stop"}},
+		{"responses", FormatResponses, []string{"event: response.failed", `"status":"failed"`}, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			out := NewOutboundFor(rec, NewEngine([]string{"pii"}, ActionBlock), nil, c.format)
+			out.committed = true
+			out.blocked = true
+			out.policyUnavailable = true
+			if err := out.writeTerminalFrames(); err != nil {
+				t.Fatalf("writeTerminalFrames: %v", err)
+			}
+			got := rec.Body.String()
+			for _, want := range c.want {
+				if !strings.Contains(got, want) {
+					t.Errorf("missing %q in %q", want, got)
+				}
+			}
+			for _, absent := range c.absent {
+				if strings.Contains(got, absent) {
+					t.Errorf("unexpected %q in %q", absent, got)
+				}
+			}
+		})
 	}
 }
 

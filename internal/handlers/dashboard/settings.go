@@ -573,7 +573,10 @@ func (h *DashboardHandler) HandleProxyTest(w http.ResponseWriter, r *http.Reques
 // one.
 func (h *DashboardHandler) changeDashboardPassword(currentPassword, newPassword string) error {
 	raw, err := h.Repo.GetSettingsRaw()
-	if err != nil || raw == nil {
+	if err != nil {
+		return fmt.Errorf("read settings: %w", err)
+	}
+	if raw == nil {
 		raw = map[string]any{}
 	}
 	hash, _ := raw["password"].(string)
@@ -606,19 +609,29 @@ func (h *DashboardHandler) changeDashboardPassword(currentPassword, newPassword 
 // bcrypt hash wins, otherwise INITIAL_PASSWORD wins, otherwise the well-known
 // "123456" default (upstream DEFAULT_PASSWORD) is accepted.
 func (h *DashboardHandler) verifyDashboardPassword(password string) bool {
+	ok, _ := h.verifyDashboardPasswordErr(password)
+	return ok
+}
+
+// verifyDashboardPasswordErr is verifyDashboardPassword with the storage error
+// kept separate from a wrong password: callers that reserve a login attempt
+// must release it on an infrastructure failure instead of counting a 503 as a
+// failed credential.
+func (h *DashboardHandler) verifyDashboardPasswordErr(password string) (bool, error) {
 	if password == "" {
-		return false
+		return false, nil
 	}
-	if raw, err := h.Repo.GetSettingsRaw(); err == nil {
-		if hash, _ := raw["password"].(string); hash != "" {
-			return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
-		}
+	if raw, err := h.Repo.GetSettingsRaw(); err != nil {
+		log.Error("auth", "password verify settings read failed", "error", err)
+		return false, fmt.Errorf("password verify settings read: %w", err)
+	} else if hash, _ := raw["password"].(string); hash != "" {
+		return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil, nil
 	}
 	initial := config.LoadConfig().InitialPassword
 	if initial == "" {
 		initial = defaultInitialPassword
 	}
-	return subtle.ConstantTimeCompare([]byte(initial), []byte(password)) == 1
+	return subtle.ConstantTimeCompare([]byte(initial), []byte(password)) == 1, nil
 }
 
 // trustedRequest reports whether the caller is a local CLI client, which the
@@ -658,10 +671,16 @@ func (h *DashboardHandler) stepUpPasswordAccepted(r *http.Request, password stri
 	// route's per-client lockout: otherwise the login route stops guessing
 	// after five failures while this one verifies bcrypt without limit.
 	ip := auth.LoginClientIP(r)
-	if locked, _ := auth.ReserveLoginAttempt(ip); locked {
+	locked, _, cancelAttempt := auth.ReserveLoginAttemptCancelable(ip)
+	if locked {
 		return false
 	}
-	if !h.verifyDashboardPassword(password) {
+	ok, err := h.verifyDashboardPasswordErr(password)
+	if err != nil {
+		cancelAttempt()
+		return false
+	}
+	if !ok {
 		return false
 	}
 	auth.RecordLoginSuccess(ip)
@@ -722,8 +741,19 @@ func validateNumericSettings(updates map[string]any) error {
 		if !ok || v == nil {
 			continue
 		}
-		switch v.(type) {
-		case float64, int, int64:
+		switch n := v.(type) {
+		case float64:
+			if math.IsNaN(n) || math.IsInf(n, 0) || n < 0 || n != math.Trunc(n) {
+				return fmt.Errorf("setting %s must be a non-negative whole number", key)
+			}
+		case int:
+			if n < 0 {
+				return fmt.Errorf("setting %s must be a non-negative whole number", key)
+			}
+		case int64:
+			if n < 0 {
+				return fmt.Errorf("setting %s must be a non-negative whole number", key)
+			}
 		default:
 			return fmt.Errorf("setting %s must be a number", key)
 		}
@@ -1628,6 +1658,13 @@ var importLimitIntFields = map[string][]string{
 	"combos": {"budgetLimitMicros"},
 }
 
+// importBoolFields lists boolean columns where a malformed value would be
+// coerced to false. hardCutoff=false turns the quota cutoff off, so a string
+// or a number other than 0/1 is rejected instead of silently disabling it.
+var importBoolFields = map[string][]string{
+	"apiKeys": {"hardCutoff"},
+}
+
 func validateImportRows(payload map[string]any) error {
 	for table, fields := range importLimitIntFields {
 		items, _ := payload[table].([]any)
@@ -1638,6 +1675,21 @@ func validateImportRows(payload map[string]any) error {
 			}
 			for _, field := range fields {
 				if _, err := strictImportInt(row[field], field); err != nil {
+					id, _ := row["id"].(string)
+					return fmt.Errorf("%s[%d] (id %q): %w", table, i, id, err)
+				}
+			}
+		}
+	}
+	for table, fields := range importBoolFields {
+		items, _ := payload[table].([]any)
+		for i, item := range items {
+			row, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			for _, field := range fields {
+				if err := strictImportBool(row[field], field); err != nil {
 					id, _ := row["id"].(string)
 					return fmt.Errorf("%s[%d] (id %q): %w", table, i, id, err)
 				}
@@ -1674,6 +1726,28 @@ func strictImportInt(v any, field string) (int, error) {
 	default:
 		return 0, fmt.Errorf("%s must be a number, got %T", field, v)
 	}
+}
+
+// strictImportBool validates a boolean import column. Only a real bool or the
+// integers 0/1 are accepted; a missing field keeps the zero value.
+func strictImportBool(v any, field string) error {
+	switch t := v.(type) {
+	case nil, bool:
+		return nil
+	case float64:
+		if t == 0 || t == 1 {
+			return nil
+		}
+	case int:
+		if t == 0 || t == 1 {
+			return nil
+		}
+	case int64:
+		if t == 0 || t == 1 {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s must be a boolean, got %v (%T)", field, v, v)
 }
 
 // preImportSnapshot writes a VACUUM INTO copy of the live database next to the
@@ -1869,11 +1943,42 @@ func normalizeBool(row map[string]any, key string) {
 }
 
 // boolToInt converts a JSON boolean backup value back to SQLite 0/1.
+// Unknown shapes default to disabled (0) and are logged, never enabled.
 func boolToInt(v any) int {
-	if b, ok := v.(bool); ok && !b {
+	switch b := v.(type) {
+	case bool:
+		if b {
+			return 1
+		}
+		return 0
+	case float64:
+		if b == 1 {
+			return 1
+		}
+		if b != 0 {
+			log.Warn("settings", "boolean column has non-0/1 number, defaulting to disabled", "value", b)
+		}
+		return 0
+	case int:
+		if b == 1 {
+			return 1
+		}
+		if b != 0 {
+			log.Warn("settings", "boolean column has non-0/1 number, defaulting to disabled", "value", b)
+		}
+		return 0
+	case int64:
+		if b == 1 {
+			return 1
+		}
+		if b != 0 {
+			log.Warn("settings", "boolean column has non-0/1 number, defaulting to disabled", "value", b)
+		}
+		return 0
+	default:
+		log.Warn("settings", "boolean column has unexpected type, defaulting to disabled", "type", fmt.Sprintf("%T", v))
 		return 0
 	}
-	return 1
 }
 
 // stringDefault returns v when it is a non-empty string, otherwise fallback

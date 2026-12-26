@@ -2,6 +2,7 @@
 package dashboard
 
 import (
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -61,7 +62,12 @@ func (h *DashboardHandler) handleLogin(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 
-	raw := settingsOrEmpty(h)
+	raw, err := settingsOrFail(h)
+	if err != nil {
+		log.Error("auth", "login settings read failed", "error", err)
+		writePlainError(w, http.StatusServiceUnavailable, "settings unavailable, try again")
+		return
+	}
 
 	// H-04: a request whose Host is not a loopback/IP/config host or a
 	// configured tunnel hostname is a DNS-rebinding attempt; refuse before any
@@ -84,24 +90,49 @@ func (h *DashboardHandler) handleLogin(w http.ResponseWriter, r *http.Request, s
 	// Reserve the attempt before the password check: the check-then-record pair
 	// around bcrypt let a parallel burst all pass the lockout check before the
 	// first failure was recorded.
-	if locked, retryAfter := auth.ReserveLoginAttempt(ip); locked {
+	locked, retryAfter, cancelAttempt := auth.ReserveLoginAttemptCancelable(ip)
+	if locked {
 		writeLoginLocked(w, retryAfter)
 		return
 	}
 
-	if h.verifyDashboardPassword(payload.Password) {
-		if secondFactorStep && !h.readTOTPConfig().Enabled {
-			noStore(w)
-			handlerutil.WriteJSON(w, http.StatusBadRequest, map[string]any{
-				"success": false,
-				"error":   "Two-factor authentication is not enabled.",
-			})
+	passwordOK, verifyErr := h.verifyDashboardPasswordErr(payload.Password)
+	if verifyErr != nil {
+		cancelAttempt()
+		log.Error("auth", "login password verification failed", "error", verifyErr)
+		writePlainError(w, http.StatusServiceUnavailable, "settings unavailable, try again")
+		return
+	}
+	if passwordOK {
+		if secondFactorStep {
+			cfg, err := h.readTOTPConfig()
+			if err != nil {
+				cancelAttempt()
+				log.Error("auth", "totp config read failed", "error", err)
+				writePlainError(w, http.StatusServiceUnavailable, "two-factor configuration unreadable; fix the stored TOTP settings")
+				return
+			}
+			if !cfg.Enabled {
+				cancelAttempt()
+				noStore(w)
+				handlerutil.WriteJSON(w, http.StatusBadRequest, map[string]any{
+					"success": false,
+					"error":   "Two-factor authentication is not enabled.",
+				})
+				return
+			}
+		}
+		secondFactorRequired, proceed, gateErr := h.totpLoginGate(w, r, payload, ip)
+		if gateErr != nil {
+			cancelAttempt()
+			log.Error("auth", "totp gate failed", "error", gateErr)
+			writePlainError(w, http.StatusServiceUnavailable, "two-factor configuration unreadable; fix the stored TOTP settings")
 			return
 		}
-		secondFactorRequired, proceed := h.totpLoginGate(w, r, payload, ip)
 		if secondFactorRequired {
 			// Password was right; the caller still needs to supply a code. No
 			// session, no success audit record, and no failed-attempt penalty.
+			cancelAttempt()
 			noStore(w)
 			handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 				"success":      false,
@@ -341,6 +372,23 @@ func (h *DashboardHandler) HandleRequireLogin(w http.ResponseWriter, r *http.Req
 		"tailscaleUrl":          stringOr(raw, "tailscaleUrl", ""),
 		"authenticated":         auth.SessionValid(r),
 	})
+}
+
+// settingsOrFail is settingsOrEmpty for gates that must fail closed: a
+// storage error is returned instead of being read as "nothing configured".
+// A nil map is still a fresh install, not an error.
+func settingsOrFail(h *DashboardHandler) (map[string]any, error) {
+	if h == nil || h.Repo == nil {
+		return nil, errors.New("settings store unavailable")
+	}
+	raw, err := h.Repo.GetSettingsRaw()
+	if err != nil {
+		return nil, err
+	}
+	if raw == nil {
+		return map[string]any{}, nil
+	}
+	return raw, nil
 }
 
 // settingsOrEmpty loads the raw settings map, falling back to an empty map so a

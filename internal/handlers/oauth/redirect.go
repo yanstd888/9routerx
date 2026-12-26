@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/yanstd888/9routerx/internal/auth"
 )
 
 // defaultCallbackHost is the last-resort host when the request carries no Host
@@ -44,13 +46,12 @@ func isOwnOrLoopbackHost(host string) bool {
 	return strings.EqualFold(host, defaultCallbackHost)
 }
 
-// requestHost returns the host the dashboard was opened on, honoring
-// reverse-proxy headers (vite dev proxy passes the browser host through).
+// requestHost returns the host the dashboard was opened on. X-Forwarded-Host
+// is honored only from a trusted proxy, and only its last hop (proxies append,
+// so the first entry is client-controlled). Otherwise the request Host wins.
 func requestHost(r *http.Request) string {
-	if fwd := r.Header.Get("X-Forwarded-Host"); fwd != "" {
-		if h := strings.TrimSpace(strings.Split(fwd, ",")[0]); h != "" {
-			return h
-		}
+	if fwd := auth.ForwardedHeader(r, "X-Forwarded-Host"); fwd != "" {
+		return fwd
 	}
 	if r.Host != "" {
 		return r.Host
@@ -58,15 +59,14 @@ func requestHost(r *http.Request) string {
 	return defaultCallbackHost
 }
 
-// requestScheme returns https when the request came over TLS or a proxy says so.
+// requestScheme returns https when the request came over TLS or a trusted
+// proxy says so. Like requestHost, the forwarded value is last-hop only.
 func requestScheme(r *http.Request) string {
 	if r.TLS != nil {
 		return "https"
 	}
-	if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
-		if p := strings.ToLower(strings.TrimSpace(strings.Split(proto, ",")[0])); p == "https" || p == "http" {
-			return p
-		}
+	if proto := strings.ToLower(auth.ForwardedHeader(r, "X-Forwarded-Proto")); proto == "https" || proto == "http" {
+		return proto
 	}
 	return "http"
 }
