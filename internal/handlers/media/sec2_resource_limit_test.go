@@ -131,7 +131,7 @@ func TestSec2_CodexImageStreamDropsOversizedFrame(t *testing.T) {
 	}
 	stream.WriteString("\ndata: \"end\"]}\n\n")
 
-	image, _ := parseCodexImageStream(strings.NewReader(stream.String()))
+	image, _, _ := parseCodexImageStream(strings.NewReader(stream.String()))
 	if image != "small" {
 		t.Fatalf("image = %q, want the small frame: the oversized frame must be dropped", image)
 	}

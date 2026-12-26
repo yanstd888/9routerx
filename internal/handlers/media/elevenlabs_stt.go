@@ -259,9 +259,14 @@ func (h *MediaHandler) handleElevenLabsSTT(w http.ResponseWriter, r *http.Reques
 			}
 			return fmt.Errorf("no active connection for %s: %w", provider, err)
 		}
-		if attemptErr := h.tryElevenLabsSTTConn(w, r, form, conn, connData); attemptErr == nil {
+		attemptErr := h.tryElevenLabsSTTConn(w, r, form, conn, connData)
+		if attemptErr == nil {
 			return nil
-		} else if !handlerutil.ProbeConnectionRecorderFrom(r.Context()).KeepPreviousFailure() {
+		}
+		// Keep the previous failure when the probe policy asks for it, but
+		// never drop the only error we have: a nil lastErr would end the loop
+		// reporting success after a failed attempt.
+		if lastErr == nil || !handlerutil.ProbeConnectionRecorderFrom(r.Context()).KeepPreviousFailure() {
 			lastErr = attemptErr
 		}
 		if usePinned {

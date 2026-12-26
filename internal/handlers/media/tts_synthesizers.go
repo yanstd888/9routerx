@@ -2,6 +2,7 @@
 package media
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	json "encoding/json/v2"
@@ -45,6 +46,18 @@ func doDirectOrClient(ctx context.Context, client *http.Client, req *http.Reques
 	if client == nil {
 		client = directHTTPClient
 	}
+	// req.Clone shares the Body reader, and Do consumes and closes it, so a
+	// retry must replay from a buffer instead of the spent reader.
+	var bodyBytes []byte
+	if req.Body != nil {
+		var readErr error
+		bodyBytes, readErr = io.ReadAll(req.Body)
+		if readErr != nil {
+			return nil, readErr
+		}
+		_ = req.Body.Close()
+		req.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		// Transport-level failure only: retry once direct. A real upstream
@@ -54,6 +67,9 @@ func doDirectOrClient(ctx context.Context, client *http.Client, req *http.Reques
 			_ = resp.Body.Close()
 		}
 		reqClone := req.Clone(ctx)
+		if bodyBytes != nil {
+			reqClone.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+		}
 		return directHTTPClient.Do(reqClone)
 	}
 	return resp, nil

@@ -11,6 +11,7 @@ import (
 	"github.com/yanstd888/9routerx/internal/db"
 	"github.com/yanstd888/9routerx/internal/handlerutil"
 	"github.com/yanstd888/9routerx/internal/log"
+	"github.com/yanstd888/9routerx/internal/middleware"
 )
 
 // Per-API-key model access control (F-7) — dashboard surface.
@@ -75,7 +76,7 @@ func (h *DashboardHandler) HandleSetApiKeyModels(w http.ResponseWriter, r *http.
 
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read request body")
+		middleware.WriteBodyReadError(w, r, err)
 		return
 	}
 	defer func() { _ = r.Body.Close() }()

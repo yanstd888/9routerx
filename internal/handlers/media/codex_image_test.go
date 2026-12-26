@@ -359,7 +359,7 @@ func assertOptionalToken(t *testing.T, name string, got, want *int) {
 func TestParseCodexImageStream(t *testing.T) {
 	t.Run("usage nested under response", func(t *testing.T) {
 		stream := codexImageStream("aW1hZ2U=", `{"input_tokens":8,"output_tokens":2}`)
-		image, usage := parseCodexImageStream(strings.NewReader(stream))
+		image, usage, _ := parseCodexImageStream(strings.NewReader(stream))
 		if image != "aW1hZ2U=" {
 			t.Errorf("image = %q, want aW1hZ2U=", image)
 		}
@@ -373,7 +373,7 @@ func TestParseCodexImageStream(t *testing.T) {
 			`data: {"item":{"type":"image_generation_call","result":"aW1n"}}` + "\n\n" +
 			"event: response.done\n" +
 			`data: {"usage":{"input_tokens":3,"output_tokens":4,"total_tokens":7}}` + "\n\n"
-		image, usage := parseCodexImageStream(strings.NewReader(stream))
+		image, usage, _ := parseCodexImageStream(strings.NewReader(stream))
 		if image != "aW1n" {
 			t.Errorf("image = %q, want aW1n", image)
 		}
@@ -385,7 +385,7 @@ func TestParseCodexImageStream(t *testing.T) {
 	t.Run("no usage reported", func(t *testing.T) {
 		stream := "event: response.output_item.done\n" +
 			`data: {"item":{"type":"image_generation_call","result":"aW1n"}}` + "\n\n"
-		_, usage := parseCodexImageStream(strings.NewReader(stream))
+		_, usage, _ := parseCodexImageStream(strings.NewReader(stream))
 		if usage != nil {
 			t.Errorf("usage = %+v, want none", usage)
 		}
@@ -394,7 +394,7 @@ func TestParseCodexImageStream(t *testing.T) {
 	t.Run("no image reported", func(t *testing.T) {
 		stream := "event: response.completed\n" +
 			`data: {"response":{"usage":{"input_tokens":1,"output_tokens":1}}}` + "\n\n"
-		image, _ := parseCodexImageStream(strings.NewReader(stream))
+		image, _, _ := parseCodexImageStream(strings.NewReader(stream))
 		if image != "" {
 			t.Errorf("image = %q, want none so the caller errors", image)
 		}
@@ -405,7 +405,7 @@ func TestParseCodexImageStream(t *testing.T) {
 			`data: {"item":{"type":"image_generation_call","result":"first"}}` + "\n\n" +
 			"event: response.output_item.done\n" +
 			`data: {"item":{"type":"image_generation_call","result":"second"}}` + "\n\n"
-		image, _ := parseCodexImageStream(strings.NewReader(stream))
+		image, _, _ := parseCodexImageStream(strings.NewReader(stream))
 		if image != "second" {
 			t.Errorf("image = %q, want the final one", image)
 		}

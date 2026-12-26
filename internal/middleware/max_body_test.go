@@ -180,3 +180,40 @@ func TestHumanBytes(t *testing.T) {
 		})
 	}
 }
+
+// TestCapBodyHonorsRequestCeiling pins the handler-boundary cap: it must keep
+// the ceiling already recorded by the route middleware (a raised media limit
+// must not be shrunk back to the default) and fall back to the default when no
+// middleware ran.
+func TestCapBodyHonorsRequestCeiling(t *testing.T) {
+	tests := []struct {
+		name     string
+		ctxLimit int64
+		bodySize int
+		want     int
+	}{
+		{name: "default ceiling without middleware", bodySize: DefaultMaxBodySize + 1, want: http.StatusRequestEntityTooLarge},
+		{name: "raised context ceiling is kept", ctxLimit: 4096, bodySize: 2048, want: http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				CapBody(w, r)
+				if _, err := io.ReadAll(r.Body); err != nil {
+					WriteBodyReadError(w, r, err)
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+			})
+			req := httptest.NewRequest("POST", "/api/test", bytes.NewReader(make([]byte, tt.bodySize)))
+			if tt.ctxLimit > 0 {
+				req = req.WithContext(WithBodyLimit(req.Context(), tt.ctxLimit))
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != tt.want {
+				t.Fatalf("status = %d, want %d: %s", rec.Code, tt.want, rec.Body.String())
+			}
+		})
+	}
+}

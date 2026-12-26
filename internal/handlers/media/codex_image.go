@@ -360,7 +360,10 @@ func (h *MediaHandler) tryCodexImageConn(w http.ResponseWriter, r *http.Request,
 		return h.codexImageUpstreamError(r, resp.StatusCode, respBody, conn, cleanModel)
 	}
 
-	image, usage := parseCodexImageStream(resp.Body)
+	image, usage, err := parseCodexImageStream(resp.Body)
+	if err != nil {
+		return fmt.Errorf("codex image stream read failed: %w", err)
+	}
 	if image == "" {
 		return fmt.Errorf("codex did not return an image: the account may not be entitled (paid ChatGPT plan required)")
 	}

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/yanstd888/9routerx/internal/log"
+	"github.com/yanstd888/9routerx/internal/middleware"
 )
 
 func TestConsoleLogsLevelGetPut(t *testing.T) {
@@ -56,5 +57,18 @@ func TestConsoleLogsLevelGetPut(t *testing.T) {
 	}
 	if log.LevelString() != "info" {
 		t.Fatalf("invalid PUT changed level to %s", log.LevelString())
+	}
+}
+
+// TestConsoleLogsLevelPutCapsBody pins that the level endpoint bounds its body:
+// an oversized payload is a 413, not an unbounded read.
+func TestConsoleLogsLevelPutCapsBody(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPut, "/translator/console-logs/level",
+		strings.NewReader(strings.Repeat("x", 2048)))
+	req = req.WithContext(middleware.WithBodyLimit(req.Context(), 1024))
+	rec := httptest.NewRecorder()
+	HandleConsoleLogsLevelPut(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413, got %d: %s", rec.Code, rec.Body.String())
 	}
 }

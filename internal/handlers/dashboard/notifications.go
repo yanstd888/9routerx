@@ -10,6 +10,7 @@ import (
 	json "encoding/json/v2"
 
 	"github.com/yanstd888/9routerx/internal/handlerutil"
+	"github.com/yanstd888/9routerx/internal/middleware"
 	"github.com/yanstd888/9routerx/internal/notifications"
 )
 
@@ -56,9 +57,10 @@ func (h *DashboardHandler) HandleGetUnreadNotificationCount(w http.ResponseWrite
 
 // HandlePostNotifications handles POST /api/notifications (actions: "read", "ack", "clear").
 func (h *DashboardHandler) HandlePostNotifications(w http.ResponseWriter, r *http.Request) {
+	middleware.CapBody(w, r)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
+		middleware.WriteBodyReadError(w, r, err)
 		return
 	}
 	defer func() { _ = r.Body.Close() }()
@@ -112,9 +114,10 @@ func (h *DashboardHandler) HandlePostNotifications(w http.ResponseWriter, r *htt
 
 // HandleAckNotifications handles POST /api/notifications/ack.
 func (h *DashboardHandler) HandleAckNotifications(w http.ResponseWriter, r *http.Request) {
+	middleware.CapBody(w, r)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
+		middleware.WriteBodyReadError(w, r, err)
 		return
 	}
 	defer func() { _ = r.Body.Close() }()

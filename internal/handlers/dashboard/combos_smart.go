@@ -16,6 +16,7 @@ import (
 	"github.com/yanstd888/9routerx/internal/combos/smart"
 	"github.com/yanstd888/9routerx/internal/handlerutil"
 	"github.com/yanstd888/9routerx/internal/log"
+	"github.com/yanstd888/9routerx/internal/middleware"
 	"github.com/yanstd888/9routerx/internal/providers"
 )
 
@@ -50,9 +51,8 @@ func (h *DashboardHandler) HandleComboSmartPreview(w http.ResponseWriter, r *htt
 		return
 	}
 
-	body, err := readJSONBody(r)
+	body, err := readJSONBody(w, r)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
 
@@ -125,9 +125,8 @@ func (h *DashboardHandler) HandleComboSmartLoad(w http.ResponseWriter, r *http.R
 		handlerutil.WriteJSONError(w, http.StatusNotFound, "combo not found")
 		return
 	}
-	body, err := readJSONBody(r)
+	body, err := readJSONBody(w, r)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
 		return
 	}
 	var rules []smart.Rule
@@ -532,9 +531,10 @@ func writeSmartRuleError(w http.ResponseWriter, code, detail string) {
 
 // readJSONBody decodes a request body into a map. An empty body is an empty
 // map, which is how the preview endpoint is called with nothing to preview.
-func readJSONBody(r *http.Request) (map[string]any, error) {
+func readJSONBody(w http.ResponseWriter, r *http.Request) (map[string]any, error) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
+		middleware.WriteBodyReadError(w, r, err)
 		return nil, err
 	}
 	defer func() { _ = r.Body.Close() }()
@@ -543,6 +543,7 @@ func readJSONBody(r *http.Request) (map[string]any, error) {
 	}
 	var out map[string]any
 	if err := json.Unmarshal(body, &out); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid JSON body")
 		return nil, err
 	}
 	return out, nil

@@ -20,6 +20,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/yanstd888/9routerx/internal/db"
+	"github.com/yanstd888/9routerx/internal/middleware"
 )
 
 func newTestRepo(t *testing.T) (*db.Repo, func()) {
@@ -218,5 +219,24 @@ func TestMustReadCapsTheBody(t *testing.T) {
 	small := &http.Response{Body: io.NopCloser(strings.NewReader("ok"))}
 	if got := string(mustRead(small)); got != "ok" {
 		t.Fatalf("mustRead() = %q, want the whole small body", got)
+	}
+}
+
+// TestDecodeJSONBodyCapsBody pins that the tolerated JSON body of the SSO test
+// endpoints is still bounded: a missing/malformed body is tolerated, an
+// oversized one is a 413.
+func TestDecodeJSONBodyCapsBody(t *testing.T) {
+	repo, cleanup := newTestRepo(t)
+	defer cleanup()
+	h := NewHandler(repo)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/auth/oidc/test",
+		strings.NewReader(strings.Repeat("x", 2048)))
+	req = req.WithContext(middleware.WithBodyLimit(req.Context(), 1024))
+	rec := httptest.NewRecorder()
+	h.HandleOidcTest(rec, req)
+
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413, got %d: %s", rec.Code, rec.Body.String())
 	}
 }

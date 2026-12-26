@@ -24,6 +24,7 @@ import (
 	"github.com/yanstd888/9routerx/internal/auth"
 	"github.com/yanstd888/9routerx/internal/db"
 	"github.com/yanstd888/9routerx/internal/handlerutil"
+	"github.com/yanstd888/9routerx/internal/middleware"
 	"github.com/yanstd888/9routerx/internal/proxy"
 )
 
@@ -59,7 +60,7 @@ func (h *Handler) HandleOidcTest(w http.ResponseWriter, r *http.Request) {
 		ClientSecret string `json:"clientSecret"`
 	}
 	// Next treats a missing/invalid body as {}.
-	decodeJSONBody(r, &body)
+	decodeJSONBody(w, r, &body)
 
 	settings, _ := h.Repo.GetSettingsRaw()
 	if settings == nil {
@@ -141,7 +142,7 @@ func (h *Handler) HandleSamlTest(w http.ResponseWriter, r *http.Request) {
 		SamlIssuer     string `json:"samlIssuer"`
 		SamlCert       string `json:"samlCert"`
 	}
-	decodeJSONBody(r, &body)
+	decodeJSONBody(w, r, &body)
 
 	settings, _ := h.Repo.GetSettingsRaw()
 	if settings == nil {
@@ -447,9 +448,11 @@ func formatCertificate(cert string) []byte {
 
 // decodeJSONBody parses the request body, tolerating a missing or invalid body
 // the way Next's body.json().catch(() => ({})) does.
-func decodeJSONBody(r *http.Request, dst any) {
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) {
+	middleware.CapBody(w, r)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
+		middleware.WriteBodyReadError(w, r, err)
 		return
 	}
 	_ = json.Unmarshal(body, dst)
