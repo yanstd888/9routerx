@@ -3,11 +3,15 @@ package chat
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	json "github.com/yanstd888/9routerx/internal/fastjson"
 	"github.com/yanstd888/9routerx/internal/middleware"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/yanstd888/9routerx/internal/constants"
@@ -169,20 +173,116 @@ func (h *ChatHandler) HandleAudioSpeech(w http.ResponseWriter, r *http.Request) 
 	h.forwardMultimodal(w, r, ctx, "/audio/speech", body)
 }
 
+// formValueFromBody reads one field from an in-memory multipart or URL-encoded
+// form body, leaving the caller's bytes intact for forwarding.
+func formValueFromBody(body []byte, contentType, key string) string {
+	mediaType, params, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return ""
+	}
+	switch {
+	case strings.HasPrefix(mediaType, "multipart/"):
+		boundary := params["boundary"]
+		if boundary == "" {
+			return ""
+		}
+		mr := multipart.NewReader(bytes.NewReader(body), boundary)
+		for {
+			part, err := mr.NextPart()
+			if err != nil {
+				return ""
+			}
+			if part.FormName() == key {
+				val, _ := io.ReadAll(io.LimitReader(part, 1<<20))
+				_ = part.Close()
+				return string(val)
+			}
+			_ = part.Close()
+		}
+	case mediaType == "application/x-www-form-urlencoded":
+		values, err := url.ParseQuery(string(body))
+		if err != nil {
+			return ""
+		}
+		return values.Get(key)
+	default:
+		return ""
+	}
+}
+
+// rewriteMultipartFormField replaces one field in an in-memory multipart or
+// URL-encoded body while preserving every other part byte-for-byte.
+func rewriteMultipartFormField(body []byte, contentType, key, value string) ([]byte, error) {
+	mediaType, params, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return body, nil
+	}
+	switch {
+	case strings.HasPrefix(mediaType, "multipart/"):
+		boundary := params["boundary"]
+		if boundary == "" {
+			return body, nil
+		}
+		mr := multipart.NewReader(bytes.NewReader(body), boundary)
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		if err := mw.SetBoundary(boundary); err != nil {
+			return nil, err
+		}
+		for {
+			part, err := mr.NextPart()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				return nil, err
+			}
+			dst, err := mw.CreatePart(part.Header)
+			if err != nil {
+				_ = part.Close()
+				return nil, err
+			}
+			if part.FormName() == key {
+				_, err = io.WriteString(dst, value)
+			} else {
+				_, err = io.Copy(dst, part)
+			}
+			_ = part.Close()
+			if err != nil {
+				return nil, err
+			}
+		}
+		if err := mw.Close(); err != nil {
+			return nil, err
+		}
+		return buf.Bytes(), nil
+	case mediaType == "application/x-www-form-urlencoded":
+		values, err := url.ParseQuery(string(body))
+		if err != nil {
+			return body, nil
+		}
+		values.Set(key, value)
+		return []byte(values.Encode()), nil
+	default:
+		return body, nil
+	}
+}
+
 // HandleAudioTranscriptions forwards /v1/audio/transcriptions (STT) requests upstream.
 func (h *ChatHandler) HandleAudioTranscriptions(w http.ResponseWriter, r *http.Request) {
-	model := r.FormValue("model")
-	if model == "" {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing model")
-		return
-	}
-
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		middleware.WriteBodyReadError(w, r, err)
 		return
 	}
 	defer func() { _ = r.Body.Close() }()
+
+	contentType := r.Header.Get(constants.HeaderContentType)
+	model := formValueFromBody(body, contentType, "model")
+	if model == "" {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing model")
+		return
+	}
 	modelInfo, err := h.resolveModel(model)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
@@ -193,15 +293,20 @@ func (h *ChatHandler) HandleAudioTranscriptions(w http.ResponseWriter, r *http.R
 		handlerutil.WriteJSONError(w, statusForModelErr(err), err.Error())
 		return
 	}
+	finalBody, err := rewriteMultipartFormField(body, contentType, "model", modelInfo.Model)
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid multipart form data")
+		return
+	}
 
 	url := multimodalPath(ctx.providerCfg, "/audio/transcriptions")
-	req, err := http.NewRequestWithContext(r.Context(), "POST", url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(r.Context(), "POST", url, bytes.NewReader(finalBody))
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, fmt.Sprintf("create request: %v", err))
 		return
 	}
-	if ct := r.Header.Get(constants.HeaderContentType); ct != "" {
-		req.Header.Set(constants.HeaderContentType, ct)
+	if contentType != "" {
+		req.Header.Set(constants.HeaderContentType, contentType)
 	}
 	handlerutil.SetAuthHeader(req, ctx.apiKey, ctx.providerCfg.AuthHeader, ctx.providerCfg.AuthScheme)
 
