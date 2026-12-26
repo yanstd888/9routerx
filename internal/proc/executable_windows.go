@@ -5,6 +5,7 @@ package proc
 
 import (
 	"fmt"
+	"strings"
 
 	"golang.org/x/sys/windows"
 )
@@ -27,3 +28,27 @@ func executablePath(pid int) (string, error) {
 	}
 	return windows.UTF16ToString(buf[:n]), nil
 }
+
+// longPath expands 8.3 short components (C:\Users\SMATTA~1 -> C:\Users\SM Atta
+// Farid) so a path reported for a live process matches the one os.Executable
+// gives this process. A path that no longer exists, or any failure, returns
+// the input unchanged: comparison then falls back to its cleaned form.
+func longPath(path string) string {
+	if path == "" {
+		return ""
+	}
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return path
+	}
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	n, err := windows.GetLongPathName(p, &buf[0], uint32(len(buf)))
+	if err != nil || n == 0 || int(n) > len(buf) {
+		return path
+	}
+	return windows.UTF16ToString(buf[:n])
+}
+
+// equalPath compares two resolved paths the way Windows names files: case
+// insensitively. C:\Foo\9routerx.exe and c:\foo\9routerx.exe are one binary.
+func equalPath(a, b string) bool { return strings.EqualFold(a, b) }

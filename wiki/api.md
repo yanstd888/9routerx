@@ -125,6 +125,7 @@ GET    /api/combos
 POST   /api/combos
 POST   /api/combos/auto-free          Build a free-tier chain
 POST   /api/combos/auto-family        Build per-family chains
+POST   /api/combos/auto-intelligence  Build a strongest-first chain from reachable models (?limit=1..50, default 12)
 GET    /api/combos/presets            Cursor / Claude preset lists
 POST   /api/combos/presets            Create from presets
 PUT    /api/combos/{id}
@@ -162,6 +163,7 @@ GET    /api/plans/{id}/keys           Keys inheriting a plan
 ### Models
 
 ```text
+GET    /api/models/available          Callable-model count, connection-scoped ({count, connections, mode})
 GET    /api/models/custom
 POST   /api/models/custom
 DELETE /api/models/custom/{key}

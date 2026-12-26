@@ -40,7 +40,8 @@ export interface ComboStrategyInfo {
  */
 export const COMBO_STRATEGIES = [
   { value: 'inherit', label: 'Inherit global strategy' },
-  { value: 'fallback', label: 'Fallback — try in order' },
+  { value: 'fallback', label: 'Fallback - try in order' },
+  { value: 'intelligence', label: 'Intelligence - strongest model first' },
   { value: 'round-robin', label: 'Round Robin — rotate' },
   { value: 'sticky', label: 'Sticky — stay until the limit' },
   { value: 'capacity', label: 'Capacity — prefer free tiers' },
@@ -65,6 +66,20 @@ export const COMBO_STRATEGIES = [
  * round-robin again. Removal now has to be an explicit choice.
  */
 export const INHERIT_STRATEGY = 'inherit'
+
+/**
+ * Strategy written to the combo row itself on create AND update.
+ *
+ * A new combo starts on `fallback` (the historical default), and an existing
+ * combo keeps whatever strategy it already carries, so a plain save cannot
+ * silently drop the operator's choice.
+ */
+export const DEFAULT_COMBO_STRATEGY = 'fallback'
+
+/** The strategy to persist on a combo write — never an empty string. */
+export function comboWriteStrategy(existing?: string | null): string {
+  return existing || DEFAULT_COMBO_STRATEGY
+}
 
 // The global "Combo Routing Mode" calls try-in-order `first-model`, while a
 // combo card calls it `fallback`. applyComboStrategy treats an unrecognised

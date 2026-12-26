@@ -2,8 +2,10 @@
 import { describe, expect, it } from 'bun:test'
 import {
   clearJudgeModel,
+  comboWriteStrategy,
   COMBO_SORT_OPTIONS,
   COMBO_STRATEGIES,
+  DEFAULT_COMBO_STRATEGY,
   effectiveComboStrategy,
   isComboSorted,
   MAX_FIRST_TOKEN_TIMEOUT_MS,
@@ -56,7 +58,7 @@ describe('resolveComboStrategy', () => {
   })
 
   it('passes a real per-combo strategy through unchanged', () => {
-    for (const value of ['round-robin', 'sticky', 'capacity', 'fusion', 'tokenmaxxing']) {
+    for (const value of ['intelligence', 'round-robin', 'sticky', 'capacity', 'fusion', 'tokenmaxxing']) {
       expect(resolveComboStrategy(value)).toBe(value)
     }
   })
@@ -73,6 +75,27 @@ describe('resolveComboStrategy', () => {
       expect(strategy.value.length).toBeGreaterThan(0)
       expect(strategy.label.length).toBeGreaterThan(0)
     }
+  })
+})
+
+describe('comboWriteStrategy', () => {
+  // CombosView sends this on BOTH create and update. The update path used to
+  // omit `strategy` entirely, so editing a combo silently dropped its choice.
+  it('defaults a new combo to fallback', () => {
+    expect(DEFAULT_COMBO_STRATEGY).toBe('fallback')
+    expect(comboWriteStrategy()).toBe('fallback')
+    expect(comboWriteStrategy('')).toBe('fallback')
+    expect(comboWriteStrategy(null)).toBe('fallback')
+  })
+
+  it('keeps the strategy an existing combo already carries on update', () => {
+    expect(comboWriteStrategy('intelligence')).toBe('intelligence')
+    expect(comboWriteStrategy('round-robin')).toBe('round-robin')
+    expect(comboWriteStrategy('fusion')).toBe('fusion')
+  })
+
+  it('writes a value the strategy catalog can render', () => {
+    expect(OPTION_VALUES).toContain(DEFAULT_COMBO_STRATEGY)
   })
 })
 

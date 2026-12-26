@@ -18,6 +18,9 @@ import { existsSync, readFileSync, statSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'bun:test'
 
+import { getIconPath, SVG_ONLY_PROVIDERS } from '../components/connections/types'
+import { __setProviderCatalogForTest, PROVIDER_CATALOG } from './providers'
+
 const PROVIDERS_DIR = join(import.meta.dirname, '..', '..', 'public', 'providers')
 
 /** Rendered at 32×32, so 512×512 is 256× the pixels the browser draws. */
@@ -76,13 +79,36 @@ describe('provider artwork budget', () => {
 
 
 // The svg-only artwork (no .png build exists) must resolve through
-// getIconPath instead of 404-ing on the generic .png return (Gate 76).
+// getIconPath instead of 404-ing on the generic .png return (Gate 76). The
+// on-disk inventory is the source of truth here: four providers shipped as
+// SVG after the original hand-maintained list and kept requesting a missing
+// .png, which surfaced as a 404 on the providers overview.
 describe('svg-only provider artwork', () => {
-  it('exists on disk and is resolved as .svg by getIconPath', () => {
-    const svgOnly = ['atmorouter', 'codewhale', 'hcnsec', 'runcrate', 'smelt']
-    for (const id of svgOnly) {
-      const svgPath = join(PROVIDERS_DIR, `${id}.svg`)
-      expect(existsSync(svgPath)).toBe(true)
+  it('resolves every svg-only file and no stale entry', () => {
+    const files = readdirSync(PROVIDERS_DIR)
+    const pngs = new Set(files.filter((f) => f.endsWith('.png')).map((f) => f.slice(0, -4)))
+    const svgOnly = new Set(
+      files.filter((f) => f.endsWith('.svg') && !pngs.has(f.slice(0, -4))).map((f) => f.slice(0, -4))
+    )
+
+    // getIconPath resolves an id through the catalog the app loads at boot;
+    // a unit test has no server, so install those ids for this assertion only.
+    const savedCatalog = PROVIDER_CATALOG.slice()
+    try {
+      __setProviderCatalogForTest(
+        [...svgOnly].map((id) => ({ id, name: id, category: 'apikey' as const }))
+      )
+      for (const id of svgOnly) {
+        expect(SVG_ONLY_PROVIDERS.has(id), `${id} has only SVG artwork but is not in SVG_ONLY_PROVIDERS`).toBe(true)
+        expect(getIconPath(id)).toBe(`/providers/${id}.svg`)
+      }
+    } finally {
+      __setProviderCatalogForTest(savedCatalog)
+    }
+
+    for (const id of SVG_ONLY_PROVIDERS) {
+      expect(svgOnly.has(id), `${id} is in SVG_ONLY_PROVIDERS but has no SVG-only artwork on disk`).toBe(true)
+      expect(existsSync(join(PROVIDERS_DIR, `${id}.svg`))).toBe(true)
       expect(existsSync(join(PROVIDERS_DIR, `${id}.png`))).toBe(false)
     }
   })

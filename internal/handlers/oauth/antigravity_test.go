@@ -2,6 +2,7 @@
 package oauth
 
 import (
+	"encoding/base64"
 	json "encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
@@ -278,6 +279,127 @@ func TestHandleAntigravityExchangeSuccess(t *testing.T) {
 	}
 	if dataMap2["projectId"] != "my-custom-project" {
 		t.Errorf("expected custom projectId 'my-custom-project' to be preserved, got %v", dataMap2["projectId"])
+	}
+}
+
+// TestHandleAntigravityExchange_TwoAccountsGetDistinctIDs pins the owner's
+// sign-in contract: two Google accounts signing in must produce two rows with
+// two distinct connection ids, and re-signing one must update only that row —
+// never overwrite the other account or collapse both into one connection.
+func TestHandleAntigravityExchange_TwoAccountsGetDistinctIDs(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	const redirectURI = "http://localhost:20130/callback"
+
+	// id_token carrying an email claim; header {"alg":"none"} is enough for the
+	// claim extraction the handler performs.
+	idToken := func(email string) string {
+		payload := base64.RawURLEncoding.EncodeToString([]byte(`{"email":"` + email + `"}`))
+		return "eyJhbGciOiJub25lIn0." + payload + "."
+	}
+	accountOf := map[string]string{
+		"code-alpha": "alpha@gmail.com",
+		"code-beta":  "beta@gmail.com",
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/token" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = r.ParseForm()
+		email, ok := accountOf[r.Form.Get("code")]
+		if !ok {
+			http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"access_token": "ya29.` + r.Form.Get("code") + `",
+			"refresh_token": "1//` + r.Form.Get("code") + `",
+			"expires_in": 3600,
+			"token_type": "Bearer",
+			"id_token": "` + idToken(email) + `",
+			"scope": "https://www.googleapis.com/auth/cloud-platform"
+		}`))
+	}))
+	defer srv.Close()
+	oldTokenURL := googleOAuthTokenURL
+	googleOAuthTokenURL = srv.URL + "/token"
+	defer func() { googleOAuthTokenURL = oldTokenURL }()
+
+	handler := NewOAuthHandler(db.NewRepo(database))
+	exchange := func(code string) string {
+		t.Helper()
+		body := `{"code":"` + code + `","redirectUri":"` + redirectURI + `","state":"state-1"}`
+		req := httptest.NewRequest(http.MethodPost, "/api/oauth/antigravity/exchange", strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		handler.HandleAntigravityExchange(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("exchange %s: status %d: %s", code, rec.Code, rec.Body.String())
+		}
+		var res struct {
+			Connection struct {
+				ID    string `json:"id"`
+				Email string `json:"email"`
+			} `json:"connection"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatalf("exchange %s: decode response: %v", code, err)
+		}
+		if res.Connection.ID == "" {
+			t.Fatalf("exchange %s: empty connection id", code)
+		}
+		return res.Connection.ID
+	}
+
+	idA := exchange("code-alpha")
+	idB := exchange("code-beta")
+	if idA == idB {
+		t.Fatalf("two accounts share connection id %q — the second sign-in overwrote the first", idA)
+	}
+
+	var rows int
+	if err := database.QueryRow(`SELECT COUNT(*) FROM providerConnections WHERE provider = 'antigravity'`).Scan(&rows); err != nil {
+		t.Fatalf("count antigravity rows: %v", err)
+	}
+	if rows != 2 {
+		t.Fatalf("antigravity rows = %d, want 2 (one per account)", rows)
+	}
+
+	emailOf := func(id string) string {
+		t.Helper()
+		var data string
+		if err := database.QueryRow(`SELECT data FROM providerConnections WHERE id = ?`, id).Scan(&data); err != nil {
+			t.Fatalf("read connection %s: %v", id, err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(data), &m); err != nil {
+			t.Fatalf("decode connection %s: %v", id, err)
+		}
+		email, _ := m["email"].(string)
+		return email
+	}
+	if got := emailOf(idA); got != "alpha@gmail.com" {
+		t.Errorf("connection %s holds email %q, want alpha@gmail.com", idA, got)
+	}
+	if got := emailOf(idB); got != "beta@gmail.com" {
+		t.Errorf("connection %s holds email %q, want beta@gmail.com", idB, got)
+	}
+
+	// Re-signing the first account is an in-place update: same id, same row
+	// count, and the second account's row is untouched.
+	if again := exchange("code-alpha"); again != idA {
+		t.Errorf("re-signing alpha produced id %q, want the existing %q", again, idA)
+	}
+	if err := database.QueryRow(`SELECT COUNT(*) FROM providerConnections WHERE provider = 'antigravity'`).Scan(&rows); err != nil {
+		t.Fatalf("recount antigravity rows: %v", err)
+	}
+	if rows != 2 {
+		t.Errorf("after re-signing alpha, antigravity rows = %d, want 2", rows)
+	}
+	if got := emailOf(idB); got != "beta@gmail.com" {
+		t.Errorf("re-signing alpha disturbed beta's connection: email %q", got)
 	}
 }
 

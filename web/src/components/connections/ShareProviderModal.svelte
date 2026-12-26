@@ -11,6 +11,7 @@
   import Modal from '../../lib/ui/Modal.svelte'
   import Button from '../../lib/ui/Button.svelte'
   import { copyToClipboard } from '../../lib/clipboard'
+  import { loadView } from '../../lib/chunkLoad'
   import { api, type ProviderConnection, type ProviderNode } from '../../api/client'
   import {
     buildProviderShareURL,
@@ -292,7 +293,7 @@
   async function qrDataURL(token: string): Promise<string> {
     const cached = qrCache.get(token)
     if (cached) return cached
-    const { renderQRToDataURL } = await import('../../lib/qr')
+    const { renderQRToDataURL } = await loadView(() => import('../../lib/qr'))
     const dataURL = await renderQRToDataURL(token)
     qrCache.set(token, dataURL)
     return dataURL
