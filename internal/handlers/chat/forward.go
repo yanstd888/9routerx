@@ -462,7 +462,7 @@ func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseW
 				}
 			}
 		}
-		storeStreamCache(ctx, h, metrics)
+		storeStreamCache(ctx, h, metrics, true)
 		return nil
 	}
 
@@ -544,7 +544,9 @@ func (h *ChatHandler) handleStreamResponse(ctx context.Context, w http.ResponseW
 	if usage := translator.GetStreamUsage(sessionKey); usage != nil {
 		translator.SetUsage(ctx, usage)
 	}
-	storeStreamCache(ctx, h, metrics)
+	// Only a stream that ended cleanly AND reached its terminator is a complete
+	// payload; err or a missing [DONE] means the capture is a prefix.
+	storeStreamCache(ctx, h, metrics, finished && err == nil)
 	return err
 }
 

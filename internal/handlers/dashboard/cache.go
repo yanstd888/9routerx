@@ -17,6 +17,18 @@ type CacheConfigResponse struct {
 	SemanticCacheEnabled bool `json:"semanticCacheEnabled"`
 }
 
+const (
+	// maxStaleMs caps ?staleMs at 30 days. The value is parsed as int64 and
+	// scaled into a time.Duration, which overflows past ~292 years: a wrapped
+	// negative duration moves the cutoff into the future and invalidates the
+	// whole cache instead of the stale entries.
+	maxStaleMs = int64(30 * 24 * time.Hour / time.Millisecond)
+	// maxCachePage and maxCachePageLimit keep (page-1)*limit far inside int on
+	// every platform, so ListEntries' slice bounds cannot wrap negative.
+	maxCachePage      = 1_000_000
+	maxCachePageLimit = 200
+)
+
 type IdempotencyStatsResponse struct {
 	ActiveKeys int `json:"activeKeys"`
 	WindowMs   int `json:"windowMs"`
@@ -184,6 +196,9 @@ func (h *DashboardHandler) HandleDeleteCache(w http.ResponseWriter, r *http.Requ
 			handlerutil.WriteJSONError(w, http.StatusBadRequest, "staleMs must be a positive integer (milliseconds)")
 			return
 		}
+		if ms > maxStaleMs {
+			ms = maxStaleMs
+		}
 		count := sc.InvalidateOlderThan(ctx, time.Duration(ms)*time.Millisecond)
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"success": true, "count": count})
 		return
@@ -201,9 +216,15 @@ func (h *DashboardHandler) HandleGetCacheEntries(w http.ResponseWriter, r *http.
 	if page < 1 {
 		page = 1
 	}
+	if page > maxCachePage {
+		page = maxCachePage
+	}
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	if limit < 1 {
 		limit = 20
+	}
+	if limit > maxCachePageLimit {
+		limit = maxCachePageLimit
 	}
 	search := q.Get("search")
 	model := q.Get("model")

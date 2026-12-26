@@ -4,6 +4,7 @@ package chat
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -75,7 +76,9 @@ func newHiddenPolicyCache(ttl time.Duration, capacity int) *hiddenPolicyCache {
 	}
 }
 
-// get returns the cached list for keyID when present and unexpired.
+// get returns the cached list for keyID when present and unexpired. The list is
+// copied: callers get a slice they own, so mutating it (sorting, appending)
+// cannot corrupt the cache or race another reader.
 func (c *hiddenPolicyCache) get(keyID string) ([]string, bool) {
 	if c == nil {
 		return nil, false
@@ -90,7 +93,7 @@ func (c *hiddenPolicyCache) get(keyID string) ([]string, bool) {
 		c.removeLocked(keyID)
 		return nil, false
 	}
-	return e.patterns, true
+	return slices.Clone(e.patterns), true
 }
 
 // set stores the list under keyID, dropping expired entries and, when still
@@ -104,7 +107,7 @@ func (c *hiddenPolicyCache) set(keyID string, patterns []string) {
 	if _, exists := c.entries[keyID]; !exists {
 		c.order = append(c.order, keyID)
 	}
-	c.entries[keyID] = hiddenPolicyEntry{patterns: patterns, expires: time.Now().Add(c.ttl)}
+	c.entries[keyID] = hiddenPolicyEntry{patterns: slices.Clone(patterns), expires: time.Now().Add(c.ttl)}
 	now := time.Now()
 	live := c.order[:0]
 	for _, k := range c.order {

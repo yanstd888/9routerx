@@ -144,7 +144,19 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 	// must not depend on the model resolving. resolveModel below is what turns
 	// an unknown model into a 400, and a cached answer for a model that has
 	// since been retired is still the answer this client already paid for.
-	if !reqBody.Stream && !handlerutil.IsProbeContext(ctx) && h.SemanticCache != nil && h.SemanticCache.Enabled() {
+	//
+	// A cached answer is replayed without the outbound guardrail tap, so no
+	// cache lane may serve or store one while a policy applies to this request
+	// (the streaming lane below gates the same way).
+	var outboundPolicy bool
+	if !handlerutil.IsProbeContext(ctx) && h.SemanticCache != nil && h.SemanticCache.Enabled() {
+		outboundPolicy = h.outboundPolicyActive(ctx)
+	}
+	// One capture serves both cache lanes below. Arming a second capture writer
+	// inside the first would buffer the same response twice (and store the
+	// inner buffer's bytes through the outer one).
+	var cacheCapture *cacheCaptureWriter
+	if !reqBody.Stream && !handlerutil.IsProbeContext(ctx) && h.SemanticCache != nil && h.SemanticCache.Enabled() && !outboundPolicy {
 		var openAIReq translator.OpenAIRequest
 		if err := json.Unmarshal(body, &openAIReq); err == nil {
 			if entry, score, hit := h.SemanticCache.Lookup(ctx, &openAIReq); hit {
@@ -156,11 +168,12 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 				log.Info("chat", "semantic cache hit", "model", reqBody.Model, "similarity", fmt.Sprintf("%.4f", score))
 				return
 			}
-			capture := &cacheCaptureWriter{ResponseWriter: w}
-			w = capture
+			cacheCapture = &cacheCaptureWriter{ResponseWriter: w}
+			w = cacheCapture
+			captured := cacheCapture
 			defer func() {
-				if capture.statusCode == http.StatusOK && capture.body.Len() > 0 {
-					_ = h.SemanticCache.Store(ctx, &openAIReq, capture.body.Bytes(), "application/json")
+				if captured.statusCode == http.StatusOK && captured.body.Len() > 0 {
+					_ = h.SemanticCache.Store(ctx, &openAIReq, captured.body.Bytes(), "application/json")
 				}
 			}()
 			ctx = semanticcache.WithCachedRequest(ctx, &openAIReq)
@@ -174,7 +187,7 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 	// uses the same BuildCacheKey as the non-streaming lane, namespaced into its
 	// own lane so a stream answer never serves a non-stream request.
 	if reqBody.Stream && !handlerutil.IsProbeContext(ctx) && StreamingSemanticCacheEnabled() &&
-		h.SemanticCache != nil && h.SemanticCache.Enabled() && !h.outboundPolicyActive(ctx) {
+		h.SemanticCache != nil && h.SemanticCache.Enabled() && !outboundPolicy {
 		var openAIReq translator.OpenAIRequest
 		if err := json.Unmarshal(body, &openAIReq); err == nil {
 			if entry, score, hit := h.SemanticCache.Lookup(ctx, &openAIReq); hit {
@@ -199,8 +212,9 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 	// Only non-streaming requests: a streamed answer cannot be replayed as a
 	// whole, and hashing it would mean buffering the response this layer exists
 	// to avoid.
-	if !reqBody.Stream && !handlerutil.IsProbeContext(ctx) && h.PromptCache != nil && h.SemanticCache != nil && h.SemanticCache.Enabled() {
+	if !reqBody.Stream && !handlerutil.IsProbeContext(ctx) && h.PromptCache != nil && h.SemanticCache != nil && h.SemanticCache.Enabled() && !outboundPolicy {
 		if key, ok := promptcache.HashRequest(reqBody.Model, body); ok {
+			key = promptCacheKey(r, ctx, key)
 			if entry, hit := h.PromptCache.Get(key); hit {
 				w.Header().Set("Content-Type", entry.ContentType)
 				w.Header().Set("X-Cache", "HIT")
@@ -213,15 +227,18 @@ func (h *ChatHandler) HandleChatCompletions(w http.ResponseWriter, r *http.Reque
 			// Store on the way out. The writer is only armed when the request is
 			// hashable, so a miss on an unhashable body never allocates a
 			// capture for nothing.
-			capture := &cacheCaptureWriter{ResponseWriter: w}
-			w = capture
+			if cacheCapture == nil {
+				cacheCapture = &cacheCaptureWriter{ResponseWriter: w}
+				w = cacheCapture
+			}
+			captured := cacheCapture
 			defer func() {
-				if capture.statusCode == http.StatusOK && capture.body.Len() > 0 {
+				if captured.statusCode == http.StatusOK && captured.body.Len() > 0 {
 					// The per-entry cap is read from the cache rather than
 					// assumed here, so the two cannot disagree about what is
 					// storable.
-					if int64(capture.body.Len()) <= h.PromptCache.MaxEntryBytes() {
-						h.PromptCache.Set(key, reqBody.Model, "application/json", http.StatusOK, capture.body.Bytes(), false)
+					if int64(captured.body.Len()) <= h.PromptCache.MaxEntryBytes() {
+						h.PromptCache.Set(key, reqBody.Model, "application/json", http.StatusOK, captured.body.Bytes(), false)
 					}
 				}
 			}()
@@ -1307,4 +1324,13 @@ func (h *ChatHandler) HandleOllamaChat(w http.ResponseWriter, r *http.Request) {
 	newReq, _ := http.NewRequestWithContext(r.Context(), "POST", "/v1/chat/completions", bytes.NewReader(body))
 	newReq.Header = r.Header
 	h.HandleChatCompletions(w, newReq)
+}
+
+// promptCacheKey scopes the byte-identical cache key to its owner. The semantic
+// lane's key already frames owner and session (semanticcache.buildCacheKey);
+// this lane hashed only model and body, so one key's entry could be served to a
+// different key (or session) sending the identical body, and the stored bodies
+// hold post-detokenization real PII.
+func promptCacheKey(r *http.Request, ctx context.Context, hash string) string {
+	return requestKeyID(r) + "\x00" + handlerutil.GetSessionID(ctx) + "\x00" + hash
 }

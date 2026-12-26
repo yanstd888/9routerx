@@ -449,7 +449,10 @@ func HandleUsageDashboard(repo *db.Repo) http.HandlerFunc {
 		}()
 		go func() {
 			defer wg.Done()
-			hit, total, cacheHitErr = cachedUsageCacheHitTotals(repo, weekAgo)
+			// The cache-hit rate is a percentage over a 7-day window, so floor
+			// the window to the hour: an exact per-second key misses on every
+			// poll and stores one entry per request.
+			hit, total, cacheHitErr = cachedUsageCacheHitTotals(repo, now.AddDate(0, 0, -6).UTC().Truncate(time.Hour).Format(time.RFC3339))
 		}()
 		wg.Wait()
 

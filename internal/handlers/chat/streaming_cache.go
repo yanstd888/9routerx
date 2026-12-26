@@ -22,11 +22,18 @@ func StreamingSemanticCacheEnabled() bool {
 // unless the streaming knob is on, the semantic cache is armed, and the request
 // is still on the context — so an unconfigured gateway stores nothing, exactly
 // as before.
-func storeStreamCache(ctx context.Context, h *ChatHandler, metrics *streamMetrics) {
+//
+// complete must be true only when the stream reached its terminator. A stream
+// cut short (client abort, upstream close, size cap) leaves a prefix in the
+// capture; persisting it would replay a truncated answer as a whole one.
+func storeStreamCache(ctx context.Context, h *ChatHandler, metrics *streamMetrics, complete bool) {
 	if h == nil || h.SemanticCache == nil || !StreamingSemanticCacheEnabled() {
 		return
 	}
 	if metrics == nil || metrics.ResponseBuf.Len() == 0 {
+		return
+	}
+	if !complete || metrics.ResponseBuf.Truncated() {
 		return
 	}
 	if h.outboundPolicyActive(ctx) {
