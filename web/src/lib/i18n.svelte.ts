@@ -1,22 +1,25 @@
 // 9RouterX — this file is part of a port maintained by https://github.com/yanstd888/ — https://t.me/aiclub_id
 import idDict from '../locales/id.json'
+import ruDict from '../locales/ru.json'
 import zhDict from '../locales/zh.json'
 
-export type Locale = 'en' | 'id' | 'zh'
+export type Locale = 'en' | 'id' | 'ru' | 'zh'
 
 export const SUPPORTED_LOCALES: { id: Locale; label: string; flag: string }[] = [
   { id: 'en', label: 'English', flag: '🇺🇸' },
   { id: 'id', label: 'Bahasa Indonesia', flag: '🇮🇩' },
+  { id: 'ru', label: 'Русский', flag: '🇷🇺' },
   { id: 'zh', label: '简体中文', flag: '🇨🇳' },
 ]
 
 const dictionaries: Record<Locale, Record<string, string>> = {
   en: {},
   id: idDict as Record<string, string>,
+  ru: ruDict as Record<string, string>,
   zh: zhDict as Record<string, string>,
 }
 
-const LOCALES: readonly Locale[] = ['en', 'id', 'zh']
+const LOCALES: readonly Locale[] = ['en', 'id', 'ru', 'zh']
 
 function isLocale(value: unknown): value is Locale {
   return typeof value === 'string' && (LOCALES as readonly string[]).includes(value)
