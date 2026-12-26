@@ -956,6 +956,18 @@ func applyQoderTeamIdentity(provider string, t *deviceTokens) {
 	}
 }
 
+// redactURLError renders a transport error without the request URL.
+// net/http wraps failures in *url.Error, whose text prints the full URL, and
+// these poll URLs carry the PKCE verifier, device code or state in the query
+// or path. The operator still gets the operation and the underlying reason.
+func redactURLError(err error) string {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return fmt.Sprintf("%s: %v", urlErr.Op, urlErr.Err)
+	}
+	return err.Error()
+}
+
 func qoderPoll(ctx context.Context, provider string, session map[string]any, nonce string) (deviceTokens, error) {
 	var t deviceTokens
 	verifier, _ := session["verifier"].(string)
@@ -966,12 +978,15 @@ func qoderPoll(ctx context.Context, provider string, session map[string]any, non
 	openapi := qoderOpenAPIBase(provider)
 	u := openapi + "/api/v1/deviceToken/poll?nonce=" + url.QueryEscape(nonce) +
 		"&verifier=" + url.QueryEscape(verifier) + "&challenge_method=S256"
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return t, fmt.Errorf("poll_failed: %s", redactURLError(err))
+	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "Go-http-client/2.0")
 	resp, err := deviceClient.Do(req)
 	if err != nil {
-		return t, fmt.Errorf("poll_failed: %w", err)
+		return t, fmt.Errorf("poll_failed: %s", redactURLError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == 202 || resp.StatusCode == 404 {
@@ -1036,11 +1051,14 @@ func qoderPoll(ctx context.Context, provider string, session map[string]any, non
 
 func kilocodePoll(ctx context.Context, code string) (deviceTokens, error) {
 	var t deviceTokens
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.kilo.ai/api/device-auth/codes/"+code, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.kilo.ai/api/device-auth/codes/"+url.PathEscape(code), nil)
+	if err != nil {
+		return t, fmt.Errorf("poll_failed: %s", redactURLError(err))
+	}
 	req.Header.Set("Accept", "application/json")
 	resp, err := deviceClient.Do(req)
 	if err != nil {
-		return t, fmt.Errorf("poll_failed: %w", err)
+		return t, fmt.Errorf("poll_failed: %s", redactURLError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	switch resp.StatusCode {
@@ -1077,11 +1095,14 @@ func kilocodePoll(ctx context.Context, code string) (deviceTokens, error) {
 
 func megabrainPoll(ctx context.Context, code string) (deviceTokens, error) {
 	var t deviceTokens
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.getmegabrain.com/api/device-auth/codes/"+code, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.getmegabrain.com/api/device-auth/codes/"+url.PathEscape(code), nil)
+	if err != nil {
+		return t, fmt.Errorf("poll_failed: %s", redactURLError(err))
+	}
 	req.Header.Set("Accept", "application/json")
 	resp, err := deviceClient.Do(req)
 	if err != nil {
-		return t, fmt.Errorf("poll_failed: %w", err)
+		return t, fmt.Errorf("poll_failed: %s", redactURLError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	switch resp.StatusCode {
@@ -1110,13 +1131,16 @@ func megabrainPoll(ctx context.Context, code string) (deviceTokens, error) {
 
 func workbuddyPoll(ctx context.Context, state string) (deviceTokens, error) {
 	var t deviceTokens
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet,
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"https://www.workbuddy.ai/v2/plugin/auth/token?state="+url.QueryEscape(state), nil)
+	if err != nil {
+		return t, fmt.Errorf("poll_failed: %s", redactURLError(err))
+	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("X-Product", "SaaS")
 	resp, err := deviceClient.Do(req)
 	if err != nil {
-		return t, fmt.Errorf("poll_failed: %w", err)
+		return t, fmt.Errorf("poll_failed: %s", redactURLError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	out, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -1324,13 +1348,16 @@ func codebuddyPoll(ctx context.Context, provider, state string) (deviceTokens, e
 		"X-Domain": domain, "X-No-Authorization": "true", "X-No-User-Id": "true",
 		"X-No-Enterprise-Id": "true", "X-No-Department-Info": "true", "X-Product": "SaaS",
 	}
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v2/plugin/auth/token?state="+url.QueryEscape(state), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v2/plugin/auth/token?state="+url.QueryEscape(state), nil)
+	if err != nil {
+		return t, fmt.Errorf("poll_failed: %s", redactURLError(err))
+	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
 	resp, err := deviceClient.Do(req)
 	if err != nil {
-		return t, fmt.Errorf("poll_failed: %w", err)
+		return t, fmt.Errorf("poll_failed: %s", redactURLError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {

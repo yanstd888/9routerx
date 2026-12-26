@@ -17,6 +17,7 @@ import (
 
 	"github.com/yanstd888/9routerx/internal/constants"
 	"github.com/yanstd888/9routerx/internal/handlerutil"
+	"github.com/yanstd888/9routerx/internal/log"
 )
 
 // Voice listing for the media-providers dashboard. Mirrors the Next.js
@@ -139,6 +140,12 @@ func (h *MediaHandler) HandleAudioVoices(w http.ResponseWriter, r *http.Request)
 		provider = "edge-tts"
 	}
 	langFilter := q.Get("lang")
+	apiKey := requestAPIKey(r)
+	if apiKey != "" {
+		// Legacy callers still put the key in the query string, and a
+		// response cached under that URL would keep it on disk.
+		w.Header().Set(constants.HeaderCacheControl, "no-store")
+	}
 
 	var (
 		voices []map[string]any
@@ -154,7 +161,6 @@ func (h *MediaHandler) HandleAudioVoices(w http.ResponseWriter, r *http.Request)
 	case "minimax", "minimax-cn":
 		voices, err = h.fetchMinimaxVoices(r.Context(), provider, q.Get("voice_type"))
 	case "elevenlabs":
-		apiKey := q.Get("apiKey")
 		if apiKey == "" && h.Repo != nil {
 			if conns, cerr := h.Repo.GetProviderConnections("elevenlabs", true); cerr == nil {
 				for _, c := range conns {
@@ -811,6 +817,20 @@ func storeMinimaxVoiceLocked(key string, entry voiceCacheEntry) {
 		delete(minimaxVoiceCache, oldestKey)
 	}
 	minimaxVoiceCache[key] = entry
+}
+
+// requestAPIKey reads the caller's API key from the X-API-Key header and falls
+// back to the legacy ?apiKey= query parameter, which is logged as deprecated: a
+// query string leaks into proxy logs, browser history and referrers.
+func requestAPIKey(r *http.Request) string {
+	if key := strings.TrimSpace(r.Header.Get(constants.HeaderXAPIKey)); key != "" {
+		return key
+	}
+	if key := strings.TrimSpace(r.URL.Query().Get("apiKey")); key != "" {
+		log.Warn("media", "apiKey query parameter is deprecated; send the X-API-Key header instead")
+		return key
+	}
+	return ""
 }
 
 func firstNonEmpty(vals ...string) string {

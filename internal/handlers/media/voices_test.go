@@ -151,3 +151,73 @@ func TestHandleAudioVoices_MinimaxNoConnection(t *testing.T) {
 		t.Fatalf("expected 502, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestRequestAPIKeyPrefersHeader(t *testing.T) {
+	req := httptest.NewRequest("GET", "/audio/voices?apiKey=query-key", nil)
+	req.Header.Set("X-API-Key", "header-key")
+	if got := requestAPIKey(req); got != "header-key" {
+		t.Errorf("header should win over query, got %q", got)
+	}
+	req.Header.Del("X-API-Key")
+	if got := requestAPIKey(req); got != "query-key" {
+		t.Errorf("legacy query fallback = %q, want query-key", got)
+	}
+	if got := requestAPIKey(httptest.NewRequest("GET", "/audio/voices", nil)); got != "" {
+		t.Errorf("no key should read as empty, got %q", got)
+	}
+}
+
+// The voices URL may still carry the key from legacy callers, so a shared
+// cache must not store the response under it.
+func TestHandleAudioVoices_NoStoreWhenKeySupplied(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`[{"ShortName":"en-US-AriaNeural","FriendlyName":"Aria","Locale":"en-US","Gender":"Female"}]`))
+	}))
+	defer upstream.Close()
+
+	origURL := edgeVoicesURL
+	edgeVoicesURL = upstream.URL + "/list"
+	defer func() {
+		edgeVoicesURL = origURL
+		voiceCacheMu.Lock()
+		edgeVoiceCache.voices = nil
+		voiceCacheMu.Unlock()
+	}()
+	handler := NewMediaHandler(nil, nil, nil)
+
+	cases := []struct {
+		name string
+		url  string
+		key  string
+		want bool
+	}{
+		{"header", "/audio/voices", "header-key", true},
+		{"legacy query", "/audio/voices?apiKey=query-key", "", true},
+		{"no key", "/audio/voices", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			voiceCacheMu.Lock()
+			edgeVoiceCache.voices = nil
+			voiceCacheMu.Unlock()
+
+			req := httptest.NewRequest("GET", tc.url, nil)
+			if tc.key != "" {
+				req.Header.Set("X-API-Key", tc.key)
+			}
+			rec := httptest.NewRecorder()
+			handler.HandleAudioVoices(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+			}
+			got := rec.Header().Get("Cache-Control")
+			if tc.want && got != "no-store" {
+				t.Errorf("Cache-Control = %q, want no-store", got)
+			}
+			if !tc.want && got != "" {
+				t.Errorf("Cache-Control = %q, want none", got)
+			}
+		})
+	}
+}

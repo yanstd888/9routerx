@@ -184,6 +184,11 @@ func (h *OAuthHandler) HandleKiroImportCliProxy(w http.ResponseWriter, r *http.R
 // all cache files for a "aorAAAAAG" refresh token, resolve IDC client
 // credentials via clientIdHash, and read profileArn from the Kiro profile.
 func (h *OAuthHandler) HandleKiroAutoImport(w http.ResponseWriter, r *http.Request) {
+	// Even the not-found answer is keyed on a local credential store; the
+	// found answer carries the refresh token and IDC client secret. Neither
+	// may be stored by a browser or shared cache.
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
 	refreshToken, tokenData, foundFile := findKiroCachedRefreshToken()
 	if refreshToken == "" {
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{

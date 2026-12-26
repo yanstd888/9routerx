@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	json "encoding/json/v2"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -949,5 +950,45 @@ func TestHandleValidateProvider_OpencodeQuotaLimit(t *testing.T) {
 	}
 	if out["error"] != errMsg {
 		t.Errorf("expected error %q, got %q", errMsg, out["error"])
+	}
+}
+
+// The Gemini key used to ride in ?key=, so it reached proxy logs, browser
+// history and any error text that printed the URL.
+func TestHandleValidateProvider_GeminiSendsKeyInHeader(t *testing.T) {
+	calls := staticProbeStub(t, http.StatusOK)
+	const key = "AIza-test-key"
+
+	rec, out := postValidate(t, `{"provider":"gemini","apiKey":"`+key+`"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if out["valid"] != true {
+		t.Errorf("expected valid=true, got %v", out["valid"])
+	}
+	if len(*calls) != 1 {
+		t.Fatalf("expected 1 probe, got %d", len(*calls))
+	}
+	probe := (*calls)[0]
+	if strings.Contains(probe.url, key) || strings.Contains(probe.url, "key=") {
+		t.Errorf("gemini probe URL carries the API key: %s", probe.url)
+	}
+	if got := probe.headers.Get("x-goog-api-key"); got != key {
+		t.Errorf("x-goog-api-key = %q, want the API key", got)
+	}
+}
+
+func TestHandleValidateProvider_GeminiProbeErrorDoesNotLeakKey(t *testing.T) {
+	const key = "AIza-test-key"
+	withProbeStub(t, func(_ int, p capturedProbe) (int, []byte, error) {
+		return 0, nil, fmt.Errorf("Get %q: dial tcp: connection refused", p.url)
+	})
+
+	rec, out := postValidate(t, `{"provider":"gemini","apiKey":"`+key+`"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if msg := errorMessage(t, out); strings.Contains(msg, key) {
+		t.Errorf("validation error leaked the API key: %q", msg)
 	}
 }
