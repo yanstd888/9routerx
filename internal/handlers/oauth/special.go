@@ -38,8 +38,8 @@ func (h *OAuthHandler) HandleCursorImport(w http.ResponseWriter, r *http.Request
 		DpopJwk      any    `json:"dpopJwk"`
 		Name         string `json:"name"`
 	}
-	if raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20)); err == nil && len(raw) > 0 {
-		_ = json.Unmarshal(raw, &body)
+	if !readOptionalJSONBody(w, r, &body) {
+		return
 	}
 	token, machineID := strings.TrimSpace(body.AccessToken), strings.TrimSpace(body.MachineID)
 	refreshToken := strings.TrimSpace(body.RefreshToken)
@@ -324,8 +324,8 @@ func (h *OAuthHandler) HandleKimchiExchange(w http.ResponseWriter, r *http.Reque
 		Code string `json:"code"`
 		Name string `json:"name"`
 	}
-	if raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20)); err == nil && len(raw) > 0 {
-		_ = json.Unmarshal(raw, &body)
+	if !readOptionalJSONBody(w, r, &body) {
+		return
 	}
 	ctx := r.Context()
 	token := strings.TrimSpace(body.Code)
@@ -399,8 +399,8 @@ func (h *OAuthHandler) HandleGitlabPAT(w http.ResponseWriter, r *http.Request) {
 		BaseURL string `json:"baseUrl"`
 		Name    string `json:"name"`
 	}
-	if raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20)); err == nil && len(raw) > 0 {
-		_ = json.Unmarshal(raw, &body)
+	if !readOptionalJSONBody(w, r, &body) {
+		return
 	}
 	ctx := r.Context()
 	token := strings.TrimSpace(body.Token)
@@ -482,8 +482,8 @@ func (h *OAuthHandler) HandleIflowCookie(w http.ResponseWriter, r *http.Request)
 		Cookie string `json:"cookie"`
 		Name   string `json:"name"`
 	}
-	if raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20)); err == nil && len(raw) > 0 {
-		_ = json.Unmarshal(raw, &body)
+	if !readOptionalJSONBody(w, r, &body) {
+		return
 	}
 	ctx := r.Context()
 	cookie := strings.TrimSpace(body.Cookie)

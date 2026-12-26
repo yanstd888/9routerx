@@ -48,7 +48,9 @@ func (h *MediaHandler) handleGeminiImage(w http.ResponseWriter, r *http.Request,
 		Image  string   `json:"image"`
 		Images []string `json:"images"`
 	}
-	_ = json.Unmarshal(body, &reqBody)
+	if err := json.Unmarshal(body, &reqBody); err != nil {
+		return fmt.Errorf("parse gemini image request: %w", err)
+	}
 	prompt := strings.TrimSpace(reqBody.Prompt)
 	if prompt == "" {
 		return fmt.Errorf("missing required field: prompt")

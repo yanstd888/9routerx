@@ -3,7 +3,6 @@ package oauth
 
 import (
 	"bytes"
-	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -28,6 +27,25 @@ type OAuthHandler struct {
 // NewOAuthHandler initializes an OAuthHandler.
 func NewOAuthHandler(repo *db.Repo) *OAuthHandler {
 	return &OAuthHandler{Repo: repo}
+}
+
+// readOptionalJSONBody decodes a request body into v when one is present. It
+// returns false after writing a 400 when the body is malformed, so callers
+// never misreport a decode failure as a missing field.
+func readOptionalJSONBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
+		return false
+	}
+	if len(raw) == 0 {
+		return true
+	}
+	if err := json.Unmarshal(raw, v); err != nil {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid JSON body")
+		return false
+	}
+	return true
 }
 
 // HandleOAuthImport saves credentials from CLI token import (Codex, Cursor, GitLab, etc.).
@@ -95,7 +113,7 @@ func (h *OAuthHandler) HandleOAuthImport(w http.ResponseWriter, r *http.Request)
 	}
 
 	now := currentTimestamp()
-	_, err = h.Repo.RawDB().ExecContext(context.Background(),
+	_, err = h.Repo.RawDB().ExecContext(r.Context(),
 		`INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, ?, 'apikey', ?, 1, ?, ?, ?)`,
 		connID, provider, connName, string(data), now, now,
 	)
@@ -247,7 +265,7 @@ func (h *OAuthHandler) HandleOAuthKiroSocialExchange(w http.ResponseWriter, r *h
 		log.Error("oauth", "marshal Kiro social data failed", "error", err)
 	} else if h.Repo != nil && h.Repo.RawDB() != nil {
 		now := currentTimestamp()
-		if _, err := h.Repo.RawDB().ExecContext(context.Background(),
+		if _, err := h.Repo.RawDB().ExecContext(r.Context(),
 			`INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, ?, 'oauth', ?, 1, ?, ?, ?)`,
 			connID, "kiro", "Kiro Social", string(data), now, now,
 		); err != nil {
@@ -301,7 +319,7 @@ func (h *OAuthHandler) HandleOAuthCodexBulkImport(w http.ResponseWriter, r *http
 			continue
 		}
 		now := currentTimestamp()
-		_, err = h.Repo.RawDB().ExecContext(context.Background(),
+		_, err = h.Repo.RawDB().ExecContext(r.Context(),
 			`INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, 'codex', 'oauth', ?, 1, ?, ?, ?)`,
 			connID, name, string(data), now, now,
 		)

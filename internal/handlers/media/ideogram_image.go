@@ -93,8 +93,11 @@ func (h *MediaHandler) handleIdeogramImage(w http.ResponseWriter, r *http.Reques
 	}
 	model := ideogramModel(modelInfo, req.Model)
 	conn, connData, err := h.ChatH.GetBestConnectionWithContext(r.Context(), "ideogram", modelInfo.ConnectionID, nil, model)
-	if err != nil || connData == nil {
+	if err != nil {
 		return fmt.Errorf("no active connection for ideogram: %w", err)
+	}
+	if connData == nil {
+		return fmt.Errorf("no active connection for ideogram")
 	}
 	cfg, err := h.ChatH.GetProviderConfig("ideogram", connData)
 	if err != nil {

@@ -39,7 +39,9 @@ func (h *MediaHandler) handleMusatWebImage(w http.ResponseWriter, r *http.Reques
 		N      int    `json:"n"`
 		Size   string `json:"size"`
 	}
-	_ = json.Unmarshal(body, &req)
+	if err := json.Unmarshal(body, &req); err != nil {
+		return fmt.Errorf("parse musat-web image request: %w", err)
+	}
 	if req.Prompt == "" {
 		return fmt.Errorf("missing required field: prompt")
 	}
@@ -83,7 +85,9 @@ func (h *MediaHandler) handleMusatWebVideo(w http.ResponseWriter, r *http.Reques
 		Seconds float64 `json:"seconds"`
 		Image   string  `json:"image"`
 	}
-	_ = json.Unmarshal(body, &req)
+	if err := json.Unmarshal(body, &req); err != nil {
+		return fmt.Errorf("parse musat-web video request: %w", err)
+	}
 	if req.Prompt == "" {
 		return fmt.Errorf("missing required field: prompt")
 	}
@@ -105,8 +109,11 @@ func (h *MediaHandler) handleMusatWebVideo(w http.ResponseWriter, r *http.Reques
 // hatch_* Cookie line, mirroring grokCookie.
 func (h *MediaHandler) musatCookie(ctx context.Context) (string, *http.Client, error) {
 	conn, connData, err := h.ChatH.GetBestConnectionWithContext(ctx, "musat-web", "", nil, "")
-	if err != nil || connData == nil {
+	if err != nil {
 		return "", nil, fmt.Errorf("no active connection for musat-web: %w", err)
+	}
+	if connData == nil {
+		return "", nil, fmt.Errorf("no active connection for musat-web")
 	}
 	client, err := h.ChatH.GetClientForConnection(connData)
 	if err != nil {

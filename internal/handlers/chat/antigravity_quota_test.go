@@ -655,7 +655,7 @@ func TestClearAntigravityQuotaCacheFor_PurgesOnlyTarget(t *testing.T) {
 	agRosterCache["conn-target"] = map[string]struct{}{"m": {}}
 	agRosterMu.Unlock()
 	agWeeklyMu.Lock()
-	agWeeklyAt["conn-target"] = time.Now()
+	agWeeklyAt["token-key"] = time.Now()
 	agWeeklyMu.Unlock()
 	agStrikeMu.Lock()
 	agStrikes["conn-target|m"] = []time.Time{time.Now()}
@@ -678,8 +678,8 @@ func TestClearAntigravityQuotaCacheFor_PurgesOnlyTarget(t *testing.T) {
 	}
 	agRosterMu.RUnlock()
 	agWeeklyMu.RLock()
-	if _, ok := agWeeklyAt["conn-target"]; ok {
-		t.Error("target weekly timestamp survived purge")
+	if _, ok := agWeeklyAt["token-key"]; !ok {
+		t.Error("weekly timestamp keyed by token must survive connection purge")
 	}
 	agWeeklyMu.RUnlock()
 	agStrikeMu.Lock()

@@ -68,7 +68,9 @@ func (h *MediaHandler) handleXquikSearch(w http.ResponseWriter, r *http.Request,
 			Cursor    string `json:"cursor"`
 		} `json:"provider_options"`
 	}
-	_ = json.Unmarshal(body, &reqBody)
+	if err := json.Unmarshal(body, &reqBody); err != nil {
+		return searchError(http.StatusBadRequest, "invalid search request body: "+err.Error())
+	}
 
 	query := sanitizeSearchQuery(reqBody.Query)
 	if query == "" {

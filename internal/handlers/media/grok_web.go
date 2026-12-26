@@ -29,7 +29,9 @@ func (h *MediaHandler) handleGrokWebImage(w http.ResponseWriter, r *http.Request
 		N      int    `json:"n"`
 		Size   string `json:"size"`
 	}
-	_ = json.Unmarshal(body, &req)
+	if err := json.Unmarshal(body, &req); err != nil {
+		return fmt.Errorf("parse grok-web image request: %w", err)
+	}
 	if req.Prompt == "" {
 		return fmt.Errorf("missing required field: prompt")
 	}
@@ -73,7 +75,9 @@ func (h *MediaHandler) handleGrokWebVideo(w http.ResponseWriter, r *http.Request
 		Size    string  `json:"size"`
 		Seconds float64 `json:"seconds"`
 	}
-	_ = json.Unmarshal(body, &req)
+	if err := json.Unmarshal(body, &req); err != nil {
+		return fmt.Errorf("parse grok-web video request: %w", err)
+	}
 	if req.Prompt == "" {
 		return fmt.Errorf("missing required field: prompt")
 	}
@@ -97,8 +101,11 @@ func (h *MediaHandler) handleGrokWebVideo(w http.ResponseWriter, r *http.Request
 // for the other web-cookie providers run the same way.
 func (h *MediaHandler) grokCookie(ctx context.Context) (string, *http.Client, error) {
 	conn, connData, err := h.ChatH.GetBestConnectionWithContext(ctx, "grok-web", "", nil, "")
-	if err != nil || connData == nil {
+	if err != nil {
 		return "", nil, fmt.Errorf("no active connection for grok-web: %w", err)
+	}
+	if connData == nil {
+		return "", nil, fmt.Errorf("no active connection for grok-web")
 	}
 	client, err := h.ChatH.GetClientForConnection(connData)
 	if err != nil {

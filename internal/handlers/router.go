@@ -683,12 +683,14 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 	})
 	// Version info is public (upstream PUBLIC_API_PATHS): the Sidebar polls
 	// /api/version on every dashboard page including /login, before any
-	// session or API key exists.
-	versionH := chat.NewChatHandler(repo, ts)
-	r.Get("/version", versionH.HandleVersion)
-	r.Get("/api/version", versionH.HandleVersion)
-	r.Get("/api/version/status", versionH.HandleVersionStatus)
-	r.Get("/api/version/check", versionH.HandleCheckUpdate)
+	// session or API key exists. The same control-plane handler serves the
+	// admin update/catalog-sync routes below; its handlers read only package
+	// state and Repo, never per-instance caches.
+	controlChatH := chat.NewChatHandler(repo, ts)
+	r.Get("/version", controlChatH.HandleVersion)
+	r.Get("/api/version", controlChatH.HandleVersion)
+	r.Get("/api/version/status", controlChatH.HandleVersionStatus)
+	r.Get("/api/version/check", controlChatH.HandleCheckUpdate)
 	// Embedded Native Dashboard SPA
 	webH := web.Handler()
 	oauthH := oauth.NewOAuthHandler(repo)
@@ -757,9 +759,9 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 	// Dashboard login session. status/login/logout/require-login are public so
 	// the login page can load before a cookie exists (upstream PUBLIC_API_PATHS).
 	dashH := dashboard.NewDashboardHandler(repo, ts)
-	if versionH != nil {
-		dashH.SemanticCache = versionH.SemanticCache
-		dashH.Resilience = versionH.Resilience
+	if controlChatH != nil {
+		dashH.SemanticCache = controlChatH.SemanticCache
+		dashH.Resilience = controlChatH.Resilience
 	}
 	r.Get("/api/auth/status", dashH.HandleAuthStatus)
 	r.Post("/api/auth/login", dashH.HandleAuthLogin)
@@ -810,15 +812,14 @@ func SetupServerRouter(r chi.Router, repo *db.Repo, ts *TokenSaverConfig) *chat.
 			_ = json.MarshalWrite(w, map[string]string{"status": "ok"})
 		})
 
-		chatH := chat.NewChatHandler(repo, ts)
-		r.Post("/api/version/update", chatH.HandleTriggerUpdate)
-		r.Post("/api/version/auto-update", chatH.HandleToggleAutoUpdate)
+		r.Post("/api/version/update", controlChatH.HandleTriggerUpdate)
+		r.Post("/api/version/auto-update", controlChatH.HandleToggleAutoUpdate)
 		r.Post("/api/version/shutdown", HandleShutdown)
 		// Catalog sync rewrites process-wide model state and reports its errors,
 		// so it is a control-plane surface, not something an inference key may
 		// drive. Registered here rather than in SetupRoutes (RequireApiKey).
-		r.Get("/api/models/catalog-sync", chatH.HandleCatalogSyncStatus)
-		r.Post("/api/models/catalog-sync", chatH.HandleCatalogSyncTrigger)
+		r.Get("/api/models/catalog-sync", controlChatH.HandleCatalogSyncStatus)
+		r.Post("/api/models/catalog-sync", controlChatH.HandleCatalogSyncTrigger)
 		// Updater observability: last check, cache, decision, raw response.
 		// Admin session/CLI token AND UPDATE_DEBUG_ENDPOINT=1 — the handler
 		// answers 404 on a default install (internal/handlers/dashboard/update.go).

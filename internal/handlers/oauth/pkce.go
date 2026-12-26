@@ -691,8 +691,8 @@ func (h *OAuthHandler) persistConnection(connID, provider, connName string, data
 // POST /api/oauth/pkce/exchange
 func (h *OAuthHandler) HandlePKCEExchange(w http.ResponseWriter, r *http.Request) {
 	var body pkceExchangeBody
-	if raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20)); err == nil && len(raw) > 0 {
-		_ = json.Unmarshal(raw, &body)
+	if !readOptionalJSONBody(w, r, &body) {
+		return
 	}
 	ex, fail := resolvePKCEExchange(body, r)
 	if fail != nil {

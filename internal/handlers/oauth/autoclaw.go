@@ -232,8 +232,8 @@ func (h *OAuthHandler) HandleAutoclawExchange(w http.ResponseWriter, r *http.Req
 		DeviceID    string `json:"deviceId"`
 		Name        string `json:"name"`
 	}
-	if raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20)); err == nil && len(raw) > 0 {
-		_ = json.Unmarshal(raw, &body)
+	if !readOptionalJSONBody(w, r, &body) {
+		return
 	}
 	if body.Code == "" {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing code parameter")
