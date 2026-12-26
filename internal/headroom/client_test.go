@@ -41,7 +41,7 @@ func TestHeadroomClient_CompressContract(t *testing.T) {
 			]
 		}`)
 
-		resBody, compressed, err := client.Compress(context.Background(), origBody, "gpt-4o", 1000)
+		resBody, compressed, err := client.Compress(context.Background(), origBody, "gpt-4o", 1000, "standard")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -97,7 +97,7 @@ func TestHeadroomClient_CompressContract(t *testing.T) {
 				]
 			}`)
 
-			resBody, compressed, err := client.Compress(context.Background(), origBody, "gpt-4o", 1000)
+			resBody, compressed, err := client.Compress(context.Background(), origBody, "gpt-4o", 1000, "standard")
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -131,7 +131,7 @@ func TestHeadroomClient_CompressContract(t *testing.T) {
 				]
 			}`)
 
-			resBody, compressed, err := client.Compress(context.Background(), origBody, "gpt-4o", 1000)
+			resBody, compressed, err := client.Compress(context.Background(), origBody, "gpt-4o", 1000, "standard")
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -164,7 +164,7 @@ func TestHeadroomClient_CompressContract(t *testing.T) {
 				]
 			}`)
 
-			resBody, compressed, err := client.Compress(context.Background(), origBody, "gpt-4o", 1000)
+			resBody, compressed, err := client.Compress(context.Background(), origBody, "gpt-4o", 1000, "standard")
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -220,7 +220,7 @@ func TestHeadroomClient_CompressContract(t *testing.T) {
 				]
 			}`)
 
-			resBody, compressed, err := client.Compress(context.Background(), origBody, "gpt-4o", 1000)
+			resBody, compressed, err := client.Compress(context.Background(), origBody, "gpt-4o", 1000, "standard")
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -253,7 +253,7 @@ func TestHeadroomClient_CompressContract(t *testing.T) {
 			]
 		}`)
 
-		resBody, compressed, err := client.Compress(context.Background(), origBody, "gpt-4o", 1000)
+		resBody, compressed, err := client.Compress(context.Background(), origBody, "gpt-4o", 1000, "standard")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -284,7 +284,7 @@ func TestHeadroomClient_CompressContract(t *testing.T) {
 			]
 		}`)
 
-		resBody, compressed, err := client.Compress(context.Background(), origBody, "gpt-4o", 1000)
+		resBody, compressed, err := client.Compress(context.Background(), origBody, "gpt-4o", 1000, "standard")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -316,7 +316,7 @@ func TestHeadroomClient_CompressContract(t *testing.T) {
 			]
 		}`)
 
-		resBody, compressed, err := client.Compress(context.Background(), origBody, "gpt-4o", 1000)
+		resBody, compressed, err := client.Compress(context.Background(), origBody, "gpt-4o", 1000, "standard")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -344,7 +344,7 @@ func TestHeadroomClient_CompressContract(t *testing.T) {
 		}`)
 
 		// Timeout set to 50ms, server sleeps 200ms
-		resBody, compressed, err := client.Compress(context.Background(), origBody, "gpt-4o", 50)
+		resBody, compressed, err := client.Compress(context.Background(), origBody, "gpt-4o", 50, "standard")
 		if err != nil {
 			t.Fatalf("expected nil error on fail-open timeout, got: %v", err)
 		}
@@ -375,7 +375,7 @@ func TestHeadroomClient_CompressContract(t *testing.T) {
 			]
 		}`)
 
-		resBody, compressed, err := client.Compress(context.Background(), origBody, "gpt-4o", 1000)
+		resBody, compressed, err := client.Compress(context.Background(), origBody, "gpt-4o", 1000, "standard")
 		if err != nil {
 			t.Fatalf("expected nil error on fail-open network error, got: %v", err)
 		}
@@ -406,7 +406,7 @@ func TestHeadroomClient_CompressContract(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel() // Cancel before calling
 
-		resBody, compressed, err := client.Compress(ctx, origBody, "gpt-4o", 1000)
+		resBody, compressed, err := client.Compress(ctx, origBody, "gpt-4o", 1000, "standard")
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("expected context.Canceled error, got: %v", err)
 		}
@@ -475,7 +475,7 @@ func TestHeadroomClient_CompressContract(t *testing.T) {
 			defer ts.Close()
 
 			client := NewClient(ts.URL, "", nil)
-			resBody, compressed, err := client.Compress(context.Background(), origBody, "claude-3-7-sonnet", 1000)
+			resBody, compressed, err := client.Compress(context.Background(), origBody, "claude-3-7-sonnet", 1000, "standard")
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -543,7 +543,7 @@ func TestHeadroomClient_CompressContract(t *testing.T) {
 			defer ts.Close()
 
 			client := NewClient(ts.URL, "", nil)
-			resBody, compressed, err := client.Compress(context.Background(), origBody, "claude-3-7-sonnet", 1000)
+			resBody, compressed, err := client.Compress(context.Background(), origBody, "claude-3-7-sonnet", 1000, "standard")
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -583,7 +583,7 @@ func TestHeadroomClient_CompressContract(t *testing.T) {
 			defer ts.Close()
 
 			client := NewClient(ts.URL, "", nil)
-			resBody, compressed, err := client.Compress(context.Background(), origBody, "claude-3-7-sonnet", 1000)
+			resBody, compressed, err := client.Compress(context.Background(), origBody, "claude-3-7-sonnet", 1000, "standard")
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -634,7 +634,7 @@ func TestCompress_SkipsErrorToolResult(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ts, hits := tripwireServer(t)
 			client := NewClient(ts.URL, "", nil)
-			got, compressed, err := client.Compress(context.Background(), []byte(body), "m", 1000)
+			got, compressed, err := client.Compress(context.Background(), []byte(body), "m", 1000, "standard")
 			if err != nil {
 				t.Fatalf("guard must fail open, got err: %v", err)
 			}
@@ -663,7 +663,7 @@ func TestCompress_SkipsProtectedTool(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ts, hits := tripwireServer(t)
 			client := NewClient(ts.URL, "", nil)
-			_, compressed, err := client.Compress(context.Background(), []byte(body), "m", 1000)
+			_, compressed, err := client.Compress(context.Background(), []byte(body), "m", 1000, "standard")
 			if err != nil {
 				t.Fatalf("guard must fail open, got err: %v", err)
 			}
@@ -685,7 +685,7 @@ func TestCompress_SkipsUnknownTool(t *testing.T) {
 		{"role":"tool","tool_call_id":"c1","content":"https://example.test/whatever"}]}`
 	ts, hits := tripwireServer(t)
 	client := NewClient(ts.URL, "", nil)
-	_, compressed, err := client.Compress(context.Background(), []byte(body), "m", 1000)
+	_, compressed, err := client.Compress(context.Background(), []byte(body), "m", 1000, "standard")
 	if err != nil {
 		t.Fatalf("guard must fail open, got err: %v", err)
 	}
@@ -704,7 +704,7 @@ func TestCompress_SkipsUnknownToolWithNoName(t *testing.T) {
 		{"role":"tool","tool_call_id":"dangling","content":"orphan"}]}`
 	ts, hits := tripwireServer(t)
 	client := NewClient(ts.URL, "", nil)
-	_, compressed, _ := client.Compress(context.Background(), []byte(body), "m", 1000)
+	_, compressed, _ := client.Compress(context.Background(), []byte(body), "m", 1000, "standard")
 	if compressed {
 		t.Fatalf("a tool result with no resolvable name must not be compressed")
 	}
@@ -722,7 +722,7 @@ func TestCompress_AllowsKnownCommandTool(t *testing.T) {
 		{"role":"tool","tool_call_id":"c1","content":"a long log line that compresses"}]}`
 	ts, hits := tripwireServer(t)
 	client := NewClient(ts.URL, "", nil)
-	_, _, err := client.Compress(context.Background(), []byte(body), "m", 1000)
+	_, _, err := client.Compress(context.Background(), []byte(body), "m", 1000, "standard")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -743,7 +743,7 @@ func TestCompress_ProtectsToolNamesInAnyCase(t *testing.T) {
 				{"role":"tool","tool_call_id":"c1","content":"a long file body that compresses"}]}`, name)
 			ts, hits := tripwireServer(t)
 			client := NewClient(ts.URL, "", nil)
-			_, compressed, err := client.Compress(context.Background(), []byte(body), "m", 1000)
+			_, compressed, err := client.Compress(context.Background(), []byte(body), "m", 1000, "standard")
 			if err != nil {
 				t.Fatalf("guard must fail open, got err: %v", err)
 			}
@@ -773,7 +773,7 @@ func TestCompress_RejectsEmptiedTextBlock(t *testing.T) {
 	body := `{"model":"m","messages":[
 		{"role":"user","content":[{"type":"text","text":"a paragraph that has real content"}]}]}`
 	client := NewClient(ts.URL, "", nil)
-	got, compressed, err := client.Compress(context.Background(), []byte(body), "m", 1000)
+	got, compressed, err := client.Compress(context.Background(), []byte(body), "m", 1000, "standard")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -801,7 +801,7 @@ func TestCompress_RejectsPhantomSaving(t *testing.T) {
 	body := `{"model":"m","messages":[
 		{"role":"user","content":"a paragraph that has real content and is not shorter at all"}]}`
 	client := NewClient(ts.URL, "", nil)
-	_, compressed, err := client.Compress(context.Background(), []byte(body), "m", 1000)
+	_, compressed, err := client.Compress(context.Background(), []byte(body), "m", 1000, "standard")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -824,7 +824,7 @@ func TestCompress_AcceptsRealSaving(t *testing.T) {
 	body := `{"model":"m","messages":[
 		{"role":"user","content":"a very long paragraph that the compressor can genuinely shorten by a lot"}]}`
 	client := NewClient(ts.URL, "", nil)
-	got, compressed, err := client.Compress(context.Background(), []byte(body), "m", 1000)
+	got, compressed, err := client.Compress(context.Background(), []byte(body), "m", 1000, "standard")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

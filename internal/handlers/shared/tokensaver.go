@@ -109,6 +109,16 @@ func (c *TokenSaverConfig) SetRTK(v bool) {
 	c.rtkEnabled = v
 }
 
+// RTKIntensity returns the active RTK intensity ("minimal"|"standard"|"aggressive"|"extreme").
+func (c *TokenSaverConfig) RTKIntensity() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.rtkIntensity == "" {
+		return "standard"
+	}
+	return c.rtkIntensity
+}
+
 // CavemanEnabled reports whether Caveman terse output style is on.
 func (c *TokenSaverConfig) CavemanEnabled() bool {
 	c.mu.RLock()

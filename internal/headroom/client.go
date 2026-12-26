@@ -50,7 +50,11 @@ func NewClient(baseURL string, apiKey string, httpClient *http.Client) *Headroom
 // It strictly validates structural integrity (message count, role order, tool call IDs, functions,
 // thinking blocks, images), guards against CCR and phantom savings, and safely fails open
 // on network/timeout errors while respecting downstream context cancellation (G03).
-func (c *HeadroomClient) Compress(ctx context.Context, body []byte, model string, timeoutMs int) ([]byte, bool, error) {
+//
+// intensity is the RTK intensity ("minimal"|"standard"|"aggressive"|"extreme"). It tunes the
+// phantom-savings shrink ratio and the guard's caution: "extreme" skips compression for any
+// request carrying tool results.
+func (c *HeadroomClient) Compress(ctx context.Context, body []byte, model string, timeoutMs int, intensity string) ([]byte, bool, error) {
 	// Downstream cancellation stops dispatch immediately (G03)
 	if ctx.Err() != nil {
 		return nil, false, ctx.Err()
@@ -67,13 +71,13 @@ func (c *HeadroomClient) Compress(ctx context.Context, body []byte, model string
 
 	rawMessages, ok := reqMap["messages"].([]any)
 	if !ok || len(rawMessages) == 0 {
-		return c.compressNativeToolOutputs(ctx, reqMap, model, timeoutMs, body)
+		return c.compressNativeToolOutputs(ctx, reqMap, model, timeoutMs, body, intensity)
 	}
 
 	// A body carrying an error result or a tool the compressor was never cleared
 	// for is not compressed at all. Checked here, before any network call, so the
 	// proxy never reads content the gateway decided is not its to shorten.
-	if unsafeForCompression(reqMap) {
+	if unsafeForCompression(reqMap, intensity) {
 		return body, false, nil
 	}
 
@@ -119,7 +123,7 @@ func (c *HeadroomClient) Compress(ctx context.Context, body []byte, model string
 	}
 	stats := &HeadroomStats{TokensSaved: savedTokens}
 
-	if IsHeadroomPhantomSavings(stats, diag) {
+	if IsHeadroomPhantomSavings(stats, diag, MinShrinkRatioForIntensity(intensity)) {
 		log.Warn("headroom", FormatHeadroomPhantomWarning(diag))
 	}
 
@@ -137,13 +141,14 @@ func (c *HeadroomClient) Compress(ctx context.Context, body []byte, model string
 	if len(newBody) >= len(body) {
 		return body, false, nil
 	}
-	bodyShrunk := len(newBody) < len(body)*95/100
+	ratio := MinShrinkRatioForIntensity(intensity)
+	bodyShrunk := float64(len(newBody)) < float64(len(body))*(1.0-ratio)
 	// A message delta only counts when it is also meaningful in absolute bytes:
-	// 10% off a 100-byte message is noise, and committing on it would trade a
-	// lossy round trip for nothing. 5% of the ORIGINAL messages AND at least
+	// ratio off a small message is noise, and committing on it would trade a
+	// lossy round trip for nothing. ratio of the ORIGINAL messages AND at least
 	// 256 bytes is the floor.
 	msgSaved := diag.Before.MessageBytes - diag.After.MessageBytes
-	msgShrunk := diag.After.MessageBytes < diag.Before.MessageBytes*95/100 && msgSaved >= 256
+	msgShrunk := float64(diag.After.MessageBytes) < float64(diag.Before.MessageBytes)*(1.0-ratio) && msgSaved >= 256
 	if !bodyShrunk && !msgShrunk {
 		return body, false, nil
 	}
@@ -290,7 +295,13 @@ type toolOutputProjection struct {
 // compressed, and written back: JSON payloads, images, reasoning items,
 // thought signatures, call ids/arguments and instructions keep their native
 // format.
-func (c *HeadroomClient) compressNativeToolOutputs(ctx context.Context, reqMap map[string]any, model string, timeoutMs int, body []byte) ([]byte, bool, error) {
+func (c *HeadroomClient) compressNativeToolOutputs(ctx context.Context, reqMap map[string]any, model string, timeoutMs int, body []byte, intensity string) ([]byte, bool, error) {
+	// Extreme intensity: skip any request carrying tool results — only pure
+	// text conversations are compressed. Applied before the native dispatch so
+	// function_call_output content is never shortened under extreme.
+	if strings.EqualFold(intensity, "extreme") && hasAnyToolResult(reqMap) {
+		return body, false, nil
+	}
 	proj := collectNativeToolOutputText(reqMap)
 	if proj == nil || len(proj.messages) == 0 {
 		return body, false, nil

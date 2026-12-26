@@ -29,7 +29,7 @@ func TestLiveCompressAgainstRealProxy(t *testing.T) {
 	})
 
 	c := NewClient(url, "", nil)
-	out, compressed, err := c.Compress(context.Background(), body, "gpt-4o", 8000)
+	out, compressed, err := c.Compress(context.Background(), body, "gpt-4o", 8000, "standard")
 	t.Logf("in=%d out=%d compressed=%v err=%v", len(body), len(out), compressed, err)
 	if err != nil {
 		t.Fatalf("real proxy returned an error: %v", err)
@@ -71,7 +71,7 @@ func TestLiveGuardStopsRealProxy(t *testing.T) {
 	})
 
 	c := NewClient(url, "", nil)
-	out, compressed, err := c.Compress(context.Background(), body, "gpt-4o", 8000)
+	out, compressed, err := c.Compress(context.Background(), body, "gpt-4o", 8000, "standard")
 	if err != nil {
 		t.Fatalf("guard must fail open: %v", err)
 	}

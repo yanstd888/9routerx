@@ -92,6 +92,15 @@ func resolveLimits(cfg RTKConfig) (int, int) {
 		if maxChars < 100000 {
 			maxChars = 100000
 		}
+	case "extreme":
+		maxLines /= 4
+		if maxLines < SmartTruncHead+SmartTruncTail {
+			maxLines = SmartTruncHead + SmartTruncTail
+		}
+		maxChars /= 4
+		if maxChars < 100000 {
+			maxChars = 100000
+		}
 	}
 	return maxLines, maxChars
 }
