@@ -176,6 +176,57 @@ func (r *Repo) GetProviderConnectionByID(id string) (*models.ProviderConnection,
 	return &conn, nil
 }
 
+// GetProviderConnectionsByIDs batch-loads provider connections by their IDs
+// in a single query, eliminating the per-item SELECT calls that dominated
+// import time for large bundles. Returns a map keyed by connection ID.
+// Missing IDs are simply absent from the map — not an error.
+func (r *Repo) GetProviderConnectionsByIDs(ids []string) (map[string]*models.ProviderConnection, error) {
+	if len(ids) == 0 {
+		return map[string]*models.ProviderConnection{}, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	sealed := r.sealingEnabled()
+	columns := providerConnectionColumns
+	if sealed {
+		columns += ", " + sealedColumns
+	}
+	query := `SELECT ` + columns + ` FROM providerConnections WHERE id IN (?` + strings.Repeat(",?", len(ids)-1) + `)`
+	rows, err := r.db.QueryContext(context.Background(), query, args...)
+	if err != nil && sealed && r.missingVaultColumns(context.Background()) {
+		sealed = false
+		columns = providerConnectionColumns
+		query = `SELECT ` + columns + ` FROM providerConnections WHERE id IN (?` + strings.Repeat(",?", len(ids)-1) + `)`
+		rows, err = r.db.QueryContext(context.Background(), query, args...)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list provider connections by ids: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var slots *[6]sql.NullString
+	if sealed {
+		slots = new([6]sql.NullString)
+	}
+	out := make(map[string]*models.ProviderConnection, len(ids))
+	for rows.Next() {
+		var conn models.ProviderConnection
+		if err := scanConnection(rows.Scan, &conn, slots); err != nil {
+			return nil, fmt.Errorf("scan provider connection: %w", err)
+		}
+		if slots != nil {
+			conn.Data = r.openListedConnection(&conn, slots)
+		}
+		out[conn.ID] = &conn
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate provider connections: %w", err)
+	}
+	return out, nil
+}
+
 // ReplaceProviderConnectionPayload rewrites an existing connection's name and
 // data in place, keeping its id and position in the rotation. This is what an
 // explicit overwrite does: the caller asked to change the key behind a name

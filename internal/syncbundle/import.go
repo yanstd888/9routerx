@@ -123,21 +123,32 @@ func Import(repo *db.Repo, blob []byte) (ImportReport, error) {
 // importTeams applies the teams first: API key billing attribution below
 // points at these ids.
 func importTeams(repo *db.Repo, teams []db.Team, count *SectionCount) error {
+	// Batch load ALL existing teams once so the per-team path never hits the
+	// DB. A single GetTeamsByIDs call populates teamMap, making this O(1)
+	// per team instead of O(N).
+	ids := make([]string, 0, len(teams))
+	for _, team := range teams {
+		if team.ID != "" {
+			ids = append(ids, team.ID)
+		}
+	}
+	teamMap, err := repo.GetTeamsByIDs(ids)
+	if err != nil {
+		return fmt.Errorf("syncbundle.Import: teams batch load: %w", err)
+	}
+
 	for _, team := range teams {
 		if team.ID == "" {
 			count.Skipped++
 			continue
 		}
-		existing, err := repo.GetTeam(team.ID)
-		switch {
-		case errors.Is(err, sql.ErrNoRows):
+		existing, ok := teamMap[team.ID]
+		if !ok {
 			if err := repo.CreateTeam(team); err != nil {
 				return fmt.Errorf("syncbundle.Import: team %s: %w", team.ID, err)
 			}
 			count.Created++
-		case err != nil:
-			return fmt.Errorf("syncbundle.Import: team %s: %w", team.ID, err)
-		default:
+		} else {
 			if err := repo.UpdateTeam(team); err != nil {
 				return fmt.Errorf("syncbundle.Import: team %s: %w", team.ID, err)
 			}
@@ -161,16 +172,24 @@ func importTeams(repo *db.Repo, teams []db.Team, count *SectionCount) error {
 // the move, and the operator pastes the real secret on the target. Re-import
 // of an existing row only touches metadata, never the live key value.
 func importAPIKeys(repo *db.Repo, keys []KeyMeta, count *SectionCount) error {
+	// Batch check which key IDs exist in one query instead of per-key SELECTs.
+	ids := make([]string, 0, len(keys))
+	for _, k := range keys {
+		if k.ID != "" {
+			ids = append(ids, k.ID)
+		}
+	}
+	existingIDs, err := repo.APIKeyIDsExist(ids)
+	if err != nil {
+		return fmt.Errorf("syncbundle.Import: api key ids batch check: %w", err)
+	}
+
 	for _, k := range keys {
 		if k.ID == "" {
 			count.Skipped++
 			continue
 		}
-		exists, err := apiKeyExists(repo, k.ID)
-		if err != nil {
-			return fmt.Errorf("syncbundle.Import: api key %s: %w", k.ID, err)
-		}
-		if !exists {
+		if !existingIDs[k.ID] {
 			// The bundle carries no key material, and a row created from a
 			// placeholder would be a credential derived from public metadata:
 			// anyone holding the bundle knows the id. Policy that cannot be

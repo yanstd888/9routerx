@@ -205,13 +205,17 @@ func exportConnections(repo *db.Repo) ([]ConnectionMeta, error) {
 	if err != nil {
 		return nil, fmt.Errorf("syncbundle.Export: list connections: %w", err)
 	}
+
+	// Batch load all connections in one query instead of per-ID SELECTs.
+	connMap, err := repo.GetProviderConnectionsByIDs(ids)
+	if err != nil {
+		return nil, fmt.Errorf("syncbundle.Export: batch load connections: %w", err)
+	}
+
 	out := make([]ConnectionMeta, 0, len(ids))
 	for _, id := range ids {
-		conn, err := repo.GetProviderConnectionByID(id)
-		if err != nil {
-			return nil, fmt.Errorf("syncbundle.Export: connection %s: %w", id, err)
-		}
-		if conn == nil {
+		conn, ok := connMap[id]
+		if !ok {
 			// Deleted between the two reads; the export just skips it.
 			continue
 		}
@@ -238,6 +242,17 @@ func exportAPIKeys(repo *db.Repo) ([]KeyMeta, error) {
 		return nil, fmt.Errorf("syncbundle.Export: api keys: %w", err)
 	}
 	out := make([]KeyMeta, 0, len(keys))
+
+	// Batch-load billing team attribution for all keys in one query instead
+	// of per-key SELECTs. Missing keys degrade to "no team" (empty string).
+	keyIDs := make([]string, 0, len(keys))
+	for _, k := range keys {
+		if k != nil && k.ID != "" {
+			keyIDs = append(keyIDs, k.ID)
+		}
+	}
+	billingTeams := repo.BillingTeamIDsForKeys(keyIDs)
+
 	for _, k := range keys {
 		if k == nil {
 			continue
@@ -274,7 +289,7 @@ func exportAPIKeys(repo *db.Repo) ([]KeyMeta, error) {
 		// The billing attribution lives in its own table read per key; an
 		// error here degrades to "no team" rather than failing the export —
 		// the row still travels, just unattributed.
-		meta.BillingTeamID = repo.BillingTeamIDForKey(k.ID)
+		meta.BillingTeamID = billingTeams[k.ID]
 		out = append(out, meta)
 	}
 	return out, nil
