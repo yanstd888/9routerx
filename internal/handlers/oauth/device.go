@@ -963,9 +963,60 @@ func applyQoderTeamIdentity(provider string, t *deviceTokens) {
 func redactURLError(err error) string {
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) {
-		return fmt.Sprintf("%s: %v", urlErr.Op, urlErr.Err)
+		if urlErr.Err == nil {
+			return urlErr.Op
+		}
+		return fmt.Sprintf("%s: %s", urlErr.Op, sanitizeURLErrorText(urlErr.Err.Error()))
 	}
-	return err.Error()
+	return sanitizeURLErrorText(err.Error())
+}
+
+// sanitizeURLErrorText strips query strings and fragment from URLs quoted inside
+// a transport error, then blanks the values of credential-bearing query keys.
+// A malformed redirect can echo the poll URL (nonce, verifier, state) in the
+// wrapped error even when the outer URL is redacted.
+func sanitizeURLErrorText(s string) string {
+	offset := 0
+	for {
+		i := strings.Index(s[offset:], "http")
+		if i < 0 {
+			break
+		}
+		i += offset
+		end := i
+		for end < len(s) && !strings.ContainsRune(" 	\r\n\"'`", rune(s[end])) {
+			end++
+		}
+		token := s[i:end]
+		clean := token
+		if u, err := url.Parse(token); err == nil && u.Host != "" {
+			u.RawQuery, u.Fragment = "", ""
+			clean = u.String()
+		} else if q := strings.IndexByte(clean, '?'); q >= 0 {
+			clean = clean[:q]
+		}
+		s = s[:i] + clean + s[end:]
+		offset = i + len(clean)
+	}
+	for _, key := range []string{"nonce", "verifier", "state", "code", "challenge", "device_code", "access_token", "refresh_token"} {
+		needle := key + "="
+		search := 0
+		for {
+			i := strings.Index(s[search:], needle)
+			if i < 0 {
+				break
+			}
+			i += search
+			start := i + len(needle)
+			end := start
+			for end < len(s) && !strings.ContainsRune("&\"'` 	\r\n)", rune(s[end])) {
+				end++
+			}
+			s = s[:start] + "REDACTED" + s[end:]
+			search = start + len("REDACTED")
+		}
+	}
+	return s
 }
 
 func qoderPoll(ctx context.Context, provider string, session map[string]any, nonce string) (deviceTokens, error) {

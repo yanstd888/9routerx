@@ -44,3 +44,18 @@ func TestRedactProxyURLError_KeepsReasonDropsUserinfo(t *testing.T) {
 		t.Errorf("plain error still carries userinfo: %q", got)
 	}
 }
+
+// net/url can echo only part of the authority in the inner error, so scrubbing
+// the full URL is not enough: http://user:secret#suffix@host:8080 reports
+// invalid port ":secret" after host.
+func TestRedactProxyURLError_ScrubsAuthorityFragments(t *testing.T) {
+	const raw = "http://user:secret#suffix@host:8080"
+	urlErr := &url.Error{Op: "parse", URL: raw, Err: errors.New(`invalid port ":secret" after host`)}
+	got := redactProxyURLError(urlErr, raw)
+	if strings.Contains(got, "secret") || strings.Contains(got, "user") {
+		t.Errorf("authority fragment leaked: %q", got)
+	}
+	if !strings.Contains(got, "invalid port") {
+		t.Errorf("reason lost: %q", got)
+	}
+}

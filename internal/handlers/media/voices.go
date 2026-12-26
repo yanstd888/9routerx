@@ -819,11 +819,16 @@ func storeMinimaxVoiceLocked(key string, entry voiceCacheEntry) {
 	minimaxVoiceCache[key] = entry
 }
 
-// requestAPIKey reads the caller's API key from the X-API-Key header and falls
-// back to the legacy ?apiKey= query parameter, which is logged as deprecated: a
-// query string leaks into proxy logs, browser history and referrers.
+// providerAPIKeyHeader carries the upstream provider credential. X-API-Key is
+// the gateway's own credential (RequireDashboardAuth consumes it), so reusing it
+// here would forward the gateway secret to ElevenLabs.
+const providerAPIKeyHeader = "X-Provider-API-Key" // #nosec G101 -- public header name, not a credential
+
+// requestAPIKey reads the caller's provider key from providerAPIKeyHeader and
+// falls back to the legacy ?apiKey= query parameter, which is logged as
+// deprecated: a query string leaks into proxy logs, browser history and referrers.
 func requestAPIKey(r *http.Request) string {
-	if key := strings.TrimSpace(r.Header.Get(constants.HeaderXAPIKey)); key != "" {
+	if key := strings.TrimSpace(r.Header.Get(providerAPIKeyHeader)); key != "" {
 		return key
 	}
 	if key := strings.TrimSpace(r.URL.Query().Get("apiKey")); key != "" {

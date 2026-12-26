@@ -152,13 +152,19 @@ func TestHandleAudioVoices_MinimaxNoConnection(t *testing.T) {
 	}
 }
 
-func TestRequestAPIKeyPrefersHeader(t *testing.T) {
+func TestRequestAPIKeyPrefersProviderHeader(t *testing.T) {
 	req := httptest.NewRequest("GET", "/audio/voices?apiKey=query-key", nil)
-	req.Header.Set("X-API-Key", "header-key")
-	if got := requestAPIKey(req); got != "header-key" {
-		t.Errorf("header should win over query, got %q", got)
+	// X-API-Key authenticates the caller to the gateway; it must never be
+	// forwarded upstream as the provider credential.
+	req.Header.Set("X-API-Key", "gateway-key")
+	if got := requestAPIKey(req); got != "query-key" {
+		t.Errorf("gateway header must be ignored, got %q", got)
 	}
-	req.Header.Del("X-API-Key")
+	req.Header.Set(providerAPIKeyHeader, "header-key")
+	if got := requestAPIKey(req); got != "header-key" {
+		t.Errorf("provider header should win over query, got %q", got)
+	}
+	req.Header.Del(providerAPIKeyHeader)
 	if got := requestAPIKey(req); got != "query-key" {
 		t.Errorf("legacy query fallback = %q, want query-key", got)
 	}
@@ -204,7 +210,7 @@ func TestHandleAudioVoices_NoStoreWhenKeySupplied(t *testing.T) {
 
 			req := httptest.NewRequest("GET", tc.url, nil)
 			if tc.key != "" {
-				req.Header.Set("X-API-Key", tc.key)
+				req.Header.Set(providerAPIKeyHeader, tc.key)
 			}
 			rec := httptest.NewRecorder()
 			handler.HandleAudioVoices(rec, req)
