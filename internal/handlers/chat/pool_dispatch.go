@@ -206,7 +206,7 @@ func (t *poolDispatchTransport) RoundTrip(req *http.Request) (*http.Response, er
 func (t *poolDispatchTransport) transportFor(pool *db.ProxyPool, proxyURLStr string) http.RoundTripper {
 	key := proxyURLStr
 	if pool.IsEdgeRelay() {
-		key = relayCachePrefix + proxyURLStr
+		key = relayCachePrefix + proxyURLStr + "\x00" + pool.RelaySecret
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -224,7 +224,7 @@ func (t *poolDispatchTransport) transportFor(pool *db.ProxyPool, proxyURLStr str
 	}
 	var rt http.RoundTripper
 	if pool.IsEdgeRelay() {
-		rt = internalproxy.RelayTransport(proxyURLStr, t.base)
+		rt = internalproxy.RelayTransportWithSecret(proxyURLStr, pool.RelaySecret, t.base)
 	} else {
 		rt = internalproxy.NewSafeTransportForProxy(proxyURLStr)
 	}

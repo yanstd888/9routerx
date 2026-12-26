@@ -480,7 +480,7 @@ func (h *DashboardHandler) probePoolURLs(ctx context.Context, pool *db.ProxyPool
 // through the pool's own proxy with the dual-target fallback.
 func (h *DashboardHandler) probePoolMember(ctx context.Context, pool *db.ProxyPool, rawURL string) (ok bool, latencyMs int64, errStr string) {
 	if pool.IsEdgeRelay() {
-		return probeRelayURL(ctx, rawURL)
+		return probeRelayURL(ctx, rawURL, pool.RelaySecret)
 	}
 
 	proxyParsed, err := url.Parse(rawURL)
@@ -644,7 +644,7 @@ func (h *DashboardHandler) secondaryProbeURL() string {
 // the relay URL with x-relay-target and x-relay-path headers (mirrors
 // testVercelRelay in the Next.js dashboard). A relay answers HTTP requests, not
 // CONNECT tunnels, so it is never dialed through http.ProxyURL.
-func probeRelayURL(ctx context.Context, relayURL string) (ok bool, latencyMs int64, errStr string) {
+func probeRelayURL(ctx context.Context, relayURL, secret string) (ok bool, latencyMs int64, errStr string) {
 	start := time.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, relayURL, nil)
 	if err != nil {
@@ -652,6 +652,9 @@ func probeRelayURL(ctx context.Context, relayURL string) (ok bool, latencyMs int
 	}
 	req.Header.Set("x-relay-target", "https://httpbin.org")
 	req.Header.Set("x-relay-path", "/get")
+	if secret != "" {
+		req.Header.Set("x-relay-secret", secret)
+	}
 	tr := &http.Transport{
 		DisableKeepAlives: true,
 	}

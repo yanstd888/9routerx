@@ -37,6 +37,14 @@ import (
 // that is an executor which routed itself, and re-stamping it would overwrite
 // the lane it deliberately chose.
 func RelayTransport(relayURL string, base http.RoundTripper) http.RoundTripper {
+	return RelayTransportWithSecret(relayURL, "", base)
+}
+
+// RelayTransportWithSecret is RelayTransport for a relay deployed with a
+// shared secret: every request carries it in x-relay-secret, which the relay
+// function verifies before it forwards anything. An empty secret keeps the
+// legacy behaviour for pools deployed before the gate existed.
+func RelayTransportWithSecret(relayURL, secret string, base http.RoundTripper) http.RoundTripper {
 	relay, err := url.Parse(strings.TrimSpace(relayURL))
 	if err != nil || relay.Host == "" {
 		return base
@@ -44,16 +52,31 @@ func RelayTransport(relayURL string, base http.RoundTripper) http.RoundTripper {
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	return &relayTransport{base: base, relay: relay}
+	return &relayTransport{base: base, relay: relay, secret: secret}
 }
 
 type relayTransport struct {
-	base  http.RoundTripper
-	relay *url.URL
+	base   http.RoundTripper
+	relay  *url.URL
+	secret string
 }
+
+// forbidsDirectReplay marks a relay client as an operator-assigned egress
+// path: callers that hold it (proxy.DoRequest, the media lanes) must never
+// re-send the request over the direct client when the relay fails, or the
+// answer would come from the host's real IP while the dashboard still shows
+// the connection as proxied.
+func (t *relayTransport) forbidsDirectReplay() bool { return true }
 
 func (t *relayTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	relayed := req.Clone(req.Context())
+	// The relay secret belongs to this transport, never to the caller: drop
+	// anything an executor stamped so a stale or spoofed value cannot shadow
+	// the one the deployed function was configured with.
+	relayed.Header.Del("x-relay-secret")
+	if t.secret != "" {
+		relayed.Header.Set("x-relay-secret", t.secret)
+	}
 	// An executor that already named a destination keeps it: opencode-zen picks a
 	// lane path per model, and re-stamping would overwrite that choice. The dial
 	// still moves — naming a target is not dialling the relay — which is the bug

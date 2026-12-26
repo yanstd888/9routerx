@@ -235,6 +235,24 @@ func isGatewayOwnedHeader(name string) bool {
 	return false
 }
 
+// forwardableUpstreamHeader reports whether a caller header may be relayed to
+// the third-party provider. Only what the upstream needs to parse the request
+// and negotiate the response is allowed: the body's content type (multipart
+// boundary included) and what the caller accepts back.
+//
+// Credentials are never forwarded. The gateway sets the provider's own auth
+// header itself (handlerutil.SetAuthHeader), so a caller-supplied
+// Authorization, Cookie or x-api-key must not reach a host the caller did not
+// choose, and the gateway's internal routing headers (x-connection-id,
+// x-provider-connection-id) are state, not upstream input.
+func forwardableUpstreamHeader(name string) bool {
+	switch http.CanonicalHeaderKey(name) {
+	case "Content-Type", "Accept":
+		return true
+	}
+	return false
+}
+
 // guardMediaInput measures the request, reports the usage on the response, and
 // answers itself when the request must not be forwarded — reporting whether it
 // answered. Callers run it before model resolution and before any upstream

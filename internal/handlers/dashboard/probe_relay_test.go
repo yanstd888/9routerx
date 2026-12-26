@@ -29,7 +29,7 @@ func TestProbeRelayClient_RoutesThroughTheRelay(t *testing.T) {
 	}))
 	defer relay.Close()
 
-	client := newProbeRelayClient(relay.URL, "https://api.openai.com/v1/models")
+	client := newProbeRelayClient(relay.URL, "https://api.openai.com/v1/models", "")
 	if client == nil {
 		t.Fatal("a relay pool must produce a probe client, got nil")
 	}
@@ -68,7 +68,7 @@ func TestProbeRelayClient_KeepsRelayScheme(t *testing.T) {
 	}))
 	defer relay.Close()
 
-	client := newProbeRelayClient(relay.URL, "http://provider.internal/v1/models")
+	client := newProbeRelayClient(relay.URL, "http://provider.internal/v1/models", "")
 	if client == nil {
 		t.Fatal("expected a probe client for an http relay")
 	}
@@ -117,13 +117,13 @@ func TestSplitRelayTarget(t *testing.T) {
 }
 
 func TestNewProbeRelayClient_RejectsUnusableInput(t *testing.T) {
-	if c := newProbeRelayClient("", "https://api.openai.com/v1/models"); c != nil {
+	if c := newProbeRelayClient("", "https://api.openai.com/v1/models", ""); c != nil {
 		t.Error("no relay host must produce no client, not a direct-dial one")
 	}
-	if c := newProbeRelayClient("https://relay.example", ""); c != nil {
+	if c := newProbeRelayClient("https://relay.example", "", ""); c != nil {
 		t.Error("no upstream target must produce no client, not a direct-dial one")
 	}
-	if c := newProbeRelayClient("https://relay.example", "garbage"); c != nil {
+	if c := newProbeRelayClient("https://relay.example", "garbage", ""); c != nil {
 		t.Error("an unparseable upstream must produce no client")
 	}
 }
