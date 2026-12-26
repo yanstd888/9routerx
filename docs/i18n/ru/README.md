@@ -34,9 +34,9 @@ irm https://raw.githubusercontent.com/yanstd888/9routerx/main/install.ps1 | iex 
 **4. Отправьте запрос.** `oc/big-pickle` из OpenCode Free не требует upstream-входа:
 
 ```bash
-# замените [REDACTED] на ключ, созданный в шаге 3
+# замените YOUR_API_KEY на ключ, созданный в шаге 3
 curl http://127.0.0.1:20128/v1/chat/completions \
-  -H "Authorization: Bearer [REDACTED]" \
+  -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"model":"oc/big-pickle","messages":[{"role":"user","content":"Проверьте шлюз 9RouterX одним предложением."}]}'
 ```
