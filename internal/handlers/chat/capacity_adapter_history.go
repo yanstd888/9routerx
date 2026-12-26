@@ -35,7 +35,7 @@ const historyBudgetFraction = 0.8
 // The input is returned untouched when nothing needs dropping.
 func stripHistoryForContext(body []byte, contextWindow int) []byte {
 	var req map[string]any
-	if err := json.Unmarshal(body, &req); err != nil {
+	if err := json.UnmarshalNumbered(body, &req); err != nil {
 		return body
 	}
 
@@ -235,7 +235,7 @@ func adapterTrimmedMap(req map[string]any, entry string, adapterModels []string)
 	trimmed := stripHistoryForContext(encoded, adapterContextWindow(entry))
 
 	var out map[string]any
-	if err := json.Unmarshal(trimmed, &out); err != nil {
+	if err := json.UnmarshalNumbered(trimmed, &out); err != nil {
 		return nil, fmt.Errorf("unmarshal trimmed request body: %w", err)
 	}
 	return out, nil

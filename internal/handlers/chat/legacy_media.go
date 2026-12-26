@@ -59,7 +59,7 @@ var legacyMediaBlockTypes = map[string]bool{
 // input is returned untouched unless a strip actually changed something.
 func maybeStripLegacyMediaBytes(body []byte, candidates []string) []byte {
 	var req map[string]any
-	if err := json.Unmarshal(body, &req); err != nil {
+	if err := json.UnmarshalNumbered(body, &req); err != nil {
 		return body
 	}
 	cleaned, changed := maybeStripLegacyMedia(req, candidates)

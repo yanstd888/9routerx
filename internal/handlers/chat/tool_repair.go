@@ -86,7 +86,7 @@ func repairToolCallIDsInMap(body map[string]any) {
 // repairToolCallIDsInJSON repairs missing tool_call_id directly on raw JSON body if it contains messages.
 func repairToolCallIDsInJSON(body []byte) []byte {
 	var m map[string]any
-	if err := json.Unmarshal(body, &m); err != nil {
+	if err := json.UnmarshalNumbered(body, &m); err != nil {
 		return body
 	}
 	if _, ok := m["messages"]; ok {

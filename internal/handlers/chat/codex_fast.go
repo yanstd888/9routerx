@@ -16,7 +16,7 @@ func ApplyCodexFastMode(ctx context.Context, body []byte, provider string, accou
 	}
 
 	var payload map[string]any
-	if err := json.Unmarshal(body, &payload); err != nil || payload == nil {
+	if err := json.UnmarshalNumbered(body, &payload); err != nil || payload == nil {
 		return body, false
 	}
 

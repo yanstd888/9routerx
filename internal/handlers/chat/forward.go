@@ -26,6 +26,31 @@ import (
 	"github.com/yanstd888/9routerx/internal/translator"
 )
 
+// normalizeStrictToolSchemas strips regex lookarounds and malformed patterns
+// that OpenAI, DeepSeek, and strict JSON Schema validators reject with HTTP 400.
+func normalizeStrictToolSchemas(body []byte, provider string) ([]byte, string) {
+	var bodyMap map[string]any
+	if err := json.UnmarshalNumbered(body, &bodyMap); err != nil {
+		return body, ""
+	}
+	model, _ := bodyMap["model"].(string)
+	tools, ok := bodyMap["tools"].([]any)
+	if !ok || len(tools) == 0 {
+		return body, model
+	}
+	normalized, removed := translator.NormalizeToolSchemasForProvider(provider, tools)
+	if removed == 0 {
+		return body, model
+	}
+	bodyMap["tools"] = normalized
+	log.Debug("tool_schema", "stripped invalid patterns", "provider", provider, "removed", removed)
+	newBody, err := json.Marshal(bodyMap)
+	if err != nil {
+		return body, model
+	}
+	return newBody, model
+}
+
 // forwardRequest sends the request to the upstream provider and streams/pipes the response.
 // upstreamClaude marks an upstream that answers in Claude Messages format (an
 // anthropic-compatible node, minimax-code); clientClaude marks a client whose
@@ -69,18 +94,7 @@ func (h *ChatHandler) forwardRequest(
 	}
 	// Strict pattern validation: strip regex lookarounds and malformed patterns
 	// that OpenAI, DeepSeek, and strict JSON Schema validators reject with HTTP 400.
-	var bodyMap map[string]any
-	if err := json.Unmarshal(body, &bodyMap); err == nil {
-		if tools, ok := bodyMap["tools"].([]any); ok && len(tools) > 0 {
-			if normalized, removed := translator.NormalizeToolSchemasForProvider(provider, tools); removed > 0 {
-				bodyMap["tools"] = normalized
-				log.Debug("tool_schema", "stripped invalid patterns", "provider", provider, "removed", removed)
-				if newBody, err := json.Marshal(bodyMap); err == nil {
-					body = newBody
-				}
-			}
-		}
-	}
+	body, decodedModel := normalizeStrictToolSchemas(body, provider)
 	// Nous Portal thinking dialect and attribution tags (upstream NOUS_ATTRIBUTION / PR #4770 / thinkingUnified)
 	body = providers.ApplyNousThinking(body, provider)
 	if apiKey != "" && providers.ShouldApplyNousAttribution(cfg.BaseURL) {
@@ -126,7 +140,7 @@ func (h *ChatHandler) forwardRequest(
 	}
 	// With an alias or combo the client name in ctx differs from the model
 	// the upstream can name in its error. Reuse the decoded outbound body.
-	model, _ := bodyMap["model"].(string)
+	model := decodedModel
 	if model == "" {
 		model = translator.RequestedModelFromContext(ctx)
 	}
