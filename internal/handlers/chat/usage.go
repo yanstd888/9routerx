@@ -360,6 +360,18 @@ func boundResponseContent(content string, fullPayload bool) string {
 	return content
 }
 
+// estimateCompletionTokens is the fallback when the upstream reported no
+// completion count: chars/4 of the BOUNDED response view. Measuring the full
+// payload would let a debug setting inflate the estimate and the cost derived
+// from it, so the estimate is the same whether truncation is on or off.
+func estimateCompletionTokens(responseContent string) int {
+	n := CountValueChars(boundResponseContent(responseContent, false)) / 4
+	if n == 0 {
+		return 1
+	}
+	return n
+}
+
 // LogUsage is the exported method to persist a usage record and update connection metadata.
 func (h *ChatHandler) LogUsage(ctx context.Context, info *UsageLogInfo, usage *translator.OpenAIUsage, latencyMs int64, requestBody []byte, metrics *streamMetrics) {
 	h.logUsage(ctx, info, usage, latencyMs, requestBody, metrics)
@@ -391,10 +403,7 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		}
 	}
 	if usage.CompletionTokens == 0 && len(respContent) > 0 {
-		usage.CompletionTokens = CountValueChars(respContent) / 4
-		if usage.CompletionTokens == 0 {
-			usage.CompletionTokens = 1
-		}
+		usage.CompletionTokens = estimateCompletionTokens(respContent)
 	}
 
 	totalTokens := usage.PromptTokens + usage.CompletionTokens

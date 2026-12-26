@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"9routerx/proxy/internal/constants"
-	"9routerx/proxy/internal/db"
-	"9routerx/proxy/internal/translator"
+	"github.com/yanstd888/9routerx/internal/constants"
+	"github.com/yanstd888/9routerx/internal/db"
+	"github.com/yanstd888/9routerx/internal/translator"
 )
 
 func TestExtractMessagesForLogging_FullPayload(t *testing.T) {
@@ -73,6 +73,23 @@ func TestBoundResponseContent(t *testing.T) {
 				t.Errorf("boundResponseContent() length = %d, want %d", len(got), len(tt.want))
 			}
 		})
+	}
+}
+
+// TestEstimateCompletionTokensIgnoresPayloadTruncationSetting pins the
+// CodeRabbit fix: the no-usage fallback estimates from the bounded view, so
+// the debug setting that keeps the full payload cannot inflate the estimate
+// (and the cost derived from it).
+func TestEstimateCompletionTokensIgnoresPayloadTruncationSetting(t *testing.T) {
+	long := strings.Repeat("r", constants.MaxResponseContentLen+1000)
+
+	off := estimateCompletionTokens(boundResponseContent(long, false))
+	on := estimateCompletionTokens(boundResponseContent(long, true))
+	if on != off {
+		t.Errorf("estimate with truncation disabled = %d, want %d (identical to enabled)", on, off)
+	}
+	if full := CountValueChars(long) / 4; on >= full {
+		t.Errorf("estimate = %d, want it bounded below the full-payload estimate %d", on, full)
 	}
 }
 

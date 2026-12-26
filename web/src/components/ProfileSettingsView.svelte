@@ -124,6 +124,14 @@
   let sessionTimeout = $state('24h')
   let enableObservability = $state(false)
   let disablePayloadTruncation = $state(false)
+  // Late hydration must not overwrite an operator's unsaved choice, and only a
+  // real boolean counts: a string "false" is truthy.
+  let disablePayloadTruncationEdited = false
+
+  function hydrateDisablePayloadTruncation(value: unknown) {
+    if (disablePayloadTruncationEdited) return
+    disablePayloadTruncation = value === true
+  }
   let observabilityMode = $state<'full' | 'errors_only' | 'off'>('full')
   // Proxy harvester daemon: defaults match the backend's (off, 50 alive target,
   // 60-minute loop). Zero is never put in the inputs: the server ignores it.
@@ -409,7 +417,7 @@
       untrack(() => hydrateRequireLogin(settings.requireLogin))
       untrack(() => hydrateBackgroundAnimation(settings.backgroundAnimation))
       enableObservability = !!settings.enableObservability
-      disablePayloadTruncation = !!settings.disablePayloadTruncation
+      untrack(() => hydrateDisablePayloadTruncation(settings.disablePayloadTruncation))
       proxyHarvestEnabled = !!settings.proxyHarvestEnabled
       if (typeof settings.proxyHarvestTarget === 'number' && settings.proxyHarvestTarget > 0) proxyHarvestTarget = settings.proxyHarvestTarget
       if (typeof settings.proxyHarvestLoopMinutes === 'number' && settings.proxyHarvestLoopMinutes >= 1) proxyHarvestLoopMinutes = settings.proxyHarvestLoopMinutes
@@ -464,7 +472,7 @@
         hydrateRequireLogin(s.requireLogin)
         hydrateBackgroundAnimation(s.backgroundAnimation)
         enableObservability = !!s.enableObservability
-        disablePayloadTruncation = !!s.disablePayloadTruncation
+        hydrateDisablePayloadTruncation(s.disablePayloadTruncation)
         proxyHarvestEnabled = !!s.proxyHarvestEnabled
         if (typeof s.proxyHarvestTarget === 'number' && s.proxyHarvestTarget > 0) proxyHarvestTarget = s.proxyHarvestTarget
         if (typeof s.proxyHarvestLoopMinutes === 'number' && s.proxyHarvestLoopMinutes >= 1) proxyHarvestLoopMinutes = s.proxyHarvestLoopMinutes
@@ -1750,7 +1758,10 @@
             checked={disablePayloadTruncation}
             size="sm"
             label={t('Disable Payload Truncation')}
-            onChange={(val) => (disablePayloadTruncation = val)}
+            onChange={(val) => {
+              disablePayloadTruncation = val
+              disablePayloadTruncationEdited = true
+            }}
           />
         </div>
 
