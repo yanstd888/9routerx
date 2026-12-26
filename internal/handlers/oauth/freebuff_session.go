@@ -318,40 +318,31 @@ func updateConnectionFreebuffModel(repo *db.Repo, conn *models.ProviderConnectio
 	if repo == nil || conn == nil {
 		return
 	}
-	var dataMap map[string]any
-	if err := json.Unmarshal([]byte(conn.Data), &dataMap); err != nil {
-		dataMap = make(map[string]any)
-	}
-	// conn.Data holding the JSON literal `null` unmarshals without error and leaves
-	// dataMap nil; the writes below would panic. Start from an empty map, exactly as
-	// the unmarshal-error path above already does.
-	if dataMap == nil {
-		dataMap = make(map[string]any)
-	}
-	oldModel, _ := dataMap["freebuffModel"].(string)
-	if oldModel == model && model != "" {
-		return
-	}
-	if model != "" {
-		dataMap["freebuffModel"] = model
-		dataMap["assignedModel"] = model
-	} else {
-		delete(dataMap, "freebuffModel")
-		delete(dataMap, "assignedModel")
-	}
-	if psd, ok := dataMap["providerSpecificData"].(map[string]any); ok {
-		if model != "" {
-			psd["freebuffModel"] = model
-			psd["assignedModel"] = model
-		} else {
-			delete(psd, "freebuffModel")
-			delete(psd, "assignedModel")
+	// Mutate under one transaction: the previous read-modify-write marshalled
+	// conn.Data, which was read before the lock, and two assignments racing
+	// could overwrite each other's model.
+	_ = repo.MutateConnectionData(conn.ID, func(dataMap map[string]any) error {
+		oldModel, _ := dataMap["freebuffModel"].(string)
+		if oldModel == model && model != "" {
+			return db.ErrNoChange
 		}
-		dataMap["providerSpecificData"] = psd
-	}
-	newData, err := json.Marshal(dataMap)
-	if err != nil {
-		return
-	}
-	_ = repo.UpdateConnectionData(conn.ID, string(newData))
+		if model != "" {
+			dataMap["freebuffModel"] = model
+			dataMap["assignedModel"] = model
+		} else {
+			delete(dataMap, "freebuffModel")
+			delete(dataMap, "assignedModel")
+		}
+		if psd, ok := dataMap["providerSpecificData"].(map[string]any); ok {
+			if model != "" {
+				psd["freebuffModel"] = model
+				psd["assignedModel"] = model
+			} else {
+				delete(psd, "freebuffModel")
+				delete(psd, "assignedModel")
+			}
+			dataMap["providerSpecificData"] = psd
+		}
+		return nil
+	})
 }

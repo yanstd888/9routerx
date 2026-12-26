@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/yanstd888/9routerx/internal/handlerutil"
-	"github.com/yanstd888/9routerx/internal/log"
 	"github.com/yanstd888/9routerx/internal/providers"
 	"github.com/yanstd888/9routerx/internal/proxy"
 	proxyoauth "github.com/yanstd888/9routerx/internal/proxy/oauth"
@@ -544,7 +543,14 @@ func (h *OAuthHandler) HandleDevicePoll(w http.ResponseWriter, r *http.Request) 
 		handlerutil.WriteJSON(w, http.StatusOK, resp)
 		return
 	}
-	conn := h.saveDeviceConnection(deviceCanonical(body.Provider), tokens)
+	conn, err := h.saveDeviceConnection(deviceCanonical(body.Provider), tokens)
+	if err != nil {
+		// The token is only durable once the row is written: answering
+		// "authorized" after a failed save burned the one-shot token with
+		// nothing stored, so the client retries instead.
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, fmt.Sprintf("failed to save connection: %v", err))
+		return
+	}
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"status": "authorized", "id": conn.id, "connectionId": conn.id,
 		"provider": body.Provider, "name": conn.name, "email": conn.email,
@@ -622,9 +628,9 @@ func devicePoll(ctx context.Context, provider, code string, session map[string]a
 
 type savedConn struct{ id, name, email string }
 
-func (h *OAuthHandler) saveDeviceConnection(provider string, t deviceTokens) savedConn {
+func (h *OAuthHandler) saveDeviceConnection(provider string, t deviceTokens) (savedConn, error) {
 	if strings.TrimSpace(t.access) == "" {
-		return savedConn{}
+		return savedConn{}, nil
 	}
 	// A PAT login never passes through qoderPoll, so the Teams organization
 	// suffix is applied here too.
@@ -700,25 +706,19 @@ func (h *OAuthHandler) saveDeviceConnection(provider string, t deviceTokens) sav
 				"UPDATE providerConnections SET isActive = 0, updatedAt = ? WHERE provider = ? AND id != ? AND isActive = 1",
 				now, provider, id)
 		}
-		raw, _ := json.Marshal(dataMap)
-		var existing string
-		err := h.Repo.RawDB().QueryRowContext(context.Background(), "SELECT data FROM providerConnections WHERE id = ?", id).Scan(&existing)
-		if err == nil && existing != "" {
-			// Sealing writer: the tokens must never sit in `data` in the clear.
-			if err := h.Repo.ReplaceProviderConnectionPayload(id, name, string(raw)); err != nil {
-				log.Warn("oauth", "save device connection failed", "conn", id, "error", err)
-			}
-		} else {
-			priority := 1
-			if h.Repo != nil {
-				priority = h.Repo.ResolveDefaultPriority(provider)
-			}
-			if err := h.Repo.CreateProviderConnectionFull(id, provider, "oauth", name, &priority, string(raw)); err != nil {
-				log.Warn("oauth", "save device connection failed", "conn", id, "error", err)
-			}
+		raw, err := json.Marshal(dataMap)
+		if err != nil {
+			return savedConn{}, fmt.Errorf("marshal %s connection: %w", provider, err)
+		}
+		// One atomic upsert: the old SELECT-then-INSERT/UPDATE raced two
+		// concurrent logins into a UNIQUE violation after the token was
+		// already spent, and the sealing writer now runs inside the same
+		// transaction instead of a second statement on another connection.
+		if err := h.Repo.UpsertProviderConnectionFull(id, provider, "oauth", name, nil, string(raw)); err != nil {
+			return savedConn{}, fmt.Errorf("save %s connection: %w", provider, err)
 		}
 	}
-	return savedConn{id, name, email}
+	return savedConn{id, name, email}, nil
 }
 
 // --- opencode: OpenCode Console device grant (RFC 8628), shared by Go and Zen ---
