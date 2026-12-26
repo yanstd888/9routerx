@@ -255,7 +255,9 @@ func decodeClaims(token, secret string) *SessionClaims {
 	if err := json.Unmarshal(raw, &claims); err != nil || !claims.Authenticated {
 		return nil
 	}
-	if claims.Exp > 0 && time.Now().Unix() > claims.Exp {
+	// Fail closed on a missing or zero exp, exactly as Verify does: a token
+	// that never expires is what an attacker wants, so "no expiry" is expired.
+	if claims.Exp <= 0 || time.Now().Unix() > claims.Exp {
 		return nil
 	}
 	// Same revocation floor Verify enforces; SessionClaimSet must not hand out
