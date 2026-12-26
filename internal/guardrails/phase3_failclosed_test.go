@@ -3,7 +3,23 @@ package guardrails
 
 import "testing"
 
-// An unreadable policy must block, including payloads with no strings to walk.
+// A custom rule may legitimately be named "policy_unavailable"; the name must
+// not turn its block into an infrastructure failure (451/502 instead of a
+// content verdict).
+func TestPhase3PolicyUnavailableIsAFieldNotADetectorName(t *testing.T) {
+	e := NewEngineWithCustom(nil, ActionBlock, []CustomPattern{{Name: "policy_unavailable", Regex: "hello"}})
+	d := e.Scan("hello")
+	if d == nil || !d.Blocked() {
+		t.Fatalf("custom rule must still block, got %+v", d)
+	}
+	if d.PolicyUnavailable() {
+		t.Fatal("custom detector named policy_unavailable must not read as an infrastructure failure")
+	}
+	if !FailClosedEngine().Scan("x").PolicyUnavailable() {
+		t.Fatal("fail-closed engine must report policy unavailable")
+	}
+}
+
 func TestPhase3FailClosedEngineBlocksEverything(t *testing.T) {
 	e := FailClosedEngine()
 	if !e.Enabled() {

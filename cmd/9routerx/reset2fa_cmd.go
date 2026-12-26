@@ -44,10 +44,14 @@ func totpEnrollmentCleared(v any) bool {
 			return false
 		}
 	}
-	if secret, _ := m["secret"].(string); secret != "" {
-		return false
+	if secret, present := m["secret"]; present {
+		s, ok := secret.(string)
+		if !ok || s != "" {
+			return false
+		}
 	}
 	switch codes := m["backupCodes"].(type) {
+	case nil:
 	case []any:
 		if len(codes) > 0 {
 			return false
@@ -56,9 +60,13 @@ func totpEnrollmentCleared(v any) bool {
 		if len(codes) > 0 {
 			return false
 		}
+	default:
+		// Present but not a list: malformed, so reset-2fa must repair it.
+		return false
 	}
 	if enrolled, present := m["enrolledAt"]; present {
-		if s, _ := enrolled.(string); s != "" && s != "0001-01-01T00:00:00Z" {
+		s, ok := enrolled.(string)
+		if !ok || (s != "" && s != "0001-01-01T00:00:00Z") {
 			return false
 		}
 	}

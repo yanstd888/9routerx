@@ -20,6 +20,11 @@ func TestTOTPEnrollmentCleared(t *testing.T) {
 		{map[string]any{"enabled": true}, false},
 		{map[string]any{"secret": "JBSWY3DPEHPK3PXP"}, false},
 		{map[string]any{"enabled": false, "backupCodes": []any{"hash"}}, false},
+		// Present fields of the wrong type are malformed, not "off": reset-2fa
+		// must repair them, because readTOTPConfig rejects the object.
+		{map[string]any{"enabled": false, "secret": 123}, false},
+		{map[string]any{"backupCodes": "not-a-list"}, false},
+		{map[string]any{"enrolledAt": 123}, false},
 		{"broken", false},
 		{float64(1), false},
 	}

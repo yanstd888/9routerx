@@ -101,6 +101,10 @@ type Decision struct {
 	// mask and something was actually redacted.
 	Mutated string `json:"-"`
 	Reason  string `json:"reason,omitempty"`
+	// policyUnavailable marks a block from an unreadable policy store. It is a
+	// field, not a detector name, so a custom rule named "policy_unavailable"
+	// cannot impersonate an infrastructure failure.
+	policyUnavailable bool
 }
 
 // Blocked reports whether the decision must stop the request.
@@ -110,18 +114,7 @@ func (d *Decision) Blocked() bool { return d != nil && d.Action == ActionBlock }
 // store rather than a matched rule. The distinction reaches the client: an
 // unavailable policy is an infrastructure failure, not a content verdict.
 func (d *Decision) PolicyUnavailable() bool {
-	if d == nil {
-		return false
-	}
-	if d.Detector == "policy_unavailable" {
-		return true
-	}
-	for _, f := range d.Findings {
-		if f.Detector == "policy_unavailable" {
-			return true
-		}
-	}
-	return false
+	return d != nil && d.policyUnavailable
 }
 
 // Mutated reports whether the content was rewritten.

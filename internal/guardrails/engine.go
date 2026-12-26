@@ -153,7 +153,7 @@ func (e *Engine) runs(name string) bool {
 // everything that matched rather than only what stopped it.
 func (e *Engine) Scan(text string) *Decision {
 	if e != nil && e.failClosed {
-		return &Decision{Action: ActionBlock, Reason: "guardrail policy unavailable",
+		return &Decision{Action: ActionBlock, Reason: "guardrail policy unavailable", policyUnavailable: true,
 			Findings: []Finding{{Detector: "policy_unavailable", Entity: "guardrail policy could not be resolved", Severity: SeverityHigh}}}
 	}
 	if !e.Enabled() || text == "" {

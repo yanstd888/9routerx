@@ -481,9 +481,14 @@ func ReserveLoginAttemptCancelable(ip string) (locked bool, retryAfter int, canc
 				}
 				return
 			}
-			if current.fails > 0 && current.lastFail.Equal(now) {
+			// Undo this reservation even when a later request has since updated
+			// the bucket: the count is a sum of reservations, so removing ours
+			// never erases theirs.
+			if current.fails > 0 {
 				current.fails--
-				current.lastFail = prev.lastFail
+				if current.lastFail.Equal(now) {
+					current.lastFail = prev.lastFail
+				}
 			}
 		})
 	}

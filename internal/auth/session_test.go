@@ -134,6 +134,19 @@ func TestCancelLoginAttemptUndoesReservation(t *testing.T) {
 	ResetLoginLimiter()
 }
 
+func TestCancelLoginAttemptUndoesReservationAfterAnotherRequest(t *testing.T) {
+	ResetLoginLimiter()
+	const ip = "limiter-cancel-race"
+	_, _, cancel := ReserveLoginAttemptCancelable(ip)
+	time.Sleep(time.Millisecond) // make the later reservation's lastFail distinct
+	ReserveLoginAttempt(ip)
+	cancel()
+	if left := LoginAttemptsLeft(ip); left != 4 {
+		t.Fatalf("attempts left after cancel = %d, want 4", left)
+	}
+	ResetLoginLimiter()
+}
+
 func TestLoginClientIPIgnoresSpoofedHeaders(t *testing.T) {
 	ResetLoginLimiter()
 	req := httptest.NewRequest(http.MethodPost, "/api/auth/login", nil)

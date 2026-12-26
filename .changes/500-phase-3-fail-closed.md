@@ -19,6 +19,7 @@
 - `internal/handlers/chat/fallback.go`: the guardrail verdict is re-read after every retry path, so a retry that is cut is not accounted as a served turn.
 - `cmd/9routerx/reset2fa_cmd.go`: recovery clears any non-cleared stored shape (including a non-object value), verifies the stored value is gone, and only then reports success.
 - Tests: forwarded-host tests isolate `TRUSTED_PROXIES`/`TRUST_PROXY` and cover multiple header fields; hidden-model caching goes through `effectiveHiddenModels`; new cases cover reservation cancel, malformed TOTP with a live copy, malformed `hardCutoff`, 451/explicit stream frames, and the reset-2FA shape predicate.
+- Follow-up review: `Decision.PolicyUnavailable` reads an explicit field instead of the `policy_unavailable` detector name, so a custom rule with that name is not reported as an infrastructure failure; cancelling a login reservation releases it even after a later request updated the bucket; `totpEnrollmentCleared` treats present-but-mistyped TOTP fields as malformed (repair) instead of cleared.
 
 ## Verification
 
