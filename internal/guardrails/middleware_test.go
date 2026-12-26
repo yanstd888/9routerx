@@ -4,7 +4,9 @@ package guardrails
 import (
 	"bytes"
 	json "encoding/json/v2"
+	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -74,19 +76,54 @@ func TestInboundIsNoOpWithoutPolicy(t *testing.T) {
 	}
 }
 
-// TestInboundOversizedBodyIsForwardedUntouched pins the size cap's contract: a
-// body over maxScanBody is delivered byte for byte and never scanned. Reading
-// only the prefix and forwarding it was a silent truncation — the handler saw a
-// corrupt request while the middleware reported nothing.
-func TestInboundOversizedBodyIsForwardedUntouched(t *testing.T) {
-	// The marker sits past the cap, so a test that only proved "the handler got
-	// something" would still pass while the tail was dropped.
+// TestInboundOversizedBodyIsRejectedWithPolicy pins the fail-closed contract: a
+// body over maxScanBody cannot be inspected, so a key with a configured policy
+// gets a 413 instead of an unscanned delivery. Declared and unknown (chunked)
+// lengths both take that branch.
+func TestInboundOversizedBodyIsRejectedWithPolicy(t *testing.T) {
 	const tailMarker = "tail-marker-9r-beyond-the-cap"
 	body := chatBody(strings.Repeat("a", maxScanBody) + tailMarker)
 	store := jsonStore(`{"detectors":["pii"],"action":"log_only"}`)
 
-	// A declared length is the cheap path; an unknown one (chunked upload)
-	// must reattach what was already consumed.
+	for _, tc := range []struct {
+		name   string
+		length int64
+	}{
+		{name: "declared length", length: int64(len(body))},
+		{name: "unknown length", length: -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ran := false
+			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				ran = true
+				w.WriteHeader(http.StatusOK)
+			})
+			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.ContentLength = tc.length
+			rec := httptest.NewRecorder()
+			Inbound(store, nil, nil)(next).ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusRequestEntityTooLarge {
+				t.Fatalf("status = %d, want 413", rec.Code)
+			}
+			if ran {
+				t.Error("an oversize body reached the handler while a guardrail policy is active")
+			}
+		})
+	}
+}
+
+// TestInboundOversizedBodyIsForwardedWithoutPolicy keeps the historical
+// behaviour for an install that never configured guardrails: nothing to bypass,
+// so the body is delivered byte for byte.
+func TestInboundOversizedBodyIsForwardedWithoutPolicy(t *testing.T) {
+	// The marker sits past the cap, so a test that only proved "the handler got
+	// something" would still pass while the tail was dropped.
+	const tailMarker = "tail-marker-9r-beyond-the-cap"
+	body := chatBody(strings.Repeat("a", maxScanBody) + tailMarker)
+	store := stubStore{byScope: map[string][]policy{}}
+
 	for _, tc := range []struct {
 		name   string
 		length int64
@@ -186,11 +223,30 @@ func TestInboundMaskRewritesBeforeDispatch(t *testing.T) {
 	}
 }
 
-// TestInboundSkipsNonJSONBody proves a body the scanner cannot walk is passed
-// through untouched rather than rejected — the guardrails tap must not become
-// the thing that breaks multipart uploads or proxy relays.
-func TestInboundSkipsNonJSONBody(t *testing.T) {
+// TestInboundRejectsNonJSONBodyWithPolicy proves a body the scanner cannot walk
+// is not delivered uninspected while a policy is active: multipart uploads and
+// proxy relays on a guarded key are refused with a clear 4xx instead.
+func TestInboundRejectsNonJSONBodyWithPolicy(t *testing.T) {
 	store := jsonStore(`{"detectors":["pii"],"action":"block"}`)
+	const body = "not json at all, just bytes"
+
+	status, seen, audits := runMiddleware(t, store, body)
+	if status != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 for a non-JSON body on a guarded key", status)
+	}
+	if seen != "" {
+		t.Errorf("unscannable body reached the handler: %q", seen)
+	}
+	if audits != 0 {
+		t.Errorf("audited %d decisions for a non-scannable body", audits)
+	}
+}
+
+// TestInboundForwardsNonJSONBodyWithoutPolicy keeps the historical pass-through:
+// with no policy configured, the tap must not become the thing that breaks
+// multipart uploads or proxy relays.
+func TestInboundForwardsNonJSONBodyWithoutPolicy(t *testing.T) {
+	store := stubStore{byScope: map[string][]policy{}}
 	const body = "not json at all, just bytes"
 
 	status, seen, audits := runMiddleware(t, store, body)
@@ -315,5 +371,93 @@ func TestInboundResolvesModelScopedPolicy(t *testing.T) {
 	}
 	if audits != 1 {
 		t.Errorf("audits = %d, want 1", audits)
+	}
+}
+
+// errStore fails every policy lookup, standing in for an unreadable database.
+type errStore struct{ err error }
+
+func (s errStore) ListGuardrailPolicies(string, string) ([]policy, error) { return nil, s.err }
+
+// TestInboundPolicyLookupErrorFailsClosed: a store that cannot be read is not
+// permission to forward the body unscanned. 503 (not 4xx) because the request
+// itself is fine; both resolver modes take the same branch.
+func TestInboundPolicyLookupErrorFailsClosed(t *testing.T) {
+	for _, chain := range []string{"0", "1"} {
+		t.Run("chain="+chain, func(t *testing.T) {
+			t.Setenv("9ROUTERX_GUARDRAIL_CHAIN", chain)
+			ran := false
+			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				ran = true
+				w.WriteHeader(http.StatusOK)
+			})
+			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(chatBody("hello")))
+			rec := httptest.NewRecorder()
+			Inbound(errStore{err: errors.New("database unavailable")}, nil, nil)(next).ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusServiceUnavailable {
+				t.Fatalf("status = %d, want 503", rec.Code)
+			}
+			if ran {
+				t.Error("request reached the handler after a policy lookup error")
+			}
+		})
+	}
+}
+
+// errReader fails on the first read, standing in for a broken client stream.
+type errReader struct{}
+
+func (errReader) Read([]byte) (int, error) { return 0, errors.New("connection reset") }
+
+// TestInboundUnreadableBodyFailsClosed: a body that cannot be read cannot be
+// scanned, so a guarded key gets a 4xx instead of a delivery.
+func TestInboundUnreadableBodyFailsClosed(t *testing.T) {
+	store := jsonStore(`{"detectors":["pii"],"action":"block"}`)
+	ran := false
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ran = true
+		w.WriteHeader(http.StatusOK)
+	})
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	req.Body = io.NopCloser(errReader{})
+	req.ContentLength = 16
+	rec := httptest.NewRecorder()
+	Inbound(store, nil, nil)(next).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+	if ran {
+		t.Error("unreadable body reached the handler while a guardrail policy is active")
+	}
+}
+
+// TestMalformedPolicyConfigIsLoggedWhenSkipped: skipping a malformed row keeps
+// the gateway up, but it must be visible in the log or an operator believes a
+// policy is enforced when it is silently ignored. Both resolver modes.
+func TestMalformedPolicyConfigIsLoggedWhenSkipped(t *testing.T) {
+	for _, chain := range []string{"0", "1"} {
+		t.Run("chain="+chain, func(t *testing.T) {
+			t.Setenv("9ROUTERX_GUARDRAIL_CHAIN", chain)
+			var buf bytes.Buffer
+			old := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+			t.Cleanup(func() { slog.SetDefault(old) })
+
+			store := stubStore{byScope: map[string][]policy{
+				"global:": {{Config: `{not json`}},
+			}}
+			guard, err := ResolveChain(store, Target{})
+			if err != nil {
+				t.Fatalf("ResolveChain: %v", err)
+			}
+			if guard.Enabled() {
+				t.Fatal("a malformed policy must not enable a guardrail")
+			}
+			if !strings.Contains(buf.String(), "malformed policy config") {
+				t.Fatalf("malformed policy was skipped silently; log = %q", buf.String())
+			}
+		})
 	}
 }
