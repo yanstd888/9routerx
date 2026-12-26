@@ -90,20 +90,30 @@ func (h *DashboardHandler) handleLogin(w http.ResponseWriter, r *http.Request, s
 	// Reserve the attempt before the password check: the check-then-record pair
 	// around bcrypt let a parallel burst all pass the lockout check before the
 	// first failure was recorded.
-	if locked, retryAfter := auth.ReserveLoginAttempt(ip); locked {
+	locked, retryAfter, cancelAttempt := auth.ReserveLoginAttemptCancelable(ip)
+	if locked {
 		writeLoginLocked(w, retryAfter)
 		return
 	}
 
-	if h.verifyDashboardPassword(payload.Password) {
+	passwordOK, verifyErr := h.verifyDashboardPasswordErr(payload.Password)
+	if verifyErr != nil {
+		cancelAttempt()
+		log.Error("auth", "login password verification failed", "error", verifyErr)
+		writePlainError(w, http.StatusServiceUnavailable, "settings unavailable, try again")
+		return
+	}
+	if passwordOK {
 		if secondFactorStep {
 			cfg, err := h.readTOTPConfig()
 			if err != nil {
+				cancelAttempt()
 				log.Error("auth", "totp config read failed", "error", err)
 				writePlainError(w, http.StatusServiceUnavailable, "two-factor configuration unreadable; fix the stored TOTP settings")
 				return
 			}
 			if !cfg.Enabled {
+				cancelAttempt()
 				noStore(w)
 				handlerutil.WriteJSON(w, http.StatusBadRequest, map[string]any{
 					"success": false,
@@ -114,6 +124,7 @@ func (h *DashboardHandler) handleLogin(w http.ResponseWriter, r *http.Request, s
 		}
 		secondFactorRequired, proceed, gateErr := h.totpLoginGate(w, r, payload, ip)
 		if gateErr != nil {
+			cancelAttempt()
 			log.Error("auth", "totp gate failed", "error", gateErr)
 			writePlainError(w, http.StatusServiceUnavailable, "two-factor configuration unreadable; fix the stored TOTP settings")
 			return
@@ -121,6 +132,7 @@ func (h *DashboardHandler) handleLogin(w http.ResponseWriter, r *http.Request, s
 		if secondFactorRequired {
 			// Password was right; the caller still needs to supply a code. No
 			// session, no success audit record, and no failed-attempt penalty.
+			cancelAttempt()
 			noStore(w)
 			handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 				"success":      false,

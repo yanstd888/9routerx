@@ -1476,6 +1476,11 @@ func (h *ChatHandler) tryForwardWithConnection(f forwardRequestParams) error {
 		}
 	}
 
+	// A retry after the first guardrail check can still stream into the same
+	// tap. Re-read its verdict here, after every retry path, so a stream cut on
+	// the retry is logged as a policy failure instead of a served turn.
+	fwdErr = guardrailStreamOutcome(gtap, fwdErr)
+
 	latencyMs := time.Since(start).Milliseconds()
 
 	// Lightweight request trace for /debug/traces (provider/model latency).

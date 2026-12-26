@@ -21,20 +21,20 @@ import (
 
 // readTOTPConfig reads the stored enrollment state (an empty config when the
 // operator never enrolled). The live push is the fallback so a settings write
-// that has not been flushed still gates the login. A storage or decode error is
-// returned, never read as "2FA disabled": that would silently drop the factor.
+// that has not been flushed still gates the login. Storage is read first: a
+// malformed stored value must stay an error even when the live copy is
+// enabled, or the login gate masks the broken value it will fall back to after
+// a restart. A storage or decode error is returned, never read as "2FA
+// disabled": that would silently drop the factor.
 func (h *DashboardHandler) readTOTPConfig() (auth.TOTPConfig, error) {
 	live := auth.TOTPConfigLive()
-	if live.Enabled {
-		return live, nil
-	}
 	raw, err := settingsOrFail(h)
 	if err != nil {
 		return auth.TOTPConfig{}, err
 	}
 	stored, ok := raw["totp"]
 	if !ok || stored == nil {
-		return auth.TOTPConfig{}, nil
+		return live, nil
 	}
 	blob, ok := stored.(map[string]any)
 	if !ok {
@@ -47,6 +47,9 @@ func (h *DashboardHandler) readTOTPConfig() (auth.TOTPConfig, error) {
 	var cfg auth.TOTPConfig
 	if err := json.Unmarshal(blobBytes, &cfg); err != nil {
 		return auth.TOTPConfig{}, fmt.Errorf("decode totp setting: %w", err)
+	}
+	if live.Enabled {
+		return live, nil
 	}
 	return cfg, nil
 }

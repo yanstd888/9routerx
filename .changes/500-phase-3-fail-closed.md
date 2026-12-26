@@ -9,6 +9,17 @@
 - `internal/auth/session.go` + `internal/handlers/oauth/redirect.go` + `internal/handlers/sso/sso.go`: added `auth.ForwardedHeader`, which only trusts `X-Forwarded-Host`/`X-Forwarded-Proto` from a trusted proxy and uses the last hop; direct clients spoofing those headers fall back to `r.Host`/the request scheme.
 - `internal/handlers/media/embeddings_test.go`: added the real `guardrail_policies` and `guardrail_logs` tables to the minimal media test schema so the new fail-closed guardrail path is exercised instead of seeing a missing table.
 
+## Review follow-up
+
+- `internal/auth/session.go`: `ForwardedHeader` now walks every header field, not only the first, and still takes the last non-empty hop; `ReserveLoginAttemptCancelable` releases a reservation (including a lock installed by that same attempt) when the caller hits an infrastructure error.
+- `internal/handlers/dashboard/auth.go` + `settings.go`: login and step-up use the error-aware password check and release the reservation on a settings failure, so a 503 no longer consumes an attempt.
+- `internal/handlers/dashboard/totp.go`: storage is read before the live copy, so a malformed stored TOTP value is an error even while the live copy is enabled.
+- `internal/handlers/dashboard/settings.go`: import validates `apiKeys.hardCutoff` as a boolean (bool or 0/1) instead of letting `boolToInt` turn `"true"` or `2` into a disabled cutoff.
+- `internal/guardrails/outbound.go` + `types.go`: an unavailable policy now answers 451 before the status line and closes a committed stream with an explicit error event (OpenAI error + `[DONE]`, Anthropic `event: error`, Responses `response.failed`) instead of a normal stop.
+- `internal/handlers/chat/fallback.go`: the guardrail verdict is re-read after every retry path, so a retry that is cut is not accounted as a served turn.
+- `cmd/9routerx/reset2fa_cmd.go`: recovery clears any non-cleared stored shape (including a non-object value), verifies the stored value is gone, and only then reports success.
+- Tests: forwarded-host tests isolate `TRUSTED_PROXIES`/`TRUST_PROXY` and cover multiple header fields; hidden-model caching goes through `effectiveHiddenModels`; new cases cover reservation cancel, malformed TOTP with a live copy, malformed `hardCutoff`, 451/explicit stream frames, and the reset-2FA shape predicate.
+
 ## Verification
 
 - Before-fix red tests (`before-red-tests.txt`) passed on `origin/main` while demonstrating the bugs: failed settings read accepted the initial password, `boolToInt("true") == 1`, `requestHost` trusted a spoofed `X-Forwarded-Host`, malformed TOTP had no error signal, negative numeric setting was accepted, and a failed hidden-models read was cached.

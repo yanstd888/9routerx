@@ -27,6 +27,44 @@ func readPassword(in *os.File) (string, error) {
 	return password, err
 }
 
+// totpEnrollmentCleared reports whether a stored "totp" value holds no
+// enrollment. A non-object value is never cleared: it is the malformed shape
+// that must be repaired, not read as "2FA off".
+func totpEnrollmentCleared(v any) bool {
+	if v == nil {
+		return true
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return false
+	}
+	if enabled, present := m["enabled"]; present {
+		b, ok := enabled.(bool)
+		if !ok || b {
+			return false
+		}
+	}
+	if secret, _ := m["secret"].(string); secret != "" {
+		return false
+	}
+	switch codes := m["backupCodes"].(type) {
+	case []any:
+		if len(codes) > 0 {
+			return false
+		}
+	case []string:
+		if len(codes) > 0 {
+			return false
+		}
+	}
+	if enrolled, present := m["enrolledAt"]; present {
+		if s, _ := enrolled.(string); s != "" && s != "0001-01-01T00:00:00Z" {
+			return false
+		}
+	}
+	return true
+}
+
 // newReset2FACommand builds the `9routerx reset-2fa` recovery command: it
 // clears the TOTP enrollment after a dashboard-password confirmation, so a
 // lost phone is never a permanent lock-out. The command reads the same
@@ -69,9 +107,16 @@ func newReset2FACommand() *cli.Command {
 				return fmt.Errorf("wrong dashboard password — 2FA enrollment left untouched")
 			}
 
-			if blob, ok := raw["totp"].(map[string]any); ok && len(blob) > 0 {
+			if !totpEnrollmentCleared(raw["totp"]) {
 				if err := repo.UpdateSettingsRaw(map[string]any{"totp": auth.TOTPConfig{}}); err != nil {
 					return fmt.Errorf("clear enrollment: %w", err)
+				}
+				stored, err := repo.GetSettingsRaw()
+				if err != nil {
+					return fmt.Errorf("verify cleared enrollment: %w", err)
+				}
+				if !totpEnrollmentCleared(stored["totp"]) {
+					return fmt.Errorf("clear enrollment: stored TOTP value is still present after write")
 				}
 				auth.SetTOTPConfig(auth.TOTPConfig{})
 				fmt.Println("[OK] TOTP enrollment cleared — log in with the dashboard password and re-enroll.")

@@ -320,14 +320,13 @@ func ForwardedHeader(r *http.Request, name string) string {
 	if r == nil || !peerIsTrustedProxy(r) {
 		return ""
 	}
-	value := r.Header.Get(name)
-	if value == "" {
-		return ""
-	}
-	parts := strings.Split(value, ",")
-	for i := len(parts) - 1; i >= 0; i-- {
-		if v := strings.TrimSpace(parts[i]); v != "" {
-			return v
+	fields := r.Header.Values(name)
+	for fi := len(fields) - 1; fi >= 0; fi-- {
+		parts := strings.Split(fields[fi], ",")
+		for i := len(parts) - 1; i >= 0; i-- {
+			if v := strings.TrimSpace(parts[i]); v != "" {
+				return v
+			}
 		}
 	}
 	return ""
@@ -434,24 +433,61 @@ func RecordLoginFail(ip string) int {
 // keeps the sequential behavior where the fifth failure is the one answered
 // with 429.
 func ReserveLoginAttempt(ip string) (locked bool, retryAfter int) {
+	locked, retryAfter, _ = ReserveLoginAttemptCancelable(ip)
+	return locked, retryAfter
+}
+
+// ReserveLoginAttemptCancelable is ReserveLoginAttempt plus a cancel func for
+// callers that hit an infrastructure error after reserving but before the
+// credential was judged. Cancelling undoes exactly this reservation, so a 503
+// does not consume one of the client's five attempts or install a lock.
+func ReserveLoginAttemptCancelable(ip string) (locked bool, retryAfter int, cancel func()) {
 	loginMu.Lock()
 	defer loginMu.Unlock()
 	e := loginEntryLocked(ip)
 	if e != nil && !e.lockUntil.IsZero() {
 		if remaining := time.Until(e.lockUntil); remaining > 0 {
-			return true, int(math.Ceil(remaining.Seconds()))
+			return true, int(math.Ceil(remaining.Seconds())), func() {}
 		}
 	}
 	e = loginEntryForWriteLocked(ip)
+	prev := *e
+	now := time.Now()
 	e.fails++
-	e.lastFail = time.Now()
+	e.lastFail = now
+	installedLock := false
+	var lockUntil time.Time
 	if e.fails >= maxLoginFailsBeforeLock {
 		step := loginLockSteps[min(e.lockLevel, len(loginLockSteps)-1)]
-		e.lockUntil = time.Now().Add(step)
+		e.lockUntil = now.Add(step)
 		e.lockLevel++
 		e.fails = 0
+		installedLock = true
+		lockUntil = e.lockUntil
 	}
-	return false, 0
+	var once sync.Once
+	cancel = func() {
+		once.Do(func() {
+			loginMu.Lock()
+			defer loginMu.Unlock()
+			current, ok := loginAttempts[ip]
+			if !ok {
+				return
+			}
+			if installedLock {
+				if current.lockUntil.Equal(lockUntil) && current.fails == 0 &&
+					current.lockLevel == prev.lockLevel+1 {
+					*current = prev
+				}
+				return
+			}
+			if current.fails > 0 && current.lastFail.Equal(now) {
+				current.fails--
+				current.lastFail = prev.lastFail
+			}
+		})
+	}
+	return false, 0, cancel
 }
 
 // LoginAttemptsLeft reports the attempts left before the next lockout without

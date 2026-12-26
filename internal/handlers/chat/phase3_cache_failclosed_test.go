@@ -17,14 +17,18 @@ func TestPhase3HiddenModelsErrorNotCached(t *testing.T) {
 	if _, ok := h.loadHiddenModels("phase3-key"); !ok {
 		t.Fatal("healthy read should report ok")
 	}
+	_ = h.effectiveHiddenModels("phase3-key")
+	if _, hit := defaultHiddenPolicyCache.get("phase3-key"); !hit {
+		t.Fatal("healthy effective read should be cached")
+	}
 	if err := repo.RawDB().Close(); err != nil {
 		t.Fatalf("close db: %v", err)
 	}
-	if _, ok := h.loadHiddenModels("phase3-key2"); ok {
-		t.Error("failed read must report not-ok")
+	if got := h.effectiveHiddenModels("phase3-key2"); len(got) != 0 {
+		t.Errorf("failed effective read must fail open, got %v", got)
 	}
 	if _, hit := defaultHiddenPolicyCache.get("phase3-key2"); hit {
-		t.Error("failed read must not be cached")
+		t.Error("failed effective read must not be cached")
 	}
 }
 

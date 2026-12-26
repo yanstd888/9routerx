@@ -104,7 +104,25 @@ type Decision struct {
 }
 
 // Blocked reports whether the decision must stop the request.
-func (d *Decision) Blocked() bool { return d.Action == ActionBlock }
+func (d *Decision) Blocked() bool { return d != nil && d.Action == ActionBlock }
+
+// PolicyUnavailable reports whether the block came from an unreadable policy
+// store rather than a matched rule. The distinction reaches the client: an
+// unavailable policy is an infrastructure failure, not a content verdict.
+func (d *Decision) PolicyUnavailable() bool {
+	if d == nil {
+		return false
+	}
+	if d.Detector == "policy_unavailable" {
+		return true
+	}
+	for _, f := range d.Findings {
+		if f.Detector == "policy_unavailable" {
+			return true
+		}
+	}
+	return false
+}
 
 // Mutated reports whether the content was rewritten.
 func (d *Decision) WasMutated() bool { return d.Mutated != "" }

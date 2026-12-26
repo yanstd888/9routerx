@@ -7,6 +7,29 @@ import (
 	"testing"
 )
 
+// A non-object value is exactly what reset-2fa must repair; reading it as
+// "nothing enrolled" is what left the login gate permanently blocked.
+func TestTOTPEnrollmentCleared(t *testing.T) {
+	cases := []struct {
+		in   any
+		want bool
+	}{
+		{nil, true},
+		{map[string]any{"enabled": false}, true},
+		{map[string]any{}, true},
+		{map[string]any{"enabled": true}, false},
+		{map[string]any{"secret": "JBSWY3DPEHPK3PXP"}, false},
+		{map[string]any{"enabled": false, "backupCodes": []any{"hash"}}, false},
+		{"broken", false},
+		{float64(1), false},
+	}
+	for _, c := range cases {
+		if got := totpEnrollmentCleared(c.in); got != c.want {
+			t.Errorf("totpEnrollmentCleared(%#v) = %v, want %v", c.in, got, c.want)
+		}
+	}
+}
+
 // Piped input stays supported: automation feeds the password on stdin, and the
 // read must not require a terminal.
 func TestReadPasswordFromPipe(t *testing.T) {

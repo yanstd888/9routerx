@@ -105,6 +105,35 @@ func TestLoginLimiterLocksAfterFiveFails(t *testing.T) {
 	}
 }
 
+func TestCancelLoginAttemptUndoesReservation(t *testing.T) {
+	ResetLoginLimiter()
+	const ip = "limiter-cancel"
+	ReserveLoginAttempt(ip)
+	ReserveLoginAttempt(ip)
+	if _, _, cancel := ReserveLoginAttemptCancelable(ip); cancel == nil {
+		t.Fatal("cancelable reservation must return a cancel func")
+	} else {
+		cancel()
+	}
+	if left := LoginAttemptsLeft(ip); left != 3 {
+		t.Fatalf("attempts left after cancel = %d, want 3", left)
+	}
+	// The fifth reservation installs the lock; cancelling must roll that back
+	// too, so an infrastructure error on the threshold attempt does not lock
+	// the client out.
+	ReserveLoginAttempt(ip)
+	ReserveLoginAttempt(ip)
+	_, _, cancel := ReserveLoginAttemptCancelable(ip)
+	cancel()
+	if locked, _ := LoginLocked(ip); locked {
+		t.Fatal("cancel must remove a lock installed by the cancelled reservation")
+	}
+	if left := LoginAttemptsLeft(ip); left != 1 {
+		t.Fatalf("attempts left after threshold cancel = %d, want 1", left)
+	}
+	ResetLoginLimiter()
+}
+
 func TestLoginClientIPIgnoresSpoofedHeaders(t *testing.T) {
 	ResetLoginLimiter()
 	req := httptest.NewRequest(http.MethodPost, "/api/auth/login", nil)
