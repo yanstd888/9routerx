@@ -848,12 +848,40 @@ type cacheHitTotalsCache struct {
 
 var cacheHitTotals cacheHitTotalsCache
 
+// cacheHitTotalsMaxEntries bounds the read cache. Its key is the exact since
+// string, which moves with the request, so an unbounded map would keep one
+// entry per poll for the process lifetime.
+const cacheHitTotalsMaxEntries = 32
+
 // resetCacheHitTotalsCache drops the cached reads. Tests use it to observe a
 // cold cache; production never calls it.
 func resetCacheHitTotalsCache() {
 	cacheHitTotals.mu.Lock()
 	cacheHitTotals.entries = nil
 	cacheHitTotals.mu.Unlock()
+}
+
+// pruneCacheHitTotalsLocked drops entries past the TTL and, while the map is at
+// the cap, the least recently served one. Caller holds the lock.
+func pruneCacheHitTotalsLocked(now time.Time) {
+	for key, entry := range cacheHitTotals.entries {
+		if now.Sub(entry.fetchedAt) > usageCacheTTL {
+			delete(cacheHitTotals.entries, key)
+		}
+	}
+	for len(cacheHitTotals.entries) >= cacheHitTotalsMaxEntries {
+		oldestKey := ""
+		var oldest time.Time
+		for key, entry := range cacheHitTotals.entries {
+			if oldestKey == "" || entry.fetchedAt.Before(oldest) {
+				oldestKey, oldest = key, entry.fetchedAt
+			}
+		}
+		if oldestKey == "" {
+			return
+		}
+		delete(cacheHitTotals.entries, oldestKey)
+	}
 }
 
 // cachedUsageCacheHitTotals serves the cache-hit totals for since from the
@@ -863,7 +891,9 @@ func cachedUsageCacheHitTotals(repo *db.Repo, since string) (int64, int64, error
 	cacheHitTotals.mu.Lock()
 	defer cacheHitTotals.mu.Unlock()
 
-	if entry, ok := cacheHitTotals.entries[since]; ok && time.Since(entry.fetchedAt) <= usageCacheTTL {
+	now := time.Now()
+	pruneCacheHitTotalsLocked(now)
+	if entry, ok := cacheHitTotals.entries[since]; ok && now.Sub(entry.fetchedAt) <= usageCacheTTL {
 		if watermark, err := repo.GetUsageHistoryWatermark(); err == nil && watermark == entry.watermark {
 			entry.fetchedAt = time.Now()
 			return entry.hit, entry.total, nil

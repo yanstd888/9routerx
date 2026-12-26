@@ -26,9 +26,10 @@ import (
 const (
 	edgeUA         = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36"
 	voicesCacheTTL = 24 * time.Hour
-	// minimaxVoiceCache is keyed on the caller-chosen voice_type, so its size
-	// is capped rather than left to grow with every distinct value.
-	minimaxVoiceCacheMax = 64
+	// Per-credential voice caches are keyed on caller-chosen values (API key,
+	// voice_type), so their size is capped rather than left to grow with every
+	// distinct value.
+	voicesCacheMaxEntries = 64
 )
 
 // Upstream listing endpoints are vars so tests can stub the upstream (the
@@ -356,7 +357,7 @@ func fetchElevenLabsVoices(client *http.Client, ctx context.Context, apiKey stri
 	}
 
 	voiceCacheMu.Lock()
-	elevenVoiceCache[apiKey] = voiceCacheEntry{voices: voices, time: time.Now()}
+	storeVoiceCacheLocked(elevenVoiceCache, apiKey, voiceCacheEntry{voices: voices, time: time.Now()})
 	voiceCacheMu.Unlock()
 	return voices, nil
 }
@@ -785,32 +786,33 @@ func (h *MediaHandler) fetchMinimaxVoices(ctx context.Context, provider, voiceTy
 		}
 	}
 	voiceCacheMu.Lock()
-	storeMinimaxVoiceLocked(cacheKey, voiceCacheEntry{voices: voices, time: time.Now()})
+	storeVoiceCacheLocked(minimaxVoiceCache, cacheKey, voiceCacheEntry{voices: voices, time: time.Now()})
 	voiceCacheMu.Unlock()
 	return voices, nil
 }
 
-// storeMinimaxVoiceLocked inserts one entry, with voiceCacheMu held. Expired
-// entries are dropped first; if the map is still full the oldest one makes way,
-// so a stream of distinct voice_type values cannot grow it without bound.
-func storeMinimaxVoiceLocked(key string, entry voiceCacheEntry) {
+// storeVoiceCacheLocked inserts one entry into a per-credential voice cache,
+// with voiceCacheMu held. Expired entries are dropped first; if the map is
+// still full the oldest one makes way, so a stream of distinct keys cannot grow
+// it without bound.
+func storeVoiceCacheLocked(cache map[string]voiceCacheEntry, key string, entry voiceCacheEntry) {
 	now := time.Now()
-	for k, old := range minimaxVoiceCache {
+	for k, old := range cache {
 		if now.Sub(old.time) >= voicesCacheTTL {
-			delete(minimaxVoiceCache, k)
+			delete(cache, k)
 		}
 	}
-	if _, exists := minimaxVoiceCache[key]; !exists && len(minimaxVoiceCache) >= minimaxVoiceCacheMax {
+	if _, exists := cache[key]; !exists && len(cache) >= voicesCacheMaxEntries {
 		oldestKey := ""
 		var oldest time.Time
-		for k, old := range minimaxVoiceCache {
+		for k, old := range cache {
 			if oldestKey == "" || old.time.Before(oldest) {
 				oldestKey, oldest = k, old.time
 			}
 		}
-		delete(minimaxVoiceCache, oldestKey)
+		delete(cache, oldestKey)
 	}
-	minimaxVoiceCache[key] = entry
+	cache[key] = entry
 }
 
 func firstNonEmpty(vals ...string) string {

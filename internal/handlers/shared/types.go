@@ -164,6 +164,13 @@ func (b *ResponseBuf) Bytes() []byte {
 	return b.buf
 }
 
+// Truncated reports whether content was dropped at the cap, i.e. the captured
+// bytes are a prefix of what was written, not the whole payload. Callers that
+// persist the capture (cache stores, replays) must refuse a truncated buffer.
+func (b *ResponseBuf) Truncated() bool {
+	return b.done
+}
+
 // Reset releases the accumulated buffer memory and resets the done flag.
 func (b *ResponseBuf) Reset() {
 	b.buf = nil

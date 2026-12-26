@@ -225,9 +225,15 @@ func liveCatalogKey(providerID string, conn *models.ProviderConnection, connData
 		}
 	}
 	if seed == providerID {
-		seed += "|" + conn.ID + "|" + liveCatalogRefreshToken(conn) + "|" + connData.AccessToken + "|" + connData.APIKey
+		// conn.ID already identifies this credential bundle, so the rotating
+		// tokens add nothing but churn: every rotation would orphan the previous
+		// entry (still holding the old secrets) until its TTL ran out.
+		seed += "|" + conn.ID
 	}
-	return seed
+	// Hash the seed. It derives from credentials and is used as a
+	// process-global map key, so the raw material must not be retained.
+	sum := sha256.Sum256([]byte(seed))
+	return hex.EncodeToString(sum[:])
 }
 
 // liveCatalogRefreshToken reads the OAuth refresh token straight from the
@@ -244,6 +250,11 @@ func liveCatalogRefreshToken(conn *models.ProviderConnection) string {
 	return value
 }
 
+// liveCatalogMaxEntries bounds the process-global catalog map. Keys are
+// per-credential and every entry expires on its own, so without a cap a large
+// install (or a stream of rotating connections) would grow it without limit.
+const liveCatalogMaxEntries = 1024
+
 func liveCatalogCached(key string) ([]LiveModel, bool) {
 	liveCatalogStore.mu.RLock()
 	defer liveCatalogStore.mu.RUnlock()
@@ -257,13 +268,39 @@ func liveCatalogCached(key string) ([]LiveModel, bool) {
 func liveCatalogStoreModels(key string, discovered []LiveModel) {
 	liveCatalogStore.mu.Lock()
 	defer liveCatalogStore.mu.Unlock()
+	pruneLiveCatalogLocked(time.Now())
 	liveCatalogStore.entries[key] = liveCatalogEntry{expiresAt: time.Now().Add(liveCatalogTTL), models: discovered}
 }
 
 func liveCatalogStoreNegative(key string) {
 	liveCatalogStore.mu.Lock()
 	defer liveCatalogStore.mu.Unlock()
+	pruneLiveCatalogLocked(time.Now())
 	liveCatalogStore.entries[key] = liveCatalogEntry{expiresAt: time.Now().Add(liveCatalogNegTTL)}
+}
+
+// pruneLiveCatalogLocked drops expired entries and, if the map is still at the
+// cap, the entry closest to expiry (the oldest write). Caller holds the write
+// lock.
+func pruneLiveCatalogLocked(now time.Time) {
+	for key, entry := range liveCatalogStore.entries {
+		if now.After(entry.expiresAt) {
+			delete(liveCatalogStore.entries, key)
+		}
+	}
+	for len(liveCatalogStore.entries) >= liveCatalogMaxEntries {
+		oldestKey := ""
+		var oldest time.Time
+		for key, entry := range liveCatalogStore.entries {
+			if oldestKey == "" || entry.expiresAt.Before(oldest) {
+				oldestKey, oldest = key, entry.expiresAt
+			}
+		}
+		if oldestKey == "" {
+			return
+		}
+		delete(liveCatalogStore.entries, oldestKey)
+	}
 }
 
 // ---- Kiro (AWS CodeWhisperer ListAvailableModels) ----
