@@ -253,16 +253,23 @@ type Decision struct {
 // request through: a storage blip must not lock a key out of a service it has
 // always been able to call, and the ceiling is a spend cap rather than an
 // access grant. The same fail-open choice the lifetime token quota makes.
+// Use CheckErr where an unknown spend must fail closed.
 func Check(ctx context.Context, r Reader, rawKey string, limits Limits, now time.Time) Decision {
+	d, _ := CheckErr(ctx, r, rawKey, limits, now)
+	return d
+}
+
+// CheckErr is Check with the ledger error returned instead of swallowed.
+func CheckErr(ctx context.Context, r Reader, rawKey string, limits Limits, now time.Time) (Decision, error) {
 	if !limits.Armed() || rawKey == "" {
-		return Decision{}
+		return Decision{}, nil
 	}
 	w := ResolveWindowAt(limits.Period, now, limits.WindowResetAt)
 	spend, err := SpendFor(ctx, r, rawKey, w)
 	if err != nil {
-		return Decision{}
+		return Decision{}, err
 	}
-	return decide(spend, limits, w.ResetAt)
+	return decide(spend, limits, w.ResetAt), nil
 }
 
 // decide applies the measured spend to the configured limits. It is separate

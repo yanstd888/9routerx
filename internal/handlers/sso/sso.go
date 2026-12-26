@@ -21,6 +21,7 @@ import (
 
 	json "encoding/json/v2"
 
+	"github.com/yanstd888/9routerx/internal/auth"
 	"github.com/yanstd888/9routerx/internal/db"
 	"github.com/yanstd888/9routerx/internal/handlerutil"
 	"github.com/yanstd888/9routerx/internal/proxy"
@@ -481,12 +482,10 @@ func publicOrigin(r *http.Request) string {
 	if r.TLS != nil {
 		scheme = "https"
 	}
-	if proto := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); proto != "" {
-		if p := strings.ToLower(strings.Split(proto, ",")[0]); p == "https" || p == "http" {
-			scheme = p
-		}
+	if p := strings.ToLower(auth.ForwardedHeader(r, "X-Forwarded-Proto")); p == "https" || p == "http" {
+		scheme = p
 	}
-	host := r.Header.Get("X-Forwarded-Host")
+	host := auth.ForwardedHeader(r, "X-Forwarded-Host")
 	if host == "" {
 		host = r.Host
 	}

@@ -168,32 +168,38 @@ func (h *ChatHandler) effectiveHiddenModels(keyID string) []string {
 	if cached, ok := defaultHiddenPolicyCache.get(keyID); ok {
 		return cached
 	}
-	merged := h.loadHiddenModels(keyID)
-	defaultHiddenPolicyCache.set(keyID, merged)
+	merged, ok := h.loadHiddenModels(keyID)
+	if ok {
+		defaultHiddenPolicyCache.set(keyID, merged)
+	}
 	return merged
 }
 
 // loadHiddenModels reads the two halves fresh. Both halves degrade to ""
 // individually: a failed per-key read must not wipe the global list, and vice
-// versa.
-func (h *ChatHandler) loadHiddenModels(keyID string) []string {
+// versa. ok is false when either read failed, so the caller can skip caching a
+// partial answer; the current request still fails open (hidden is cosmetic).
+func (h *ChatHandler) loadHiddenModels(keyID string) ([]string, bool) {
 	if h == nil || h.Repo == nil {
-		return nil
+		return nil, true
 	}
+	ok := true
 	own := ""
 	if keyID != "" {
 		stored, err := h.Repo.GetApiKeyHiddenModels(keyID)
 		if err != nil {
-			log.Error("chat", "hidden models read failed, fail-open", "error", err, "apiKeyId", keyID)
+			ok = false
+			log.Error("chat", "hidden models read failed, fail-open for this request", "error", err, "apiKeyId", keyID)
 		} else {
 			own = stored
 		}
 	}
 	global, err := h.Repo.GetHiddenModels()
 	if err != nil {
-		log.Error("chat", "global hidden models read failed, fail-open", "error", err)
+		ok = false
+		log.Error("chat", "global hidden models read failed, fail-open for this request", "error", err)
 	}
-	return mergeHiddenPatterns(own, global)
+	return mergeHiddenPatterns(own, global), ok
 }
 
 // mergeHiddenPatterns parses two stored JSON arrays of model patterns into one

@@ -7,6 +7,7 @@ import (
 
 	"github.com/yanstd888/9routerx/internal/db"
 	"github.com/yanstd888/9routerx/internal/guardrails"
+	"github.com/yanstd888/9routerx/internal/log"
 )
 
 // Outbound guardrail policy resolution is per-request work: Resolve walks the
@@ -65,7 +66,13 @@ func cachedGuardrailEngine(repo *db.Repo, keyID, model string) *guardrails.Engin
 		guardrails.NewStore(repo.RawDB()),
 		guardrails.Target{APIKeyID: keyID, Model: model},
 	)
-	if err != nil || engine == nil || !engine.Enabled() {
+	if err != nil {
+		// Do not cache: the next request must retry the store. Fail closed for
+		// this one, because "policy unreadable" is not "no policy".
+		log.Error("guardrails", "policy resolve failed", "error", err)
+		return guardrails.FailClosedEngine()
+	}
+	if engine == nil || !engine.Enabled() {
 		engine = nil
 	}
 

@@ -573,7 +573,10 @@ func (h *DashboardHandler) HandleProxyTest(w http.ResponseWriter, r *http.Reques
 // one.
 func (h *DashboardHandler) changeDashboardPassword(currentPassword, newPassword string) error {
 	raw, err := h.Repo.GetSettingsRaw()
-	if err != nil || raw == nil {
+	if err != nil {
+		return fmt.Errorf("read settings: %w", err)
+	}
+	if raw == nil {
 		raw = map[string]any{}
 	}
 	hash, _ := raw["password"].(string)
@@ -609,10 +612,11 @@ func (h *DashboardHandler) verifyDashboardPassword(password string) bool {
 	if password == "" {
 		return false
 	}
-	if raw, err := h.Repo.GetSettingsRaw(); err == nil {
-		if hash, _ := raw["password"].(string); hash != "" {
-			return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
-		}
+	if raw, err := h.Repo.GetSettingsRaw(); err != nil {
+		log.Error("auth", "password verify settings read failed", "error", err)
+		return false
+	} else if hash, _ := raw["password"].(string); hash != "" {
+		return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
 	}
 	initial := config.LoadConfig().InitialPassword
 	if initial == "" {
@@ -722,8 +726,19 @@ func validateNumericSettings(updates map[string]any) error {
 		if !ok || v == nil {
 			continue
 		}
-		switch v.(type) {
-		case float64, int, int64:
+		switch n := v.(type) {
+		case float64:
+			if math.IsNaN(n) || math.IsInf(n, 0) || n < 0 || n != math.Trunc(n) {
+				return fmt.Errorf("setting %s must be a non-negative whole number", key)
+			}
+		case int:
+			if n < 0 {
+				return fmt.Errorf("setting %s must be a non-negative whole number", key)
+			}
+		case int64:
+			if n < 0 {
+				return fmt.Errorf("setting %s must be a non-negative whole number", key)
+			}
 		default:
 			return fmt.Errorf("setting %s must be a number", key)
 		}
@@ -1869,11 +1884,42 @@ func normalizeBool(row map[string]any, key string) {
 }
 
 // boolToInt converts a JSON boolean backup value back to SQLite 0/1.
+// Unknown shapes default to disabled (0) and are logged, never enabled.
 func boolToInt(v any) int {
-	if b, ok := v.(bool); ok && !b {
+	switch b := v.(type) {
+	case bool:
+		if b {
+			return 1
+		}
+		return 0
+	case float64:
+		if b == 1 {
+			return 1
+		}
+		if b != 0 {
+			log.Warn("settings", "boolean column has non-0/1 number, defaulting to disabled", "value", b)
+		}
+		return 0
+	case int:
+		if b == 1 {
+			return 1
+		}
+		if b != 0 {
+			log.Warn("settings", "boolean column has non-0/1 number, defaulting to disabled", "value", b)
+		}
+		return 0
+	case int64:
+		if b == 1 {
+			return 1
+		}
+		if b != 0 {
+			log.Warn("settings", "boolean column has non-0/1 number, defaulting to disabled", "value", b)
+		}
+		return 0
+	default:
+		log.Warn("settings", "boolean column has unexpected type, defaulting to disabled", "type", fmt.Sprintf("%T", v))
 		return 0
 	}
-	return 1
 }
 
 // stringDefault returns v when it is a non-empty string, otherwise fallback

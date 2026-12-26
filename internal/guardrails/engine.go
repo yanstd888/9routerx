@@ -24,6 +24,15 @@ type Engine struct {
 	// before the whole answer exists to validate, so blocking there would
 	// truncate a response the client half-received.
 	jsonSchemas []*jsonSchemaNode
+	// failClosed blocks every payload. It is used when the policy could not
+	// be resolved, so an unknown policy never means "no policy".
+	failClosed bool
+}
+
+// FailClosedEngine blocks everything. Use it when the policy store is
+// unreadable: an unresolved policy must not silently disable the guardrail.
+func FailClosedEngine() *Engine {
+	return &Engine{action: ActionBlock, failClosed: true}
 }
 
 // NewEngine builds an engine from a policy's detector names and action.
@@ -124,8 +133,8 @@ func NewEngineWithCustom(detectors []string, action Action, customPatterns []Cus
 // schema-only policy has no detectors and no regex patterns, yet still has to
 // run: its findings come from ScanJSON's structural check.
 func (e *Engine) Enabled() bool {
-	return e != nil && e.action != ActionAllow &&
-		(len(e.detectors) > 0 || len(e.customDetectors) > 0 || len(e.jsonSchemas) > 0)
+	return e != nil && (e.failClosed || (e.action != ActionAllow &&
+		(len(e.detectors) > 0 || len(e.customDetectors) > 0 || len(e.jsonSchemas) > 0)))
 }
 
 func (e *Engine) runs(name string) bool {
@@ -143,6 +152,10 @@ func (e *Engine) runs(name string) bool {
 // applied, so one decision covers the whole message and the audit log records
 // everything that matched rather than only what stopped it.
 func (e *Engine) Scan(text string) *Decision {
+	if e != nil && e.failClosed {
+		return &Decision{Action: ActionBlock, Reason: "guardrail policy unavailable",
+			Findings: []Finding{{Detector: "policy_unavailable", Entity: "guardrail policy could not be resolved", Severity: SeverityHigh}}}
+	}
 	if !e.Enabled() || text == "" {
 		return &Decision{Action: ActionAllow}
 	}
@@ -183,6 +196,9 @@ func (e *Engine) Scan(text string) *Decision {
 // the gateway does not understand. A non-object, non-array payload is scanned
 // as a plain string.
 func (e *Engine) ScanJSON(payload any) (any, *Decision) {
+	if e != nil && e.failClosed {
+		return payload, e.Scan("")
+	}
 	if !e.Enabled() {
 		return payload, &Decision{Action: ActionAllow}
 	}

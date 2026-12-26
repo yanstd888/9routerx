@@ -69,6 +69,33 @@ func setupEmbeddingsTestDB(t *testing.T) (*sql.DB, func()) {
 			value TEXT NOT NULL,
 			PRIMARY KEY (scope, key)
 		)`,
+		`CREATE TABLE guardrail_policies (
+			id TEXT PRIMARY KEY,
+			tenant_id TEXT NOT NULL DEFAULT 'default',
+			scope TEXT NOT NULL,
+			scope_id TEXT NOT NULL DEFAULT '',
+			name TEXT NOT NULL,
+			enabled INTEGER NOT NULL DEFAULT 1,
+			config TEXT NOT NULL DEFAULT '{}',
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE guardrail_logs (
+			id TEXT PRIMARY KEY,
+			tenant_id TEXT NOT NULL,
+			request_id TEXT DEFAULT '',
+			api_key_id TEXT DEFAULT '',
+			provider TEXT DEFAULT '',
+			model TEXT DEFAULT '',
+			chain_id TEXT DEFAULT '',
+			detector TEXT NOT NULL,
+			direction TEXT NOT NULL,
+			action TEXT NOT NULL,
+			severity TEXT DEFAULT '',
+			reason TEXT DEFAULT '',
+			findings TEXT DEFAULT '[]',
+			created_at TEXT NOT NULL
+		)`,
 	}
 
 	for _, query := range schemas {

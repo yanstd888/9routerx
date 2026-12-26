@@ -311,6 +311,28 @@ func peerIsTrustedProxy(r *http.Request) bool {
 	return IsIPInPrefixes(addr, trusted)
 }
 
+// ForwardedHeader returns the last hop of an X-Forwarded-* header, or "" when
+// the peer is not a trusted proxy. Proxies append to these headers, so the
+// first entry is client-controlled; the last one is the value the trusted
+// proxy wrote. Ignoring the header from an untrusted peer keeps a direct
+// client from spoofing the scheme or host used in redirects.
+func ForwardedHeader(r *http.Request, name string) string {
+	if r == nil || !peerIsTrustedProxy(r) {
+		return ""
+	}
+	value := r.Header.Get(name)
+	if value == "" {
+		return ""
+	}
+	parts := strings.Split(value, ",")
+	for i := len(parts) - 1; i >= 0; i-- {
+		if v := strings.TrimSpace(parts[i]); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 // SetCookie writes the session cookie (httpOnly, SameSite=Lax, 24h max-age).
 func SetCookie(w http.ResponseWriter, r *http.Request, token string) {
 	http.SetCookie(w, &http.Cookie{
