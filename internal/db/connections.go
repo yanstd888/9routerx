@@ -393,3 +393,26 @@ func (r *Repo) GetConnectionsDisabledBefore(cutoff time.Time) ([]string, error) 
 	}
 	return out, rows.Err()
 }
+
+// DeleteConnectionDisabledBefore prunes one connection only if it is still
+// deactivated for a credential failure at or before the cutoff. Re-checking the
+// conditions in the DELETE keeps a connection the operator re-enabled between
+// the sweep's read and this call.
+func (r *Repo) DeleteConnectionDisabledBefore(connID string, cutoff time.Time) (bool, error) {
+	if r == nil || r.db == nil || connID == "" {
+		return false, fmt.Errorf("connections: prune disabled: nil repo or empty id")
+	}
+	res, err := r.db.ExecContext(context.Background(),
+		`DELETE FROM providerConnections
+		 WHERE id = ? AND isActive = 0 AND disabledReason != '' AND disabledAt != ''
+		 AND disabledAt <= ?`,
+		connID, cutoff.UTC().Format(time.RFC3339)) //nolint:noctx
+	if err != nil {
+		return false, fmt.Errorf("connections: prune disabled %s: %w", connID, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("connections: prune disabled %s: rows affected: %w", connID, err)
+	}
+	return n > 0, nil
+}

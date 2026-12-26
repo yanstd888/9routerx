@@ -9,6 +9,7 @@ import (
 	"log"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/yanstd888/9routerx/internal/handlerutil"
@@ -47,6 +48,17 @@ type LedgerPruneResult struct {
 	// Cutoff is the exclusive upper bound the prune used, as stored
 	// (RFC3339, UTC, second precision).
 	Cutoff string `json:"cutoff"`
+}
+
+// ledgerPruneEpoch advances whenever a prune deletes ledger rows. In-process
+// readers cache totals folded from those rows and cannot see a delete at the
+// old end through a MAX(timestamp) watermark, so they rebuild when it moves.
+var ledgerPruneEpoch atomic.Uint64
+
+// LedgerPruneEpoch returns the current prune epoch. A cached aggregate is
+// valid only for the epoch it was folded at.
+func LedgerPruneEpoch() uint64 {
+	return ledgerPruneEpoch.Load()
 }
 
 // ledgerRow is one doomed usageHistory row, reduced to what the carryover needs.
@@ -128,6 +140,11 @@ func (r *Repo) PruneUsageHistory(ctx context.Context, retention time.Duration) (
 	}
 
 	if result.Rows > 0 {
+		// In-process readers cache totals folded from these rows. A prune
+		// deletes rows at the old end, which a MAX(timestamp) watermark cannot
+		// see, so the epoch is how they learn to rebuild instead of
+		// subtracting rows that are gone.
+		ledgerPruneEpoch.Add(1)
 		// The deleted rows left the planner's statistics describing a table that
 		// is no longer there, and the statements that read the ledger are the
 		// ones the dashboard polls. Fail-open: the rows are already gone, so a

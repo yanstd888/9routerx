@@ -61,7 +61,7 @@ func glmStart(ctx context.Context) (map[string]any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ZCode OAuth init failed: %w", err)
 	}
-	if status != http.StatusOK || !glmSuccessCode(strVal(data, "code")) {
+	if status != http.StatusOK || !glmSuccessCode(data["code"]) {
 		return nil, fmt.Errorf("ZCode OAuth init failed (HTTP %d): %s", status, strVal(data, "msg", "error"))
 	}
 	inner, _ := data["data"].(map[string]any)
@@ -131,7 +131,7 @@ func glmPoll(ctx context.Context, session map[string]any, code string) (deviceTo
 	if status != http.StatusOK {
 		return t, fmt.Errorf("poll_failed (HTTP %d)", status)
 	}
-	if !glmSuccessCode(strVal(data, "code")) {
+	if !glmSuccessCode(data["code"]) {
 		return t, fmt.Errorf("access_denied: %s", strVal(data, "msg", "error"))
 	}
 	inner, _ := data["data"].(map[string]any)
@@ -196,7 +196,7 @@ func glmResolveCodingPlanKey(ctx context.Context, zaiAccessToken string) (planKe
 	}
 
 	customerInfo, status, gerr := getJSON(ctx, glmBizAPIBaseURL+"/api/biz/customer/getCustomerInfo", headers)
-	if gerr != nil || status != http.StatusOK || !glmSuccessCode(strVal(customerInfo, "code")) {
+	if gerr != nil || status != http.StatusOK || !glmSuccessCode(customerInfo["code"]) {
 		return "", "", fmt.Errorf("getCustomerInfo for Z.ai failed (HTTP %d): %w", status, gerr)
 	}
 	// fetchBusinessJson unwraps payload.data before pickOrgAndProject runs, so the
@@ -264,7 +264,7 @@ func glmExchangeBusinessToken(ctx context.Context, zaiAccessToken string) (strin
 	if err != nil {
 		return "", fmt.Errorf("business login for Z.ai failed: %w", err)
 	}
-	if status != http.StatusOK || !glmSuccessCode(strVal(data, "code")) {
+	if status != http.StatusOK || !glmSuccessCode(data["code"]) {
 		return "", fmt.Errorf("business login for Z.ai failed (HTTP %d): %s", status, strVal(data, "msg", "error"))
 	}
 	inner, _ := data["data"].(map[string]any)
@@ -336,12 +336,18 @@ func glmIsDefaultName(name string) bool {
 	return strings.Contains(n, "默认机构") || strings.Contains(n, "默认项目") || n == "default"
 }
 
-// glmSuccessCode reports success on the business envelope {code,msg,data},
-// where 0/200 (or absent) means success — mirrors upstream isSuccessCode.
-func glmSuccessCode(code string) bool {
-	switch code {
-	case "", "0", "200":
+// glmSuccessCode reads the raw envelope code: the API sends it as a JSON
+// number (0/200 on success, 3004/500/... on error) and as a string in some
+// responses. Passing it through strVal first turned every numeric error code
+// into "" and reported it as success. An absent code stays success.
+func glmSuccessCode(code any) bool {
+	switch c := code.(type) {
+	case nil:
 		return true
+	case float64:
+		return c == 0 || c == 200
+	case string:
+		return c == "" || c == "0" || c == "200"
 	}
 	return false
 }

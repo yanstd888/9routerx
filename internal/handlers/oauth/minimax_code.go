@@ -76,7 +76,10 @@ func minimaxCodeStart(ctx context.Context, provider string) (map[string]any, err
 	if !ok {
 		return nil, fmt.Errorf("unsupported MiniMax Code site: %s", provider)
 	}
-	verifier := randomString(64)
+	verifier, err := pkceCodeVerifier()
+	if err != nil {
+		return nil, err
+	}
 	challenge := sha256Base64(verifier)
 
 	form := url.Values{

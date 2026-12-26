@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/yanstd888/9routerx/internal/db"
 	"github.com/yanstd888/9routerx/internal/log"
 )
 
@@ -97,20 +98,41 @@ func StartKeysAutopruneSweep(ctx context.Context, h *ChatHandler, interval time.
 					if ttl <= 0 {
 						continue
 					}
-					cutoff := time.Now().UTC().Add(-ttl)
-					ids, err := h.Repo.GetConnectionsDisabledBefore(cutoff)
+					pruned, err := pruneExpiredConnections(h.Repo, ttl, time.Now().UTC())
 					if err != nil {
-						log.Warn("autoprune", "sweep read failed", "error", err)
+						log.Warn("autoprune", "sweep failed", "error", err)
 						continue
 					}
-					for _, id := range ids {
-						// Already deactivated by the marking; the sweep only logs
-						// that the TTL released it from the pool for review.
-						log.Info("autoprune", "connection past autoprune TTL; kept out of the active pool",
-							"conn", id, "ttl_minutes", int(ttl.Minutes()))
+					if pruned > 0 {
+						log.Info("autoprune", "pruned connections past TTL", "count", pruned, "ttl_minutes", int(ttl.Minutes()))
 					}
 				}
 			}
 		})
 	})
+}
+
+// pruneExpiredConnections deletes connections whose credential-failure marking
+// is older than ttl. Marking already removed them from the active pool; the TTL
+// decides when the dead row itself is dropped. Returns the number pruned.
+func pruneExpiredConnections(repo *db.Repo, ttl time.Duration, now time.Time) (int, error) {
+	if repo == nil || ttl <= 0 {
+		return 0, nil
+	}
+	cutoff := now.UTC().Add(-ttl)
+	ids, err := repo.GetConnectionsDisabledBefore(cutoff)
+	if err != nil {
+		return 0, err
+	}
+	pruned := 0
+	for _, id := range ids {
+		ok, err := repo.DeleteConnectionDisabledBefore(id, cutoff)
+		if err != nil {
+			return pruned, err
+		}
+		if ok {
+			pruned++
+		}
+	}
+	return pruned, nil
 }

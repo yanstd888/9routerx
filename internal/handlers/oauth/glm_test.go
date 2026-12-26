@@ -16,6 +16,33 @@ import (
 // identifier and answers anything else with 400 code 3004 "invalid_flow".
 var glmHexPollToken = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+func TestGLMSuccessCode(t *testing.T) {
+	// The envelope code arrives as a JSON number. A numeric error code (the
+	// live init endpoint answers 3004 for an invalid flow) used to be
+	// stringified to "" and read as success.
+	cases := []struct {
+		name string
+		code any
+		want bool
+	}{
+		{"absent", nil, true},
+		{"zero number", float64(0), true},
+		{"200 number", float64(200), true},
+		{"3004 number", float64(3004), false},
+		{"500 number", float64(500), false},
+		{"zero string", "0", true},
+		{"200 string", "200", true},
+		{"3004 string", "3004", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := glmSuccessCode(c.code); got != c.want {
+				t.Errorf("glmSuccessCode(%v) = %v, want %v", c.code, got, c.want)
+			}
+		})
+	}
+}
+
 func TestGLMDeviceFlow_StartAndPoll(t *testing.T) {
 	const (
 		planKey        = "key123.secret456"

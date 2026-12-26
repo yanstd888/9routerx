@@ -122,3 +122,27 @@ func TestHandlePKCEExchange_variants(t *testing.T) {
 		}
 	}
 }
+
+// RFC 7636 §4.1: a verifier is 43–128 characters from the unreserved set. The
+// old randomString(64) could fall back to math/rand, so a verifier could repeat
+// and an observer holding the authorization code could redeem it.
+func TestPKCECodeVerifier(t *testing.T) {
+	const unreserved = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+	seen := make(map[string]bool)
+	for range 8 {
+		v, err := pkceCodeVerifier()
+		if err != nil {
+			t.Fatalf("pkceCodeVerifier: %v", err)
+		}
+		if len(v) < 43 || len(v) > 128 {
+			t.Fatalf("verifier length = %d, want 43..128 (RFC 7636)", len(v))
+		}
+		if strings.Trim(v, unreserved) != "" {
+			t.Fatalf("verifier %q has characters outside the unreserved set", v)
+		}
+		if seen[v] {
+			t.Fatalf("verifier repeated: %q", v)
+		}
+		seen[v] = true
+	}
+}
