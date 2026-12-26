@@ -493,6 +493,9 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	if callerID != "" {
 		day := time.Now().UTC().Format("2006-01-02")
 		enqueueCriticalUsageWrite(func() {
+			if repo == nil {
+				return
+			}
 			if err := repo.BumpApiKeyCostSpent(callerID, cost, day); err != nil {
 				log.Error("usage", "key cost bump failed", "error", err, "key", callerID)
 			}

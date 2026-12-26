@@ -388,11 +388,12 @@ const poolProbeDeadline = 20 * time.Second
 
 // poolProbeResult aggregates one pool test across its member URLs.
 type poolProbeResult struct {
-	OK      bool
-	Alive   int
-	Total   int
-	Latency int64
-	Err     string
+	OK         bool
+	Alive      int
+	Total      int
+	Latency    int64
+	Err        string
+	Incomplete bool
 }
 
 // probePoolURLs probes every given member URL concurrently and folds the
@@ -405,13 +406,14 @@ func (h *DashboardHandler) probePoolURLs(ctx context.Context, pool *db.ProxyPool
 		ok      bool
 		latency int64
 		errStr  string
+		done    bool
 	}
 	outcomes := make([]outcome, len(urls))
 
 	ctx, cancel := context.WithTimeout(ctx, poolProbeDeadline)
 	defer cancel()
 
-	jobs := make(chan int)
+	jobs := make(chan int, len(urls))
 	var wg sync.WaitGroup
 	workers := poolProbeWorkers
 	if workers > len(urls) {
@@ -424,7 +426,7 @@ func (h *DashboardHandler) probePoolURLs(ctx context.Context, pool *db.ProxyPool
 			defer wg.Done()
 			for idx := range jobs {
 				ok, latency, errStr := h.probePoolMember(ctx, pool, urls[idx])
-				outcomes[idx] = outcome{ok: ok, latency: latency, errStr: errStr}
+				outcomes[idx] = outcome{ok: ok, latency: latency, errStr: errStr, done: true}
 			}
 		}()
 	}
@@ -433,6 +435,13 @@ func (h *DashboardHandler) probePoolURLs(ctx context.Context, pool *db.ProxyPool
 	}
 	close(jobs)
 	wg.Wait()
+	for _, o := range outcomes {
+		if !o.done {
+			res.Incomplete = true
+			res.Err = "probe incomplete: a worker exited before scoring every URL"
+			return res
+		}
+	}
 
 	fastest := int64(-1)
 	lastErr := ""
@@ -587,6 +596,10 @@ func (h *DashboardHandler) persistProbeOutcome(id string, ok bool, latencyMs int
 // failed pool stores latency 0: an unmeasured value must not be mistaken for a
 // measured fast one.
 func (h *DashboardHandler) writePoolProbeResult(w http.ResponseWriter, id string, res poolProbeResult) {
+	if res.Incomplete {
+		handlerutil.WriteJSONError(w, http.StatusServiceUnavailable, "proxy probe incomplete; pool not updated")
+		return
+	}
 	status, errText := h.persistProbeOutcome(id, res.OK, res.Latency, res.Err)
 	latency := res.Latency
 	if !res.OK {
