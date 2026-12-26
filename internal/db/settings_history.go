@@ -5,10 +5,15 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 )
+
+// ErrSettingsRollbackCredential refuses a rollback of a masked credential key:
+// the stored value is masked, so restoring it would clobber the live secret.
+var ErrSettingsRollbackCredential = errors.New("credential keys cannot be rolled back")
 
 // Settings history (E3): every write to the settings blob snapshots the keys
 // it touched — old value, new value, source — into settingsHistory, capped at
@@ -159,7 +164,7 @@ func (r *Repo) RollbackSettingsKey(entryID int64, source string) error {
 		return fmt.Errorf("settings rollback: read history %d: %w", entryID, err)
 	}
 	if isMaskedSettingKey(key) {
-		return fmt.Errorf("settings rollback: %s is a credential key — rotate it in the panel instead", key)
+		return fmt.Errorf("%w: %s must be rotated in the panel instead", ErrSettingsRollbackCredential, key)
 	}
 	var value any
 	if err := json.Unmarshal([]byte(oldValue), &value); err != nil {

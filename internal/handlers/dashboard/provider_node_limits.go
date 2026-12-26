@@ -125,7 +125,7 @@ func (h *DashboardHandler) HandleUpdateProviderNodeLimits(w http.ResponseWriter,
 
 	node, _, err := h.Repo.GetProviderNodeByID(id)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		handlerutil.WriteInternalError(w, "provider limits", "failed to load provider node", err, "id", id)
 		return
 	}
 	if node == nil {
@@ -136,7 +136,7 @@ func (h *DashboardHandler) HandleUpdateProviderNodeLimits(w http.ResponseWriter,
 	ctx := r.Context()
 	current, err := h.Repo.GetProviderLimits(ctx, id)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		handlerutil.WriteInternalError(w, "provider limits", "failed to load provider limits", err, "id", id)
 		return
 	}
 
@@ -175,13 +175,13 @@ func (h *DashboardHandler) HandleUpdateProviderNodeLimits(w http.ResponseWriter,
 			handlerutil.WriteJSONError(w, http.StatusNotFound, "provider node not found")
 			return
 		}
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		handlerutil.WriteInternalError(w, "provider limits", "failed to save provider limits", err, "id", id)
 		return
 	}
 
 	res, err := h.providerNodeLimits(ctx, id, merged)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		handlerutil.WriteInternalError(w, "provider limits", "failed to load provider usage", err, "id", id)
 		return
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
@@ -233,13 +233,13 @@ func (h *DashboardHandler) HandleResetProviderNodeQuota(w http.ResponseWriter, r
 			handlerutil.WriteJSONError(w, http.StatusNotFound, "provider node not found")
 			return
 		}
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		handlerutil.WriteInternalError(w, "provider limits", "failed to reset provider quota", err, "id", id)
 		return
 	}
 
 	limits, err := h.Repo.GetProviderLimits(ctx, id)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		handlerutil.WriteInternalError(w, "provider limits", "failed to load provider limits", err, "id", id)
 		return
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{

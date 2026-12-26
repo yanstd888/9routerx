@@ -11,6 +11,7 @@ import (
 
 	"github.com/yanstd888/9routerx/internal/db"
 	"github.com/yanstd888/9routerx/internal/handlerutil"
+	"github.com/yanstd888/9routerx/internal/log"
 	"github.com/yanstd888/9routerx/internal/middleware"
 )
 
@@ -41,7 +42,10 @@ func (h *FileHandler) HandleCreateFile(w http.ResponseWriter, r *http.Request) {
 
 	err := r.ParseMultipartForm(32 << 20) // 32 MB max
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, "Failed to parse multipart form: "+err.Error())
+		// Parse errors can name the temp file it spilled to, so the detail
+		// stays in the log; the client only learns the form was unreadable.
+		log.Error("files", "parse multipart failed", "error", err)
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "Failed to parse multipart form")
 		return
 	}
 	defer func() {
@@ -64,7 +68,8 @@ func (h *FileHandler) HandleCreateFile(w http.ResponseWriter, r *http.Request) {
 
 	content, err := io.ReadAll(file)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "Failed to read file content: "+err.Error())
+		log.Error("files", "read upload failed", "error", err)
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "Failed to read file content")
 		return
 	}
 
@@ -82,7 +87,8 @@ func (h *FileHandler) HandleCreateFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.repo.SaveFile(ctx, f); err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "Failed to save file: "+err.Error())
+		log.Error("files", "save failed", "error", err, "file_id", fileID)
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "Failed to save file")
 		return
 	}
 
@@ -106,7 +112,8 @@ func (h *FileHandler) HandleListFiles(w http.ResponseWriter, r *http.Request) {
 
 	files, err := h.repo.ListFiles(ctx, purpose, requestKeyID(r))
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "Failed to list files: "+err.Error())
+		log.Error("files", "list failed", "error", err)
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "Failed to list files")
 		return
 	}
 
@@ -149,7 +156,8 @@ func (h *FileHandler) HandleGetFile(w http.ResponseWriter, r *http.Request) {
 			handlerutil.WriteJSONError(w, http.StatusNotFound, "File not found")
 			return
 		}
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "Failed to get file: "+err.Error())
+		log.Error("files", "get failed", "error", err, "file_id", fileID)
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "Failed to get file")
 		return
 	}
 
@@ -184,7 +192,8 @@ func (h *FileHandler) HandleGetFileContent(w http.ResponseWriter, r *http.Reques
 			handlerutil.WriteJSONError(w, http.StatusNotFound, "File not found")
 			return
 		}
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "Failed to get file content: "+err.Error())
+		log.Error("files", "get content failed", "error", err, "file_id", fileID)
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "Failed to get file content")
 		return
 	}
 
@@ -211,7 +220,8 @@ func (h *FileHandler) HandleDeleteFile(w http.ResponseWriter, r *http.Request) {
 			handlerutil.WriteJSONError(w, http.StatusNotFound, "File not found")
 			return
 		}
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "Failed to delete file: "+err.Error())
+		log.Error("files", "delete failed", "error", err, "file_id", fileID)
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "Failed to delete file")
 		return
 	}
 

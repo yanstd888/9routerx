@@ -11,6 +11,7 @@ import (
 
 	"github.com/yanstd888/9routerx/internal/db"
 	"github.com/yanstd888/9routerx/internal/handlerutil"
+	"github.com/yanstd888/9routerx/internal/log"
 )
 
 // The usage dashboard serves the Details section (issue #280): lifetime cards,
@@ -454,15 +455,15 @@ func HandleUsageDashboard(repo *db.Repo) http.HandlerFunc {
 		wg.Wait()
 
 		if daysErr != nil {
-			handlerutil.WriteJSONError(w, http.StatusInternalServerError, daysErr.Error())
+			handlerutil.WriteInternalError(w, "usage", "failed to load usage history", daysErr)
 			return
 		}
 		if perfErr != nil {
-			handlerutil.WriteJSONError(w, http.StatusInternalServerError, perfErr.Error())
+			handlerutil.WriteInternalError(w, "usage", "failed to load request performance", perfErr)
 			return
 		}
 		if modelErr != nil {
-			handlerutil.WriteJSONError(w, http.StatusInternalServerError, modelErr.Error())
+			handlerutil.WriteInternalError(w, "usage", "failed to load model usage", modelErr)
 			return
 		}
 
@@ -472,7 +473,9 @@ func HandleUsageDashboard(repo *db.Repo) http.HandlerFunc {
 		}
 		// A failed cache read is not fatal: the card falls back to "—" rather
 		// than taking the whole dashboard down for one optional number.
-		if cacheHitErr == nil && total > 0 {
+		if cacheHitErr != nil {
+			log.Warn("usage", "cache hit totals read failed", "error", cacheHitErr)
+		} else if total > 0 {
 			rate := round1(float64(hit) / float64(total) * 100)
 			lifetime.CacheHitRate = &rate
 		}

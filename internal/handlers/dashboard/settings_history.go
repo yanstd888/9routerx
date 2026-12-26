@@ -2,9 +2,12 @@
 package dashboard
 
 import (
+	"database/sql"
+	"errors"
 	"net/http"
 	"strconv"
 
+	"github.com/yanstd888/9routerx/internal/db"
 	"github.com/yanstd888/9routerx/internal/handlerutil"
 )
 
@@ -21,7 +24,7 @@ func (h *DashboardHandler) HandleGetSettingsHistory(w http.ResponseWriter, r *ht
 	}
 	entries, err := h.Repo.GetSettingsHistory(r.URL.Query().Get("key"), limit)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		handlerutil.WriteInternalError(w, "settings", "failed to load settings history", err)
 		return
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
@@ -41,7 +44,15 @@ func (h *DashboardHandler) HandleRollbackSettingsKey(w http.ResponseWriter, r *h
 	}
 	source := "dashboard_rollback"
 	if err := h.Repo.RollbackSettingsKey(entryID, source); err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
+		if errors.Is(err, sql.ErrNoRows) {
+			handlerutil.WriteJSONError(w, http.StatusNotFound, "history entry not found")
+			return
+		}
+		if errors.Is(err, db.ErrSettingsRollbackCredential) {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		handlerutil.WriteInternalError(w, "settings", "failed to roll back settings key", err, "id", entryID)
 		return
 	}
 	// A rollback can restore providerMaxConcurrency/providerMaxQueue: push the

@@ -37,7 +37,7 @@ func (h *DashboardHandler) HandleCreateGuardrailPolicy(w http.ResponseWriter, r 
 				"a policy already exists for this scope; edit or delete it first")
 			return
 		}
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		handlerutil.WriteInternalError(w, "guardrails", "failed to save guardrail policy", err)
 		return
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, p)
@@ -52,7 +52,7 @@ func (h *DashboardHandler) HandleUpdateGuardrailPolicy(w http.ResponseWriter, r 
 	}
 	existing, err := h.Repo.GetGuardrailPolicy(id)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		handlerutil.WriteInternalError(w, "guardrails", "failed to load guardrail policy", err, "id", id)
 		return
 	}
 	if existing == nil {
@@ -65,7 +65,7 @@ func (h *DashboardHandler) HandleUpdateGuardrailPolicy(w http.ResponseWriter, r 
 		return
 	}
 	if err := h.Repo.UpdateGuardrailPolicy(p); err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		handlerutil.WriteInternalError(w, "guardrails", "failed to save guardrail policy", err, "id", id)
 		return
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, p)
@@ -100,7 +100,7 @@ func (h *DashboardHandler) HandleGetGuardrailPolicies(w http.ResponseWriter, r *
 		policies, err = h.Repo.ListGuardrailPoliciesForScope(r.Context(), scope)
 	}
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		handlerutil.WriteInternalError(w, "guardrails", "failed to list guardrail policies", err)
 		return
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, policies)
@@ -114,7 +114,7 @@ func (h *DashboardHandler) HandleDeleteGuardrailPolicy(w http.ResponseWriter, r 
 		return
 	}
 	if err := h.Repo.DeleteGuardrailPolicy(id); err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		handlerutil.WriteInternalError(w, "guardrails", "failed to delete guardrail policy", err, "id", id)
 		return
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "id": id})
@@ -136,7 +136,7 @@ func (h *DashboardHandler) HandleListGuardrailLogs(w http.ResponseWriter, r *htt
 	}
 	logs, err := h.Repo.ListGuardrailLogs(limit)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		handlerutil.WriteInternalError(w, "guardrails", "failed to list guardrail logs", err)
 		return
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, logs)

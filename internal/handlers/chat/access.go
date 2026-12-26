@@ -445,7 +445,11 @@ func writeModelAccessError(w http.ResponseWriter, err error) {
 		handlerutil.WriteJSONErrorCode(w, http.StatusForbidden, "model_not_allowed", modelAccessDeniedMessage(denied.Model))
 		return
 	}
-	handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
+	// Anything left is either caller input we cannot resolve or a repo error
+	// the gate did not classify. It stays a 400 to keep the wire contract,
+	// but the detail goes to the log: it can carry SQL text and paths.
+	log.Error("chat", "model access check failed", "error", err)
+	handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid model")
 }
 
 // modelAccessDeniedMessage is the client-facing sentence for a model-access
