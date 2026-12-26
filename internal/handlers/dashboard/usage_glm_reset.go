@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/yanstd888/9routerx/internal/handlerutil"
+	"github.com/yanstd888/9routerx/internal/log"
 )
 
 var (
@@ -30,7 +31,7 @@ func (h *DashboardHandler) HandleGetGLMResetCards(w http.ResponseWriter, r *http
 
 	conn, err := h.Repo.GetProviderConnectionByID(connID)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		handlerutil.WriteInternalError(w, "glm reset", "failed to load connection", err, "connectionId", connID)
 		return
 	}
 	if conn == nil {
@@ -56,13 +57,12 @@ func (h *DashboardHandler) HandleGetGLMResetCards(w http.ResponseWriter, r *http
 
 	cards, err := fetchGLMResetCards(r.Context(), token)
 	if err != nil {
-		status := http.StatusBadGateway
-		msg := err.Error()
-		if strings.Contains(msg, "unauthorized") || strings.Contains(msg, "401") {
-			status = http.StatusUnauthorized
-			msg = "GLM token expired. Re-authenticate the connection to refresh reset cards."
+		log.Error("glm reset", "fetch cards failed", "error", err, "connectionId", connID)
+		if strings.Contains(err.Error(), "unauthorized") {
+			writePlainError(w, http.StatusUnauthorized, "GLM token expired. Re-authenticate the connection to refresh reset cards.")
+			return
 		}
-		writePlainError(w, status, msg)
+		writePlainError(w, http.StatusBadGateway, "GLM reset cards could not be loaded. Try again later.")
 		return
 	}
 
@@ -80,7 +80,7 @@ func (h *DashboardHandler) HandleRedeemGLMResetCard(w http.ResponseWriter, r *ht
 
 	conn, err := h.Repo.GetProviderConnectionByID(connID)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		handlerutil.WriteInternalError(w, "glm reset", "failed to load connection", err, "connectionId", connID)
 		return
 	}
 	if conn == nil {
@@ -153,13 +153,12 @@ func (h *DashboardHandler) HandleRedeemGLMResetCard(w http.ResponseWriter, r *ht
 	// Re-read cards inventory to verify the card exists and is not expired.
 	cardsResp, err := fetchGLMResetCards(r.Context(), token)
 	if err != nil {
-		status := http.StatusBadGateway
-		msg := err.Error()
-		if strings.Contains(msg, "unauthorized") || strings.Contains(msg, "401") {
-			status = http.StatusUnauthorized
-			msg = "GLM token expired. Re-authenticate the connection to refresh reset cards."
+		log.Error("glm reset", "fetch cards before redeem failed", "error", err, "connectionId", connID)
+		if strings.Contains(err.Error(), "unauthorized") {
+			writePlainError(w, http.StatusUnauthorized, "GLM token expired. Re-authenticate the connection to refresh reset cards.")
+			return
 		}
-		writePlainError(w, status, msg)
+		writePlainError(w, http.StatusBadGateway, "GLM reset cards could not be loaded. Try again later.")
 		return
 	}
 

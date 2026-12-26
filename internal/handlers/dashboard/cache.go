@@ -115,14 +115,14 @@ func (h *DashboardHandler) HandleGetCache(w http.ResponseWriter, r *http.Request
 	// of a per-row JSON-extracting scan of the whole window per poll.
 	promptMetrics, err := h.Repo.GetPromptCacheMetricsCached(win, raw)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		handlerutil.WriteInternalError(w, "cache", "failed to load prompt cache metrics", err)
 		return
 	}
 	promptMetrics.Period = win.Label(raw)
 
 	trend, err := h.Repo.GetPromptCacheTrendCached(win)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		handlerutil.WriteInternalError(w, "cache", "failed to load prompt cache trend", err)
 		return
 	}
 

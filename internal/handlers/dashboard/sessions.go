@@ -8,6 +8,7 @@ import (
 	"github.com/yanstd888/9routerx/internal/agentmemory"
 	"github.com/yanstd888/9routerx/internal/config"
 	"github.com/yanstd888/9routerx/internal/handlerutil"
+	"github.com/yanstd888/9routerx/internal/log"
 	"github.com/yanstd888/9routerx/internal/sessionvault"
 )
 
@@ -30,6 +31,7 @@ func (h *DashboardHandler) memoryStore() *agentmemory.Store {
 func (h *DashboardHandler) HandleSessions(w http.ResponseWriter, r *http.Request) {
 	entries, err := h.sessionStore().List(r.Context())
 	if err != nil {
+		log.Error("sessions", "list failed", "error", err)
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "sessions: read failed")
 		return
 	}
@@ -41,6 +43,7 @@ func (h *DashboardHandler) HandleSessions(w http.ResponseWriter, r *http.Request
 func (h *DashboardHandler) HandleSessionMemories(w http.ResponseWriter, r *http.Request) {
 	memories, err := h.memoryStore().All()
 	if err != nil {
+		log.Error("sessions", "memory read failed", "error", err)
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "memories: read failed")
 		return
 	}
@@ -58,8 +61,11 @@ func (h *DashboardHandler) HandleDistillSessions(w http.ResponseWriter, r *http.
 	res, err := h.memoryStore().Distill(r.Context(), h.sessionStore(), time.Now())
 	if err != nil {
 		// A partly done run still reports what it read and added; the caller
-		// retries and the cursors keep it from doing it twice.
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "distill: "+err.Error())
+		// retries and the cursors keep it from doing it twice. The error chain
+		// carries vault account ids and the memory-file path, so it stays in
+		// the server log and the client gets the fixed message.
+		log.Error("sessions", "distill failed", "error", err)
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "distill: run failed")
 		return
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, res)

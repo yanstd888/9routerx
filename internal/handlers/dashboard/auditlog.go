@@ -119,7 +119,7 @@ func (h *DashboardHandler) HandleListAuditLogs(w http.ResponseWriter, r *http.Re
 
 	entries, err := h.Repo.ListAuditLogs(r.Context(), limit, actor, action)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		handlerutil.WriteInternalError(w, "audit", "failed to list audit logs", err)
 		return
 	}
 	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("format")), "csv") {
@@ -147,13 +147,20 @@ func (h *DashboardHandler) HandleClearAuditLogs(w http.ResponseWriter, r *http.R
 		n   int64
 		err error
 	)
-	if before := strings.TrimSpace(r.URL.Query().Get("before")); before != "" {
+	before := strings.TrimSpace(r.URL.Query().Get("before"))
+	if before != "" {
+		// A malformed cutoff is the caller's mistake, not a server failure:
+		// answer 400 here so the repo error below can stay a generic 500.
+		if _, perr := time.Parse(time.RFC3339, before); perr != nil {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid before timestamp: want RFC3339")
+			return
+		}
 		n, err = h.Repo.ClearAuditLogsBefore(r.Context(), before)
 	} else {
 		n, err = h.Repo.ClearAllAuditLogs(r.Context())
 	}
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
+		handlerutil.WriteInternalError(w, "audit", "failed to clear audit logs", err, "before", before)
 		return
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"deleted": n})
@@ -162,7 +169,7 @@ func (h *DashboardHandler) HandleClearAuditLogs(w http.ResponseWriter, r *http.R
 func (h *DashboardHandler) HandleVerifyAuditChain(w http.ResponseWriter, r *http.Request) {
 	status, err := h.Repo.VerifyAuditChain(r.Context())
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
+		handlerutil.WriteInternalError(w, "audit", "failed to verify audit chain", err)
 		return
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, status)

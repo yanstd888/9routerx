@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/yanstd888/9routerx/internal/constants"
+	"github.com/yanstd888/9routerx/internal/log"
 )
 
 // deterministicJSON makes Go maps serialize with their keys in sorted order, so
@@ -62,6 +63,17 @@ func WriteJSONError(w http.ResponseWriter, status int, message string) {
 	if err := json.MarshalWrite(w, errResp, deterministicJSON); err != nil {
 		_, _ = w.Write([]byte(`{"error":{"message":"internal error","type":"server_error","code":"internal_server_error"}}`))
 	}
+}
+
+// WriteInternalError logs the detailed cause server-side and answers the
+// client with a fixed generic message. err.Error() at an API boundary can
+// carry driver text, filesystem paths and DSN fragments, so it never goes into
+// the response body; tag names the subsystem and msg is both the log message
+// and the client-visible sentence. Extra kv pairs add request context to the
+// log line (never credentials).
+func WriteInternalError(w http.ResponseWriter, tag, msg string, err error, kv ...any) {
+	log.Error(tag, msg, append([]any{"error", err}, kv...)...)
+	WriteJSONError(w, http.StatusInternalServerError, msg)
 }
 
 // WriteJSONErrorCode writes a standardized JSON error with an explicit code.
