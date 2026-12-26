@@ -45,6 +45,7 @@ type arenaResult struct {
 	Tokens    int64  `json:"tokens,omitempty"`
 	Error     string `json:"error,omitempty"`
 	Skipped   string `json:"skipped,omitempty"`
+	done      bool
 }
 
 // HandleArenaRun handles POST /api/arena/run {prompt, members, maxTokens?}.
@@ -92,6 +93,7 @@ func (h *DashboardHandler) HandleArenaRun(w http.ResponseWriter, r *http.Request
 			defer wg.Done()
 			for idx := range jobs {
 				res := h.arenaRunOne(runCtx, req.Members[idx], req.Prompt, maxTokens)
+				res.done = true
 				mu.Lock()
 				results[idx] = res
 				mu.Unlock()
@@ -104,7 +106,7 @@ func (h *DashboardHandler) HandleArenaRun(w http.ResponseWriter, r *http.Request
 	close(jobs)
 	wg.Wait()
 	for i := range results {
-		if results[i].Member == "" {
+		if !results[i].done {
 			results[i] = arenaResult{Member: req.Members[i], Error: "worker did not produce a result"}
 		}
 	}
