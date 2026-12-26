@@ -161,16 +161,20 @@ func (h *MediaHandler) forwardNvidiaTTS(w http.ResponseWriter, r *http.Request, 
 			// Every terminal failure still needs an explicit response so the
 			// client never hangs waiting for a status/body.
 			if status != 0 {
+				clientStatus := status
 				clientMsg := msg
 				if !handlerutil.IsProbeContext(r.Context()) {
 					log.Warn("media", "nvidia tts terminal failure", "status", status, "error", msg)
-					clientMsg = http.StatusText(status)
+					if clientStatus < 500 {
+						clientStatus = http.StatusBadGateway
+					}
+					clientMsg = http.StatusText(clientStatus)
 					if clientMsg == "" {
 						clientMsg = "request failed"
 					}
 					clientMsg = "nvidia tts: " + clientMsg
 				}
-				handlerutil.WriteJSONError(w, status, clientMsg)
+				handlerutil.WriteJSONError(w, clientStatus, clientMsg)
 			}
 			return
 		}

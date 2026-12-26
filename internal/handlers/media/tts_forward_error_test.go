@@ -12,7 +12,7 @@ func TestForwardNvidiaTTS_TerminalFailureWritesError(t *testing.T) {
 	h, repo, modelInfo, _, req := setupNvidiaTTS(t)
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusServiceUnavailable)
+		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte("nvidia unavailable: secret-upstream-detail"))
 	}))
 	defer upstream.Close()
@@ -28,8 +28,8 @@ func TestForwardNvidiaTTS_TerminalFailureWritesError(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.forwardNvidiaTTS(rec, req, []byte(`{}`), modelInfo, "hello", "alloy", "json")
 
-	if rec.Code < 500 {
-		t.Fatalf("expected 5xx for terminal upstream failure, got %d body=%q", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502 for terminal upstream failure, got %d body=%q", rec.Code, rec.Body.String())
 	}
 	if rec.Body.Len() == 0 {
 		t.Fatal("expected an error body for terminal upstream failure, got empty response")
