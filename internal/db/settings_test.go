@@ -544,6 +544,54 @@ func TestGetSettings_ObservabilityAndRetention(t *testing.T) {
 	}
 }
 
+func TestGetSettings_DisablePayloadTruncationDefaultOff(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := NewRepo(database)
+
+	if _, err := database.Exec(`CREATE TABLE IF NOT EXISTS settings (
+		id INTEGER PRIMARY KEY,
+		data TEXT NOT NULL
+	);`); err != nil {
+		t.Fatalf("failed to create settings table: %v", err)
+	}
+	if _, err := database.Exec(`INSERT INTO settings (id, data) VALUES (1, '{"enableObservability":true}')`); err != nil {
+		t.Fatalf("failed to insert settings: %v", err)
+	}
+
+	s, err := repo.GetSettings()
+	if err != nil {
+		t.Fatalf("GetSettings failed: %v", err)
+	}
+	if s.DisablePayloadTruncation {
+		t.Errorf("DisablePayloadTruncation = true, want false when key is absent")
+	}
+}
+
+func TestGetSettings_DisablePayloadTruncationOn(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := NewRepo(database)
+
+	if _, err := database.Exec(`CREATE TABLE IF NOT EXISTS settings (
+		id INTEGER PRIMARY KEY,
+		data TEXT NOT NULL
+	);`); err != nil {
+		t.Fatalf("failed to create settings table: %v", err)
+	}
+	if _, err := database.Exec(`INSERT INTO settings (id, data) VALUES (1, '{"disablePayloadTruncation":true}')`); err != nil {
+		t.Fatalf("failed to insert settings: %v", err)
+	}
+
+	s, err := repo.GetSettings()
+	if err != nil {
+		t.Fatalf("GetSettings failed: %v", err)
+	}
+	if !s.DisablePayloadTruncation {
+		t.Errorf("DisablePayloadTruncation = false, want true")
+	}
+}
+
 // TestGetSettings_UpdateCheckEnabledDefaultOn pins the "Check updates" toggle
 // semantics: a settings row that never wrote the key reads as ON (the default),
 // an explicit false reads as OFF, and an explicit true sticks. The flag

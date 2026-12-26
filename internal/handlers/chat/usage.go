@@ -41,22 +41,26 @@ func requestDetailID(model string, now time.Time) string {
 	return fmt.Sprintf("%d-%s-%d", now.UnixMilli(), model, requestDetailSeq.Add(1))
 }
 
-// shouldLogRequestDetail checks if request detail logging is enabled by settings.
-func shouldLogRequestDetail(repo *db.Repo, isError bool) bool {
+// requestDetailPolicy decides whether a request-detail row is recorded and,
+// when it is, whether its payload skips the capture-time truncation limits.
+// DisablePayloadTruncation defaults false; an unreadable or missing settings
+// row keeps logging on with truncation on.
+func requestDetailPolicy(repo *db.Repo, isError bool) (logDetail, fullPayload bool) {
 	if repo == nil {
-		return true
+		return true, false
 	}
 	settings, err := repo.GetSettings()
 	if err != nil || settings == nil {
-		return true
+		return true, false
 	}
+	fullPayload = settings.DisablePayloadTruncation
 	if settings.ObservabilityMode == "off" {
-		return false
+		return false, fullPayload
 	}
 	if settings.ObservabilityMode == "errors_only" && !isError {
-		return false
+		return false, fullPayload
 	}
-	return true
+	return true, fullPayload
 }
 
 var dailyUsageMu sync.Mutex
@@ -89,6 +93,7 @@ func (h *ChatHandler) LogFailure(
 	}
 	now := time.Now().UTC()
 	reqID := requestDetailID(info.Model, now)
+	logDetail, fullPayload := requestDetailPolicy(h.Repo, true)
 	// F-17: an attempt that failed after the upstream had already generated
 	// tokens is still a generation the operator paid for. Record it as an
 	// error-status ledger row (tokens kept, cost 0, no client attribution) so
@@ -142,10 +147,7 @@ func (h *ChatHandler) LogFailure(
 	message = sanitizeDetailError(message)
 	var responseContent string
 	if metrics != nil {
-		responseContent = metrics.ResponseBuf.String()
-		if len(responseContent) > constants.MaxResponseContentLen {
-			responseContent = truncateDetailText(responseContent, constants.MaxResponseContentLen, "...[truncated]")
-		}
+		responseContent = boundResponseContent(metrics.ResponseBuf.String(), fullPayload)
 	}
 	startedAt := info.StartedAt
 	if startedAt.IsZero() {
@@ -185,7 +187,7 @@ func (h *ChatHandler) LogFailure(
 			"total": latencyMs,
 		},
 		"tokens":   tokens,
-		"request":  map[string]any{"messages": extractMessagesForLogging(openaiReq.Messages)},
+		"request":  map[string]any{"messages": extractMessagesForLogging(openaiReq.Messages, fullPayload)},
 		"response": map[string]any{"error": message, "status": statusCode, "content": responseContent},
 	}
 	if len(findings) > 0 {
@@ -218,8 +220,6 @@ func (h *ChatHandler) LogFailure(
 	if caller := middleware.AuthenticatedApiKeyFromContext(ctx); caller != nil {
 		failureCallerID = caller.ID
 	}
-
-	logDetail := shouldLogRequestDetail(h.Repo, true)
 
 	enqueueUsageWrite(func() {
 		if logDetail {
@@ -347,6 +347,31 @@ func truncateDetailText(s string, max int, suffix string) string {
 // isInvalidRune reports whether r is a byte sequence Go could not decode.
 func isInvalidRune(r rune) bool { return r == utf8.RuneError }
 
+// boundResponseContent applies the stored response-content limit. With
+// fullPayload on, the text is kept whole but still passed through the UTF-8
+// scrubber; with it off, the historical truncation path runs unchanged.
+func boundResponseContent(content string, fullPayload bool) string {
+	if fullPayload {
+		return truncateDetailText(content, len(content), "...[truncated]")
+	}
+	if len(content) > constants.MaxResponseContentLen {
+		return truncateDetailText(content, constants.MaxResponseContentLen, "...[truncated]")
+	}
+	return content
+}
+
+// estimateCompletionTokens is the fallback when the upstream reported no
+// completion count: chars/4 of the BOUNDED response view. Measuring the full
+// payload would let a debug setting inflate the estimate and the cost derived
+// from it, so the estimate is the same whether truncation is on or off.
+func estimateCompletionTokens(responseContent string) int {
+	n := CountValueChars(boundResponseContent(responseContent, false)) / 4
+	if n == 0 {
+		return 1
+	}
+	return n
+}
+
 // LogUsage is the exported method to persist a usage record and update connection metadata.
 func (h *ChatHandler) LogUsage(ctx context.Context, info *UsageLogInfo, usage *translator.OpenAIUsage, latencyMs int64, requestBody []byte, metrics *streamMetrics) {
 	h.logUsage(ctx, info, usage, latencyMs, requestBody, metrics)
@@ -357,6 +382,7 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	if usage == nil {
 		usage = &translator.OpenAIUsage{}
 	}
+	logDetail, fullPayload := requestDetailPolicy(h.Repo, false)
 	// The upstream response is untrusted: a negative counter would flow into
 	// the cost formula, the stored ledger row and the daily totals, understating
 	// what the turn cost.
@@ -366,10 +392,7 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	var respContent string
 	if metrics != nil {
 		ttftMs = metrics.TTFT
-		respContent = metrics.ResponseBuf.String()
-		if len(respContent) > constants.MaxResponseContentLen {
-			respContent = truncateDetailText(respContent, constants.MaxResponseContentLen, "...[truncated]")
-		}
+		respContent = boundResponseContent(metrics.ResponseBuf.String(), fullPayload)
 	}
 
 	// Fallback token estimation if upstream emitted zero tokens
@@ -380,10 +403,7 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		}
 	}
 	if usage.CompletionTokens == 0 && len(respContent) > 0 {
-		usage.CompletionTokens = CountValueChars(respContent) / 4
-		if usage.CompletionTokens == 0 {
-			usage.CompletionTokens = 1
-		}
+		usage.CompletionTokens = estimateCompletionTokens(respContent)
 	}
 
 	totalTokens := usage.PromptTokens + usage.CompletionTokens
@@ -551,7 +571,7 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	tools := detection.ExtractToolCallsFromOpenAIMessages(openaiReq.Messages)
 	findings := detection.DetectLoops(tools, "")
 	var loopWarning string
-	reqMsgs := extractMessagesForLogging(openaiReq.Messages)
+	reqMsgs := extractMessagesForLogging(openaiReq.Messages, fullPayload)
 
 	tokensMap := map[string]int{
 		"prompt_tokens":               usage.PromptTokens,
@@ -609,8 +629,8 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		log.Error("usage", "marshal request detail failed", "error", err)
 		return
 	}
-	// The settings read decides the row's fate now; only the write leaves.
-	if shouldLogRequestDetail(h.Repo, false) {
+	// The policy read at the top decided the row's fate; only the write leaves.
+	if logDetail {
 		detailRepo := h.Repo
 		detailID, detailProvider := reqID, info.Provider
 		detailModel, detailConn := info.Model, info.ConnectionID
@@ -650,17 +670,21 @@ func extractRequestMessages(body []byte) []map[string]string {
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil
 	}
-	return extractMessagesForLogging(req.Messages)
+	return extractMessagesForLogging(req.Messages, false)
 }
 
-func extractMessagesForLogging(messages []translator.OpenAIMessage) []map[string]string {
+func extractMessagesForLogging(messages []translator.OpenAIMessage, fullPayload bool) []map[string]string {
 	if len(messages) == 0 {
 		return nil
 	}
 	msgs := make([]map[string]string, 0, len(messages))
 	for _, m := range messages {
 		content := extractContent(m.Content)
-		content = truncateDetailText(content, constants.MaxMessageContentLen, "...")
+		maxLen := constants.MaxMessageContentLen
+		if fullPayload {
+			maxLen = len(content)
+		}
+		content = truncateDetailText(content, maxLen, "...")
 		entry := map[string]string{"role": m.Role, "content": content}
 		if len(m.ToolCalls) > 0 {
 			names := make([]string, 0, len(m.ToolCalls))
@@ -671,7 +695,7 @@ func extractMessagesForLogging(messages []translator.OpenAIMessage) []map[string
 		}
 		msgs = append(msgs, entry)
 	}
-	if len(msgs) > constants.MaxLoggedMessages {
+	if !fullPayload && len(msgs) > constants.MaxLoggedMessages {
 		msgs = msgs[len(msgs)-constants.MaxLoggedMessages:]
 	}
 	return msgs
