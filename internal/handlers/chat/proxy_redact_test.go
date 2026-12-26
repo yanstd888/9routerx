@@ -1,7 +1,13 @@
 // 9RouterX — this file is part of a port maintained by https://github.com/yanstd888/ — https://t.me/aiclub_id
 package chat
 
-import "testing"
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+	"testing"
+)
 
 func TestRedactProxyURL_DropsUserinfo(t *testing.T) {
 	cases := map[string]string{
@@ -15,5 +21,26 @@ func TestRedactProxyURL_DropsUserinfo(t *testing.T) {
 		if got := redactProxyURL(in); got != want {
 			t.Errorf("redactProxyURL(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// A parse error from net/url is a *url.Error that prints the URL verbatim, so
+// redacting only the log field would still leak user:pass through the error.
+func TestRedactProxyURLError_KeepsReasonDropsUserinfo(t *testing.T) {
+	const raw = "http://user:secret@host:8080"
+
+	urlErr := &url.Error{Op: "parse", URL: raw, Err: errors.New("invalid port")}
+	got := redactProxyURLError(urlErr, raw)
+	if strings.Contains(got, "secret") || strings.Contains(got, "user") {
+		t.Errorf("redacted error still carries userinfo: %q", got)
+	}
+	if !strings.Contains(got, "invalid port") || !strings.Contains(got, "http://host:8080") {
+		t.Errorf("redacted error lost the reason or the host: %q", got)
+	}
+
+	// A plain error that embeds the URL is scrubbed the same way.
+	got = redactProxyURLError(fmt.Errorf("no scheme or host in %q", raw), raw)
+	if strings.Contains(got, "secret") {
+		t.Errorf("plain error still carries userinfo: %q", got)
 	}
 }

@@ -268,3 +268,27 @@ func TestAttachModelLimitsResolvesThroughTheCatalog(t *testing.T) {
 		}
 	}
 }
+
+func TestOptionsFromQueryReadsAPIKeyHeader(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/api/cli-tools/claude-settings?apiKey=query-key", nil)
+	req.Header.Set("X-API-Key", "header-key")
+	if got := optionsFromQuery(req).APIKey; got != "header-key" {
+		t.Errorf("APIKey = %q, want header-key", got)
+	}
+}
+
+// A response built from a URL that carries the key must not be cached.
+func TestCLIToolGetNoStoreWhenKeySupplied(t *testing.T) {
+	h := NewCLIToolHandler(nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/cli-tools/claude-settings", nil)
+	req.URL.Path = "/api/cli-tools/claude-settings"
+	req.Header.Set("X-API-Key", "header-key")
+	rec := httptest.NewRecorder()
+	h.HandleCLIToolGet(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
+}

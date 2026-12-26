@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -159,6 +160,41 @@ func TestHandleKiroAutoImport_MissingCache(t *testing.T) {
 	json.Unmarshal(rec.Body.Bytes(), &resp)
 	if resp["found"] != false {
 		t.Errorf("expected found=false with empty HOME cache, got %v", resp)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
+}
+
+// The auto-import answer carries the refresh token and the IDC client secret,
+// so it must never be stored by a browser or shared cache.
+func TestHandleKiroAutoImport_NoStore(t *testing.T) {
+	temp := t.TempDir()
+	t.Setenv("HOME", temp)
+	t.Setenv("USERPROFILE", temp)
+	cacheDir := filepath.Join(temp, ".aws", "sso", "cache")
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	token := `{"refreshToken":"aorAAAAAGfixture","region":"us-east-1"}`
+	if err := os.WriteFile(filepath.Join(cacheDir, "kiro-auth-token.json"), []byte(token), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	handler := NewOAuthHandler(nil)
+	req := httptest.NewRequest("GET", "/api/oauth/kiro/auto-import", nil)
+	rec := httptest.NewRecorder()
+	handler.HandleKiroAutoImport(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
+	var resp map[string]any
+	json.Unmarshal(rec.Body.Bytes(), &resp)
+	if resp["found"] != true {
+		t.Errorf("expected found=true, got %v", resp)
 	}
 }
 
