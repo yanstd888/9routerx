@@ -1647,26 +1647,9 @@ func (h *DashboardHandler) writeConnectionModels(w http.ResponseWriter, r *http.
 		})
 		return
 	}
-	// Cline / ClinePass publish live catalogues on their own host rather than a
-	// plain /models URL, and the two namespaces are disjoint, so the branch
-	// resolves which connection it is before fetching.
-	if isClineFamily(conn.Provider) {
-		items, warning, ferr := fetchClineModels(r.Context(), conn.Provider, conn.Data, clineCatalogTimeout)
-		if ferr != nil {
-			handlerutil.WriteJSONError(w, http.StatusBadGateway, "failed to fetch Cline models: "+ferr.Error())
-			return
-		}
-		payload := map[string]any{
-			"provider":     conn.Provider,
-			"connectionId": conn.ID,
-			"models":       items,
-		}
-		if warning != "" {
-			payload["warning"] = warning
-		}
-		handlerutil.WriteJSON(w, http.StatusOK, payload)
-		return
-	}
+	// Cline / ClinePass are handled above: the earlier branch returns on every
+	// path (missing token, transport error, non-200, success), so a second
+	// branch here was unreachable.
 	// Qoder's catalogue lives behind a COSY-signed gateway endpoint rather than
 	// a plain /models URL, so it needs its own branch.
 	if conn.Provider == "qoder" || conn.Provider == "qoder-cn" || conn.Provider == "qoder-team" {

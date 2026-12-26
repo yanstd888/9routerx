@@ -224,12 +224,26 @@ func TestHandleImageEdits_ValidRequest(t *testing.T) {
 func TestHandleImageEdits_WithoutOptionalFields(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var reqBody struct {
-			Prompt string `json:"prompt"`
-			Image  string `json:"image"`
-			Model  string `json:"model"`
-			N      int    `json:"n,omitempty"`
+			Prompt         string  `json:"prompt"`
+			Image          string  `json:"image"`
+			Model          string  `json:"model"`
+			N              int     `json:"n,omitempty"`
+			Size           *string `json:"size"`
+			ResponseFormat *string `json:"response_format"`
+			Background     *string `json:"background"`
+			Quality        *string `json:"quality"`
 		}
-		_ = json.UnmarshalRead(r.Body, &reqBody)
+		if err := json.UnmarshalRead(r.Body, &reqBody); err != nil {
+			t.Errorf("decode request body: %v", err)
+		}
+		for name, v := range map[string]*string{
+			"size": reqBody.Size, "response_format": reqBody.ResponseFormat,
+			"background": reqBody.Background, "quality": reqBody.Quality,
+		} {
+			if v != nil {
+				t.Errorf("optional field %q must be omitted when empty, got %q", name, *v)
+			}
+		}
 
 		if reqBody.Prompt != "edit this" {
 			t.Errorf("expected prompt 'edit this', got %q", reqBody.Prompt)

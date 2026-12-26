@@ -4,6 +4,8 @@ package chat
 import (
 	"fmt"
 	"testing"
+
+	"github.com/yanstd888/9routerx/internal/proxy"
 )
 
 func resetRetryCaps(t *testing.T) {
@@ -90,5 +92,7 @@ func TestFallbackAttemptRecorderCap(t *testing.T) {
 // helper with the provider left empty for hash-level counts.
 func proxyRecordBodyAttempts(t *testing.T, body []byte, n int) {
 	t.Helper()
-	RecordBodyAttemptsForTest(body, n)
+	for i := 0; i < n; i++ {
+		proxy.RecordBodyAttempts(body, "deepseek", 1)
+	}
 }

@@ -2,7 +2,6 @@
 package shared
 
 import (
-	"net/http"
 	"time"
 
 	"github.com/yanstd888/9routerx/internal/proxy"
@@ -178,14 +177,3 @@ type StreamMetrics struct {
 
 // UpstreamError is an alias for proxy.UpstreamError — retryable errors from upstream.
 type UpstreamError = proxy.UpstreamError
-
-// StatusWriter intercepts HTTP status code for logging.
-type StatusWriter struct {
-	http.ResponseWriter
-	Status int
-}
-
-func (w *StatusWriter) WriteHeader(status int) {
-	w.Status = status
-	w.ResponseWriter.WriteHeader(status)
-}

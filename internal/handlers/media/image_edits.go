@@ -82,13 +82,24 @@ func (h *MediaHandler) HandleImageEdits(w http.ResponseWriter, r *http.Request) 
 	}
 
 	reqBody := map[string]any{
-		"prompt":          prompt,
-		"image":           primaryImage,
-		"model":           model,
-		"size":            size,
-		"response_format": responseFormat,
-		"background":      background,
-		"quality":         quality,
+		"prompt": prompt,
+		"image":  primaryImage,
+		"model":  model,
+	}
+	// Optional fields are omitted when empty: strict upstreams reject
+	// size="" / quality="" with "must be one of ..." instead of using
+	// their defaults.
+	if size != "" {
+		reqBody["size"] = size
+	}
+	if responseFormat != "" {
+		reqBody["response_format"] = responseFormat
+	}
+	if background != "" {
+		reqBody["background"] = background
+	}
+	if quality != "" {
+		reqBody["quality"] = quality
 	}
 	if len(images) > 0 {
 		reqBody["images"] = images

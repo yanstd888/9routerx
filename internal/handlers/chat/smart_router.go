@@ -420,8 +420,11 @@ func (h *ChatHandler) querySystemOneRouter(ctx context.Context, targetModel, sta
 		apiKey = refreshed
 	}
 	providerCfg, err := h.GetProviderConfig(modelInfo.Provider, connData)
-	if err != nil || providerCfg == nil {
+	if err != nil {
 		return nil, fmt.Errorf("router provider config: %w", err)
+	}
+	if providerCfg == nil {
+		return nil, fmt.Errorf("router provider config: provider %q returned no config", modelInfo.Provider)
 	}
 	if apiKey == "" && providerCfg.DefaultAPIKey != "" {
 		apiKey = providerCfg.DefaultAPIKey

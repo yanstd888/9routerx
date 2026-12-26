@@ -2,7 +2,6 @@
 package oauth
 
 import (
-	"context"
 	json "encoding/json/v2"
 	"fmt"
 	"io"
@@ -142,8 +141,8 @@ func (h *OAuthHandler) HandleAuthCodeExchange(w http.ResponseWriter, r *http.Req
 		State       string `json:"state"`
 		Name        string `json:"name"`
 	}
-	if raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20)); err == nil && len(raw) > 0 {
-		_ = json.Unmarshal(raw, &body)
+	if !readOptionalJSONBody(w, r, &body) {
+		return
 	}
 	cfg := authcodeLookup(body.Provider)
 	if cfg == nil {
@@ -284,7 +283,7 @@ func (h *OAuthHandler) HandleAuthCodeExchange(w http.ResponseWriter, r *http.Req
 	}
 	if h.Repo != nil && h.Repo.RawDB() != nil {
 		var existing string
-		err := h.Repo.RawDB().QueryRowContext(context.Background(), "SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing)
+		err := h.Repo.RawDB().QueryRowContext(r.Context(), "SELECT data FROM providerConnections WHERE id = ?", connID).Scan(&existing)
 		if err == nil && existing != "" {
 			if tokens.RefreshToken == "" {
 				var old map[string]any
@@ -295,12 +294,12 @@ func (h *OAuthHandler) HandleAuthCodeExchange(w http.ResponseWriter, r *http.Req
 				}
 				dataBytes, _ = json.Marshal(dataMap)
 			}
-			_, err = h.Repo.RawDB().ExecContext(context.Background(),
+			_, err = h.Repo.RawDB().ExecContext(r.Context(),
 				"UPDATE providerConnections SET name = ?, data = ?, updatedAt = ? WHERE id = ?",
 				connName, string(dataBytes), now, connID,
 			)
 		} else {
-			_, err = h.Repo.RawDB().ExecContext(context.Background(),
+			_, err = h.Repo.RawDB().ExecContext(r.Context(),
 				"INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt) VALUES (?, ?, 'oauth', ?, 1, ?, ?, ?)",
 				connID, body.Provider, connName, string(dataBytes), now, now,
 			)

@@ -140,7 +140,7 @@ func TestInjectProviderThinking(t *testing.T) {
 	h := wireHandler()
 	// nil repo → no-op.
 	m := map[string]any{}
-	h.injectProviderThinking(context.Background(), "deepseek", m)
+	h.injectProviderThinkingMode(h.providerThinkingMode(context.Background(), "deepseek"), m, false, "deepseek", "")
 	if len(m) != 0 {
 		t.Fatalf("nil repo injected: %+v", m)
 	}

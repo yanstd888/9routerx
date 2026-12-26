@@ -139,10 +139,6 @@ func ClearAntigravityQuotaCacheFor(connectionID string) {
 	delete(agRosterCache, connectionID)
 	agRosterMu.Unlock()
 
-	agWeeklyMu.Lock()
-	delete(agWeeklyAt, connectionID)
-	agWeeklyMu.Unlock()
-
 	agInflightMu.Lock()
 	delete(agInflight, connectionID)
 	agInflightMu.Unlock()

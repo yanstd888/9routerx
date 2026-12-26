@@ -172,8 +172,8 @@ func (h *OAuthHandler) HandleDeviceStart(w http.ResponseWriter, r *http.Request)
 		AuthMethod string `json:"authMethod"`
 		GHEURL     string `json:"gheUrl"`
 	}
-	if raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20)); err == nil && len(raw) > 0 {
-		_ = json.Unmarshal(raw, &body)
+	if !readOptionalJSONBody(w, r, &body) {
+		return
 	}
 	provider := deviceCanonical(body.Provider)
 	if !deviceSupported(body.Provider) {
@@ -321,8 +321,11 @@ func workbuddyStart(ctx context.Context) (map[string]any, error) {
 	data, status, err := postJSON(ctx,
 		"https://www.workbuddy.ai/v2/plugin/auth/state?platform=CLI",
 		map[string]string{"platform": "CLI"}, headers)
-	if err != nil || status != http.StatusOK {
-		return nil, fmt.Errorf("WorkBuddy state request failed: %w status=%d", err, status)
+	if err != nil {
+		return nil, fmt.Errorf("WorkBuddy state request failed: %w", err)
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("WorkBuddy state request failed: status %d", status)
 	}
 	inner, _ := data["data"].(map[string]any)
 	state, authURL := strVal(inner, "state"), strVal(inner, "authUrl")
@@ -377,8 +380,11 @@ func grokcliStart(ctx context.Context) (map[string]any, error) {
 		"referrer":  {"grok-build"},
 	}
 	data, status, err := postForm(ctx, "https://auth.x.ai/oauth2/device/code", form, map[string]string{"User-Agent": grokcliUA})
-	if err != nil || status != http.StatusOK {
-		return nil, fmt.Errorf("grok CLI device code request failed: %w status=%d", err, status)
+	if err != nil {
+		return nil, fmt.Errorf("grok CLI device code request failed: %w", err)
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("grok CLI device code request failed: status %d", status)
 	}
 	data["session"] = map[string]any{}
 	return data, nil
@@ -416,14 +422,20 @@ func kiroStart(ctx context.Context, region, startURL, authMethod string) (map[st
 		"grantTypes": []string{"urn:ietf:params:oauth:grant-type:device_code", "refresh_token"},
 		"issuerUrl":  "https://identitycenter.amazonaws.com/ssoins-722374e8c3c8e6c6",
 	}, nil)
-	if err != nil || status != http.StatusOK {
-		return nil, fmt.Errorf("client registration failed: %w status=%d", err, status)
+	if err != nil {
+		return nil, fmt.Errorf("client registration failed: %w", err)
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("client registration failed: status %d", status)
 	}
 	dev, status, err := postJSON(ctx, "https://oidc."+region+".amazonaws.com/device_authorization", map[string]any{
 		"clientId": strVal(reg, "clientId"), "clientSecret": strVal(reg, "clientSecret"), "startUrl": startURL,
 	}, nil)
-	if err != nil || status != http.StatusOK {
-		return nil, fmt.Errorf("device authorization failed: %w status=%d", err, status)
+	if err != nil {
+		return nil, fmt.Errorf("device authorization failed: %w", err)
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("device authorization failed: status %d", status)
 	}
 	interval := 5
 	if v, ok := dev["interval"].(float64); ok && v > 0 {
@@ -459,8 +471,11 @@ func kimiStart(ctx context.Context) (map[string]any, error) {
 	deviceID := randomUUID()
 	form := url.Values{"client_id": {"17e5f671-d194-4dfb-9706-5516cb48c098"}}
 	data, status, err := postForm(ctx, "https://auth.kimi.com/api/oauth/device_authorization", form, kimiHeaders(deviceID))
-	if err != nil || status != http.StatusOK {
-		return nil, fmt.Errorf("device code request failed: %w status=%d", err, status)
+	if err != nil {
+		return nil, fmt.Errorf("device code request failed: %w", err)
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("device code request failed: status %d", status)
 	}
 	data["session"] = map[string]any{"deviceId": deviceID}
 	return data, nil
@@ -485,8 +500,11 @@ func codebuddyStart(ctx context.Context, provider string) (map[string]any, error
 		"X-Domain": domain, "X-No-Authorization": "true", "X-No-User-Id": "true", "X-Product": "SaaS",
 	}
 	data, status, err := postJSON(ctx, base+"/v2/plugin/auth/state?platform="+platform, map[string]string{}, headers)
-	if err != nil || status != http.StatusOK {
-		return nil, fmt.Errorf("CodeBuddy state request failed: %w status=%d", err, status)
+	if err != nil {
+		return nil, fmt.Errorf("CodeBuddy state request failed: %w", err)
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("CodeBuddy state request failed: status %d", status)
 	}
 	var code float64
 	if c, ok := data["code"].(float64); ok {
@@ -513,8 +531,8 @@ func (h *OAuthHandler) HandleDevicePoll(w http.ResponseWriter, r *http.Request) 
 		Devicecode string         `json:"deviceCode"`
 		Session    map[string]any `json:"session"`
 	}
-	if raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20)); err == nil && len(raw) > 0 {
-		_ = json.Unmarshal(raw, &body)
+	if !readOptionalJSONBody(w, r, &body) {
+		return
 	}
 	if !deviceSupported(body.Provider) {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "unsupported provider for device flow")

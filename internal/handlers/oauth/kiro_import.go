@@ -31,6 +31,7 @@ import (
 // endpoint with client credentials; social/builder-id tokens via the desktop
 // social refresh endpoint.
 func (h *OAuthHandler) HandleKiroImport(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
@@ -127,6 +128,7 @@ func (h *OAuthHandler) HandleKiroImport(w http.ResponseWriter, r *http.Request) 
 // Upstream parity (import-cli-proxy/route.js): normalize via the shared
 // external_idp helper, then store with its providerSpecificData.
 func (h *OAuthHandler) HandleKiroImportCliProxy(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
@@ -184,6 +186,7 @@ func (h *OAuthHandler) HandleKiroImportCliProxy(w http.ResponseWriter, r *http.R
 // all cache files for a "aorAAAAAG" refresh token, resolve IDC client
 // credentials via clientIdHash, and read profileArn from the Kiro profile.
 func (h *OAuthHandler) HandleKiroAutoImport(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	refreshToken, tokenData, foundFile := findKiroCachedRefreshToken()
 	if refreshToken == "" {
 		handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
@@ -221,6 +224,7 @@ func (h *OAuthHandler) HandleKiroAutoImport(w http.ResponseWriter, r *http.Reque
 // Upstream parity (api-key/route.js): validate against the Amazon Q model
 // catalog, store with authType api_key and a long horizon expiry.
 func (h *OAuthHandler) HandleKiroAPIKey(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")

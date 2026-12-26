@@ -77,13 +77,6 @@ func (h *ChatHandler) prepareInboundThinking(ctx context.Context, provider, mode
 	return out, wireModel, intent
 }
 
-// injectProviderThinking applies settings.providerThinking[provider].mode,
-// mirroring upstream chatCore.js:117-131. Only when the client hasn't set
-// the field; "auto" (and "") means no override.
-func (h *ChatHandler) injectProviderThinking(ctx context.Context, provider string, m map[string]any) bool {
-	return h.injectProviderThinkingMode(h.providerThinkingMode(ctx, provider), m, false, provider, "")
-}
-
 // injectProviderThinkingMode applies an operator override that was already
 // read, so the per-request path reads the settings once instead of twice.
 // The bool reports whether a field was written.
@@ -158,7 +151,7 @@ func (h *ChatHandler) withProviderThinkingModes(ctx context.Context) context.Con
 	}
 	settings, err := h.Repo.GetSettings()
 	if err != nil || settings == nil {
-		return thinking.WithProviderThinkingModes(ctx, nil)
+		return ctx
 	}
 	modes := make(map[string]string, len(settings.ProviderThinking))
 	for provider, pt := range settings.ProviderThinking {

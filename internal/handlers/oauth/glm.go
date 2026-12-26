@@ -196,8 +196,11 @@ func glmResolveCodingPlanKey(ctx context.Context, zaiAccessToken string) (planKe
 	}
 
 	customerInfo, status, gerr := getJSON(ctx, glmBizAPIBaseURL+"/api/biz/customer/getCustomerInfo", headers)
-	if gerr != nil || status != http.StatusOK || !glmSuccessCode(strVal(customerInfo, "code")) {
-		return "", "", fmt.Errorf("getCustomerInfo for Z.ai failed (HTTP %d): %w", status, gerr)
+	if gerr != nil {
+		return "", "", fmt.Errorf("getCustomerInfo for Z.ai failed: %w", gerr)
+	}
+	if status != http.StatusOK || !glmSuccessCode(strVal(customerInfo, "code")) {
+		return "", "", fmt.Errorf("getCustomerInfo for Z.ai failed (HTTP %d)", status)
 	}
 	// fetchBusinessJson unwraps payload.data before pickOrgAndProject runs, so the
 	// customer info object (with organizations) is what we pick from.
@@ -213,8 +216,11 @@ func glmResolveCodingPlanKey(ctx context.Context, zaiAccessToken string) (planKe
 	keysURL := fmt.Sprintf("%s/api/biz/v1/organization/%s/projects/%s/api_keys",
 		glmBizAPIBaseURL, url.PathEscape(location.organizationID), url.PathEscape(location.projectID))
 	keys, status, gerr := getJSON(ctx, keysURL, headers)
-	if gerr != nil || status != http.StatusOK {
-		return "", "", fmt.Errorf("listing api_keys for Z.ai failed (HTTP %d): %w", status, gerr)
+	if gerr != nil {
+		return "", "", fmt.Errorf("listing api_keys for Z.ai failed: %w", gerr)
+	}
+	if status != http.StatusOK {
+		return "", "", fmt.Errorf("listing api_keys for Z.ai failed (HTTP %d)", status)
 	}
 	apiKey := ""
 	if list, ok := keys["data"].([]any); ok {
@@ -229,8 +235,11 @@ func glmResolveCodingPlanKey(ctx context.Context, zaiAccessToken string) (planKe
 		// No coding-plan key yet: create it. The single-key reply nests under
 		// data like the rest of the business API: { code: 200, data: { apiKey, name } }.
 		created, cstatus, cerr := postJSON(ctx, keysURL, map[string]any{"name": glmPlanAPIKeyName}, headers)
-		if cerr != nil || cstatus != http.StatusOK {
-			return "", "", fmt.Errorf("creating api_key for Z.ai failed (HTTP %d): %w", cstatus, cerr)
+		if cerr != nil {
+			return "", "", fmt.Errorf("creating api_key for Z.ai failed: %w", cerr)
+		}
+		if cstatus != http.StatusOK {
+			return "", "", fmt.Errorf("creating api_key for Z.ai failed (HTTP %d)", cstatus)
 		}
 		createdInner, _ := created["data"].(map[string]any)
 		if createdInner != nil {
@@ -242,8 +251,11 @@ func glmResolveCodingPlanKey(ctx context.Context, zaiAccessToken string) (planKe
 	}
 
 	copied, cstatus, cerr := getJSON(ctx, keysURL+"/copy/"+url.PathEscape(apiKey), headers)
-	if cerr != nil || cstatus != http.StatusOK {
-		return "", "", fmt.Errorf("copying api key for Z.ai failed (HTTP %d): %w", cstatus, cerr)
+	if cerr != nil {
+		return "", "", fmt.Errorf("copying api key for Z.ai failed: %w", cerr)
+	}
+	if cstatus != http.StatusOK {
+		return "", "", fmt.Errorf("copying api key for Z.ai failed (HTTP %d)", cstatus)
 	}
 	copiedInner, _ := copied["data"].(map[string]any)
 	if copiedInner == nil {

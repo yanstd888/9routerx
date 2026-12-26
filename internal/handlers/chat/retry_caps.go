@@ -89,13 +89,6 @@ func fallbackAttemptBudget(body []byte, provider string) (budget int, exhausted 
 	return effective, false
 }
 
-// RecordBodyAttemptsForTest exposes the attempt accounting to package tests.
-func RecordBodyAttemptsForTest(body []byte, n int) {
-	for i := 0; i < n; i++ {
-		proxy.RecordBodyAttempts(body, "deepseek", 1)
-	}
-}
-
 // clampInt32 caps v to the int32 range before an atomic int32 store (L-09): a
 // setting above 2^31 wrapped negative and disabled the cap.
 func clampInt32(v int) int32 {

@@ -45,6 +45,7 @@ func (h *DashboardHandler) authorizeDashboardTokenAdmin(w http.ResponseWriter, r
 
 // HandleListDashboardTokens handles GET /api/dashboard-tokens.
 func (h *DashboardHandler) HandleListDashboardTokens(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	if !h.authorizeDashboardTokenAdmin(w, r) {
 		return
 	}
@@ -59,6 +60,7 @@ func (h *DashboardHandler) HandleListDashboardTokens(w http.ResponseWriter, r *h
 // HandleMintDashboardToken handles POST /api/dashboard-tokens {name, scope}.
 // The response carries the plaintext once; it is never retrievable again.
 func (h *DashboardHandler) HandleMintDashboardToken(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	if !h.authorizeDashboardTokenAdmin(w, r) {
 		return
 	}
@@ -117,6 +119,7 @@ func (h *DashboardHandler) HandleMintDashboardToken(w http.ResponseWriter, r *ht
 
 // HandleRevokeDashboardToken handles DELETE /api/dashboard-tokens/{id}.
 func (h *DashboardHandler) HandleRevokeDashboardToken(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	if !h.authorizeDashboardTokenAdmin(w, r) {
 		return
 	}
