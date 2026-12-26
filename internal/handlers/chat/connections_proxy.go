@@ -84,12 +84,19 @@ func redactAuthorityFragments(msg, raw string) string {
 	userinfo := rest[:end]
 	fragments := strings.FieldsFunc(userinfo, func(r rune) bool { return r == ':' || r == '#' })
 	sort.Slice(fragments, func(i, j int) bool { return len(fragments[i]) > len(fragments[j]) })
+	pairs := make([]string, 0, 2*len(fragments))
 	for _, fragment := range fragments {
 		if fragment != "" {
-			msg = strings.ReplaceAll(msg, fragment, "REDACTED")
+			pairs = append(pairs, fragment, "REDACTED")
 		}
 	}
-	return msg
+	if len(pairs) == 0 {
+		return msg
+	}
+	// One pass with the longest fragments first: sequential ReplaceAll calls
+	// could rewrite text produced by an earlier replacement and copy msg once
+	// per fragment.
+	return strings.NewReplacer(pairs...).Replace(msg)
 }
 
 // logProxyOnce records proxy usage once per pool at debug level, e.g.

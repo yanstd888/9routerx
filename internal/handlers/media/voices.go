@@ -832,7 +832,7 @@ func requestAPIKey(r *http.Request) string {
 		return key
 	}
 	if key := strings.TrimSpace(r.URL.Query().Get("apiKey")); key != "" {
-		log.Warn("media", "apiKey query parameter is deprecated; send the X-API-Key header instead")
+		log.Warn("media", "apiKey query parameter is deprecated; send the "+providerAPIKeyHeader+" header instead")
 		return key
 	}
 	return ""
