@@ -82,7 +82,7 @@ func (h *DashboardHandler) HandleArenaRun(w http.ResponseWriter, r *http.Request
 	results := make([]arenaResult, len(req.Members))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	jobs := make(chan int)
+	jobs := make(chan int, len(req.Members))
 	runCtx, cancel := context.WithTimeout(r.Context(), arenaRequestTimeout)
 	defer cancel()
 	for worker := 0; worker < arenaMaxWorkers; worker++ {

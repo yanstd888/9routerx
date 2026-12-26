@@ -411,7 +411,7 @@ func (h *DashboardHandler) probePoolURLs(ctx context.Context, pool *db.ProxyPool
 	ctx, cancel := context.WithTimeout(ctx, poolProbeDeadline)
 	defer cancel()
 
-	jobs := make(chan int)
+	jobs := make(chan int, len(urls))
 	var wg sync.WaitGroup
 	workers := poolProbeWorkers
 	if workers > len(urls) {

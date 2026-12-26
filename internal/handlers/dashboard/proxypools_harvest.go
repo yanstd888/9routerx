@@ -188,7 +188,7 @@ func normalizeProxyCandidate(raw string) string {
 func probeCandidates(ctx context.Context, h *DashboardHandler, candidates []string) map[string]bool {
 	out := make(map[string]bool, len(candidates))
 	var mu sync.Mutex
-	jobs := make(chan string)
+	jobs := make(chan string, len(candidates))
 	var wg sync.WaitGroup
 	workerCtx, cancel := context.WithTimeout(ctx, harvestProbeTimeout)
 	defer cancel()

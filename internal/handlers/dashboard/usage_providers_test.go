@@ -178,3 +178,16 @@ func TestUsageDo_SendsNonGoUserAgent(t *testing.T) {
 		})
 	}
 }
+
+func TestRunUsageFetchSendsZeroValueOnPanic(t *testing.T) {
+	ch := make(chan int, 1)
+	runUsageFetch(ch, "usage-providers", func() int { panic("boom") })
+	select {
+	case got := <-ch:
+		if got != 0 {
+			t.Fatalf("got %d, want zero value after panic", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("runUsageFetch did not send after a worker panic")
+	}
+}
