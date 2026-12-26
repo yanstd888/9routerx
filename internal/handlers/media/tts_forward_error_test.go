@@ -4,6 +4,7 @@ import (
 	json "encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -12,7 +13,7 @@ func TestForwardNvidiaTTS_TerminalFailureWritesError(t *testing.T) {
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.Write([]byte("nvidia unavailable"))
+		_, _ = w.Write([]byte("nvidia unavailable: secret-upstream-detail"))
 	}))
 	defer upstream.Close()
 
@@ -32,5 +33,8 @@ func TestForwardNvidiaTTS_TerminalFailureWritesError(t *testing.T) {
 	}
 	if rec.Body.Len() == 0 {
 		t.Fatal("expected an error body for terminal upstream failure, got empty response")
+	}
+	if strings.Contains(rec.Body.String(), "secret-upstream-detail") {
+		t.Fatalf("client response leaked raw upstream diagnostics: %q", rec.Body.String())
 	}
 }

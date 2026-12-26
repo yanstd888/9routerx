@@ -42,45 +42,55 @@ func TestHandleAudioTranscriptions_ForwardsMultipartBodyWithRewrittenModel(t *te
 	defer cleanup()
 	seedOpenAIConn(t, database, upstream.URL)
 
-	repo := db.NewRepo(database)
-	handler := newTestMediaHandler(repo)
-
-	var body bytes.Buffer
-	mw := multipart.NewWriter(&body)
-	if err := mw.WriteField("model", "openai/whisper-1"); err != nil {
-		t.Fatalf("write model field: %v", err)
-	}
-	part, err := mw.CreateFormFile("file", "clip.mp3")
-	if err != nil {
-		t.Fatalf("create file field: %v", err)
-	}
-	if _, err := part.Write([]byte(audio)); err != nil {
-		t.Fatalf("write file: %v", err)
-	}
-	if err := mw.Close(); err != nil {
-		t.Fatalf("close multipart writer: %v", err)
+	handler := newTestMediaHandler(db.NewRepo(database))
+	entrypoints := []struct {
+		name   string
+		handle func(http.ResponseWriter, *http.Request)
+	}{
+		{"chat handler", handler.ChatH.HandleAudioTranscriptions},
+		{"media route", handler.HandleAudioTranscriptions},
 	}
 
-	req := httptest.NewRequest("POST", "/v1/audio/transcriptions", &body)
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-	rec := httptest.NewRecorder()
+	for _, ep := range entrypoints {
+		t.Run(ep.name, func(t *testing.T) {
+			upstreamModel, upstreamFile = "", ""
+			var body bytes.Buffer
+			mw := multipart.NewWriter(&body)
+			if err := mw.WriteField("model", "openai/whisper-1"); err != nil {
+				t.Fatalf("write model field: %v", err)
+			}
+			part, err := mw.CreateFormFile("file", "clip.mp3")
+			if err != nil {
+				t.Fatalf("create file field: %v", err)
+			}
+			if _, err := part.Write([]byte(audio)); err != nil {
+				t.Fatalf("write file: %v", err)
+			}
+			if err := mw.Close(); err != nil {
+				t.Fatalf("close multipart writer: %v", err)
+			}
 
-	handler.ChatH.HandleAudioTranscriptions(rec, req)
+			req := httptest.NewRequest("POST", "/v1/audio/transcriptions", &body)
+			req.Header.Set("Content-Type", mw.FormDataContentType())
+			rec := httptest.NewRecorder()
+			ep.handle(rec, req)
 
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
-	}
-	var resp map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("parse response: %v", err)
-	}
-	if resp["text"] != "ok" {
-		t.Errorf("expected text 'ok', got %v", resp["text"])
-	}
-	if upstreamModel != "whisper-1" {
-		t.Errorf("expected upstream model 'whisper-1', got %q", upstreamModel)
-	}
-	if upstreamFile != audio {
-		t.Errorf("expected upstream file %q, got %q", audio, upstreamFile)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+			}
+			var resp map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("parse response: %v", err)
+			}
+			if resp["text"] != "ok" {
+				t.Errorf("expected text 'ok', got %v", resp["text"])
+			}
+			if upstreamModel != "whisper-1" {
+				t.Errorf("expected upstream model 'whisper-1', got %q", upstreamModel)
+			}
+			if upstreamFile != audio {
+				t.Errorf("expected upstream file %q, got %q", audio, upstreamFile)
+			}
+		})
 	}
 }
