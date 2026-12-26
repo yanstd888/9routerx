@@ -73,12 +73,68 @@ func isUnknownTool(name string) bool {
 
 // unsafeForCompression is the single entry point client.Compress uses. It is
 // true when any part of the body carries an error tool result or a tool whose
-// output must not be touched.
-func unsafeForCompression(req map[string]any) bool {
+// output must not be touched. The intensity tunes how cautious the guard is:
+// "extreme" treats any request carrying tool results as unsafe and skips
+// compression entirely (tool-free text conversations only).
+func unsafeForCompression(req map[string]any, intensity string) bool {
+	if strings.EqualFold(intensity, "extreme") && hasAnyToolResult(req) {
+		return true
+	}
 	if hasErrorToolResult(req) {
 		return true
 	}
 	return hasUnsafeToolResult(req)
+}
+
+// hasAnyToolResult reports whether the request carries any tool usage at all:
+// tool_calls, tool messages/blocks, or Responses-style function_call_output
+// items. In extreme intensity these are never compressed — only pure text
+// conversations are.
+func hasAnyToolResult(req map[string]any) bool {
+	for _, msg := range messagesOf(req) {
+		m, ok := msg.(map[string]any)
+		if !ok {
+			continue
+		}
+		if hasToolValue(m["tool_calls"]) {
+			return true
+		}
+		if hasToolValue(m["function_call"]) {
+			return true
+		}
+		if fmtRole(m["role"]) == "tool" {
+			return true
+		}
+		for _, block := range blocksOf(m["content"]) {
+			if hasType(block, "tool_result") || hasType(block, "tool_use") {
+				return true
+			}
+		}
+	}
+	for _, item := range itemsOf(req["input"]) {
+		if item["type"] == "function_call" || item["type"] == "function_call_output" {
+			return true
+		}
+	}
+	return false
+}
+
+// hasToolValue reports whether a tool field carries a non-empty value.
+// nil, an empty []any, and an empty map[string]any all read as absent — a key
+// whose value is nil or empty is not a real tool call.
+func hasToolValue(v any) bool {
+	switch t := v.(type) {
+	case []any:
+		return len(t) > 0
+	case map[string]any:
+		return len(t) > 0
+	case string:
+		return t != ""
+	case nil:
+		return false
+	default:
+		return v != nil
+	}
 }
 
 // hasErrorToolResult looks for a tool result the upstream marked as failed. An

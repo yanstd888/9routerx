@@ -180,3 +180,42 @@ func TestRTK_NoSmartTruncationUnder250Lines(t *testing.T) {
 		t.Errorf("150-line output was truncated, should require >= 250 lines: techs=%v", res.TechniquesUsed)
 	}
 }
+
+// TestRTK_ResolveLimits_ExtremeIntensity verifies the "extreme" intensity is
+// stricter than "aggressive": fewer max lines and fewer max chars.
+func TestRTK_ResolveLimits_ExtremeIntensity(t *testing.T) {
+	base := DefaultRTKConfig()
+	base.MaxLines = 1000
+	base.MaxChars = 1_000_000
+
+	minimal := base
+	minimal.Intensity = "minimal"
+	standard := base
+	standard.Intensity = "standard"
+	aggressive := base
+	aggressive.Intensity = "aggressive"
+	extreme := base
+	extreme.Intensity = "extreme"
+
+	mlMin, mcMin := resolveLimits(minimal)
+	mlStd, mcStd := resolveLimits(standard)
+	mlAgg, mcAgg := resolveLimits(aggressive)
+	mlExt, mcExt := resolveLimits(extreme)
+
+	// Minimal is looser than standard.
+	if mlMin <= mlStd || mcMin <= mcStd {
+		t.Errorf("minimal should be looser than standard: minimal=(%d,%d) standard=(%d,%d)", mlMin, mcMin, mlStd, mcStd)
+	}
+	// Aggressive is tighter than standard.
+	if mlAgg >= mlStd || mcAgg >= mcStd {
+		t.Errorf("aggressive should be tighter than standard: aggressive=(%d,%d) standard=(%d,%d)", mlAgg, mcAgg, mlStd, mcStd)
+	}
+	// Extreme is tighter than aggressive.
+	if mlExt >= mlAgg || mcExt >= mcAgg {
+		t.Errorf("extreme should be tighter than aggressive: extreme=(%d,%d) aggressive=(%d,%d)", mlExt, mcExt, mlAgg, mcAgg)
+	}
+	// Sanity: extreme quarters both limits from base 1000/1,000,000.
+	if mlExt != 250 || mcExt != 250000 {
+		t.Errorf("extreme expected (250, 250000), got (%d, %d)", mlExt, mcExt)
+	}
+}
