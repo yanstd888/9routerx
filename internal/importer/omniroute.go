@@ -45,15 +45,15 @@ func ReadActiveConnections(path string) ([]sourceConnection, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer conn.Close()
-	rows, err := conn.Query(`SELECT id, provider, auth_type, name,
+	defer func() { _ = conn.Close() }()
+	rows, err := conn.QueryContext(context.Background(), `SELECT id, provider, auth_type, name,
 		COALESCE(api_key, ''), COALESCE(access_token, ''), COALESCE(refresh_token, ''),
 		COALESCE(id_token, ''), is_active
 		FROM provider_connections WHERE is_active = 1`)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []sourceConnection
 	for rows.Next() {
 		var c sourceConnection
@@ -102,28 +102,28 @@ func ImportConnections(ctx context.Context, opts ImportOptions) (ImportResult, e
 	if err != nil {
 		return res, err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	repo := db.NewRepo(conn)
 	repo.SetVault(vault.NewFromEnv())
 
 	existing := make(map[string]bool)
-	qr, err := repo.RawDB().Query(`SELECT id FROM providerConnections`)
-	if err != nil {
-		return res, err
-	}
-	for qr.Next() {
-		var id string
-		if err := qr.Scan(&id); err != nil {
-			qr.Close()
-			return res, err
+	if err := func() error {
+		qr, err := repo.RawDB().QueryContext(context.Background(), `SELECT id FROM providerConnections`)
+		if err != nil {
+			return err
 		}
-		existing[id] = true
-	}
-	if err := qr.Err(); err != nil {
-		qr.Close()
+		defer func() { _ = qr.Close() }()
+		for qr.Next() {
+			var id string
+			if err := qr.Scan(&id); err != nil {
+				return err
+			}
+			existing[id] = true
+		}
+		return qr.Err()
+	}(); err != nil {
 		return res, err
 	}
-	qr.Close()
 
 	if opts.Confirm {
 		if err := backupSQLiteFile(opts.TargetDBPath, opts.BackupDir, "pre-omniroute-connections-"); err != nil {
@@ -268,7 +268,7 @@ func KeepOnlyCombo(ctx context.Context, repo *db.Repo, opts ComboOptions) (KeepO
 
 // dbFilePath finds the SQLite file behind a repo via PRAGMA database_list.
 func dbFilePath(repo *db.Repo) (string, error) {
-	row := repo.RawDB().QueryRow(`PRAGMA database_list`)
+	row := repo.RawDB().QueryRowContext(context.Background(), `PRAGMA database_list`)
 	var seq sql.NullInt64
 	var name sql.NullString
 	var file sql.NullString
@@ -284,13 +284,13 @@ func dbFilePath(repo *db.Repo) (string, error) {
 // backupSQLiteFile copies the SQLite file into dir under a name matching
 // prefix + "*.sqlite".
 func backupSQLiteFile(src, dir, prefix string) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	data, err := os.ReadFile(src)
+	data, err := os.ReadFile(src) //#nosec G304 -- src is the operator-supplied source database path
 	if err != nil {
 		return err
 	}
 	name := prefix + fmt.Sprintf("%d.sqlite", time.Now().UnixNano())
-	return os.WriteFile(filepath.Join(dir, name), data, 0o600)
+	return os.WriteFile(filepath.Join(dir, name), data, 0o600) //#nosec G703 -- dir is operator-supplied, name is generated
 }

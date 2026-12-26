@@ -49,7 +49,7 @@ test('an unreachable lazily loaded view shows a reload panel, not an endless spi
 
     // The first failure spends this tab's one automatic reload. The reloaded
     // tab asks for the same missing chunk, so the panel is what is shown.
-    const panel = page.getByRole('alert')
+    const panel = page.getByRole('alert').filter({ hasText: 'This page could not be loaded' })
     await panel.waitFor({ timeout: 30_000 })
     expect(await panel.innerText()).toContain('This page could not be loaded')
     expect(new URL(page.url()).pathname).toBe('/dashboard/combos')

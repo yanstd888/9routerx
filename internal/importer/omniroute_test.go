@@ -291,20 +291,25 @@ func TestKeepOnlyCombo(t *testing.T) {
 				t.Fatalf("counts = kept:%d created:%d removed:%d, want kept:%d created:%d removed:%d",
 					res.Kept, res.Created, res.Removed, tc.wantKept, tc.wantCreate, tc.wantRemove)
 			}
-			var names []string
-			rows, err := repo.RawDB().Query(`SELECT name FROM combos ORDER BY name`)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for rows.Next() {
-				var name string
-				if err := rows.Scan(&name); err != nil {
-					rows.Close()
+			names := func() []string {
+				rows, err := repo.RawDB().QueryContext(context.Background(), `SELECT name FROM combos ORDER BY name`)
+				if err != nil {
 					t.Fatal(err)
 				}
-				names = append(names, name)
-			}
-			rows.Close()
+				defer func() { _ = rows.Close() }()
+				var names []string
+				for rows.Next() {
+					var name string
+					if err := rows.Scan(&name); err != nil {
+						t.Fatal(err)
+					}
+					names = append(names, name)
+				}
+				if err := rows.Err(); err != nil {
+					t.Fatal(err)
+				}
+				return names
+			}()
 			if strings.Join(names, ",") != strings.Join(tc.wantNames, ",") {
 				t.Fatalf("combos = %v, want %v", names, tc.wantNames)
 			}

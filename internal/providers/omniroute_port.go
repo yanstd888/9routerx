@@ -287,7 +287,7 @@ var OmniRouteProviderRegistry = map[string]ProviderMeta{
 		ServiceKinds:      []string{"llm"},
 		Website:           "https://www.atlascloud.ai",
 		PassthroughModels: true,
-		Notice:            &Notice{APIKeyURL: "https://www.atlascloud.ai/console/api-keys"},
+		Notice:            &Notice{APIKeyURL: "https://www.atlascloud.ai/console/api-keys"}, //#nosec G101 -- console URL, not a credential
 		ModelsFetcher:     &Fetcher{URL: "https://api.atlascloud.ai/v1/models", Type: "openai"},
 	},
 	"auggie": {
@@ -1234,7 +1234,7 @@ var OmniRouteProviderRegistry = map[string]ProviderMeta{
 		Website:           "https://lunomi.io",
 		PassthroughModels: true,
 		AuthHint:          "Create an API key at https://lunomi.io/keys, then paste it here as a Bearer token.",
-		Notice:            &Notice{APIKeyURL: "https://lunomi.io/keys"},
+		Notice:            &Notice{APIKeyURL: "https://lunomi.io/keys"}, //#nosec G101 -- console URL, not a credential
 		ModelsFetcher:     &Fetcher{URL: "https://api.lunomi.io/v1/models", Type: "openai"},
 	},
 	"matrixorigin": {
@@ -1318,7 +1318,7 @@ var OmniRouteProviderRegistry = map[string]ProviderMeta{
 		Website:           "https://modapi.ai",
 		PassthroughModels: true,
 		AuthHint:          "Create an API key at https://modapi.ai/keys, then paste it here as a Bearer token. OpenAI-compatible base URL: https://modapi.ai/v1. Pay as you go, billed at a discount on each model's official rate.",
-		Notice:            &Notice{APIKeyURL: "https://modapi.ai/keys"},
+		Notice:            &Notice{APIKeyURL: "https://modapi.ai/keys"}, //#nosec G101 -- console URL, not a credential
 		ModelsFetcher:     &Fetcher{URL: "https://modapi.ai/v1/models", Type: "openai"},
 	},
 	"modelverse": {
@@ -1901,7 +1901,7 @@ var OmniRouteProviderRegistry = map[string]ProviderMeta{
 		Website:           "https://ttoken.dev",
 		PassthroughModels: true,
 		AuthHint:          "Create an API key for the Gateway product in your TTOken dashboard.",
-		Notice:            &Notice{APIKeyURL: "https://ttoken.dev/dashboard/keys"},
+		Notice:            &Notice{APIKeyURL: "https://ttoken.dev/dashboard/keys"}, //#nosec G101 -- console URL, not a credential
 		ModelsFetcher:     &Fetcher{URL: "https://api.ttoken.dev/v1/models", Type: "openai"},
 	},
 	"uncensored-chat": {
@@ -2223,7 +2223,7 @@ type OmniRouteOAuth struct {
 // OmniRouteProviderContracts maps each ported provider id to its upstream wire contract.
 var OmniRouteProviderContracts = map[string]OmniRouteProviderContract{
 	"88api":                    {BaseURL: "https://api.88api.ai/v1/chat/completions", Format: "openai", AuthHeader: "bearer", ModelsURL: "https://api.88api.ai/v1/models", PassthroughModels: true},
-	"agy":                      {BaseURLs: []string{"https://daily-cloudcode-pa.googleapis.com"}, Format: "antigravity", AuthHeader: "bearer", PassthroughModels: true, OAuth: &OmniRouteOAuth{ClientIDEnv: "ANTIGRAVITY_OAUTH_CLIENT_ID", ClientIDDefault: "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com"}},
+	"agy":                      {BaseURLs: []string{"https://daily-cloudcode-pa.googleapis.com"}, Format: "antigravity", AuthHeader: "bearer", PassthroughModels: true, OAuth: &OmniRouteOAuth{ClientIDEnv: "ANTIGRAVITY_OAUTH_CLIENT_ID", ClientIDDefault: "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com"}}, //#nosec G101 -- public installed-app client id
 	"aiand":                    {BaseURL: "https://api.aiand.com/v1/chat/completions", Format: "openai", AuthHeader: "bearer", ModelsURL: "https://api.aiand.com/v1/models", PassthroughModels: true},
 	"aicodewith":               {BaseURL: "https://api.aicodewith.ai/v1/chat/completions", Format: "openai", AuthHeader: "bearer", ModelsURL: "https://api.aicodewith.ai/v1/models", PassthroughModels: true},
 	"aicoming-top":             {BaseURL: "https://api.gptcoming.cn/v1/chat/completions", Format: "openai", AuthHeader: "bearer", ModelsURL: "https://api.gptcoming.cn/v1/models", PassthroughModels: true},
@@ -2294,7 +2294,7 @@ var OmniRouteProviderContracts = map[string]OmniRouteProviderContract{
 	"hyperagent":               {BaseURL: "https://hyperagent.com/api/threads", Format: "openai", AuthHeader: "cookie", PassthroughModels: true},
 	"ifm":                      {BaseURL: "https://api.ifm.ai/v1/chat/completions", Format: "openai", AuthHeader: "bearer", ModelsURL: "https://api.ifm.ai/v1/models", PassthroughModels: true},
 	"impossibl":                {BaseURL: "https://api.impossibl.com/v1/chat/completions", Format: "openai", AuthHeader: "bearer", ModelsURL: "https://api.impossibl.com/v1/models", PassthroughModels: true},
-	"inf-code":                 {BaseURL: "https://www.tokensinfinity.com/acode/v1/chat/completions", Format: "openai", AuthHeader: "bearer", ModelsURL: "https://www.tokensinfinity.com/acode/v1/models", OAuth: &OmniRouteOAuth{ClientIDEnv: "INF_CODE_OAUTH_CLIENT_ID", ClientIDDefault: "infcode", AuthURL: "https://www.tokensinfinity.com/infcode/login", TokenURL: "https://www.tokensinfinity.com/acode/v1/refresh_token", RefreshURL: "https://www.tokensinfinity.com/acode/v1/refresh_token"}},
+	"inf-code":                 {BaseURL: "https://www.tokensinfinity.com/acode/v1/chat/completions", Format: "openai", AuthHeader: "bearer", ModelsURL: "https://www.tokensinfinity.com/acode/v1/models", OAuth: &OmniRouteOAuth{ClientIDEnv: "INF_CODE_OAUTH_CLIENT_ID", ClientIDDefault: "infcode", AuthURL: "https://www.tokensinfinity.com/infcode/login", TokenURL: "https://www.tokensinfinity.com/acode/v1/refresh_token", RefreshURL: "https://www.tokensinfinity.com/acode/v1/refresh_token"}}, //#nosec G101 -- public client id "infcode", no secret
 	"inferenceapis":            {BaseURL: "https://api.inferenceapis.com/v1/chat/completions", Format: "openai", AuthHeader: "bearer", ModelsURL: "https://api.inferenceapis.com/v1/models", PassthroughModels: true},
 	"infini-ai":                {BaseURL: "https://cloud.infini-ai.com/maas/v1/chat/completions", Format: "openai", AuthHeader: "bearer", ModelsURL: "https://cloud.infini-ai.com/maas/v1/models", PassthroughModels: true},
 	"infomaniak":               {BaseURL: "https://api.infomaniak.com/2/ai/<product_id>/openai/v1/chat/completions", Format: "openai", AuthHeader: "Authorization", AuthPrefix: "Bearer"},
@@ -2375,12 +2375,12 @@ var OmniRouteProviderContracts = map[string]OmniRouteProviderContract{
 var OmniRouteOAuthConfigs = map[string]OAuthClientConfig{
 	"agy": {
 		ClientID: envOr("ANTIGRAVITY_OAUTH_CLIENT_ID",
-			"1071006060591-tmhssin2h21lcre235vtolojh4g403ep"+".apps.googleusercontent.com"),
+			"1071006060591-tmhssin2h21lcre235vtolojh4g403ep"+".apps.googleusercontent.com"), //#nosec G101 -- public installed-app client id
 		ClientSecret: envOr("ANTIGRAVITY_OAUTH_CLIENT_SECRET", ""),
 		TokenURL:     "https://oauth2.googleapis.com/token",
 	},
 	"inf-code": {
-		ClientID:     envOr("INF_CODE_OAUTH_CLIENT_ID", "infcode"),
+		ClientID:     envOr("INF_CODE_OAUTH_CLIENT_ID", "infcode"), //#nosec G101 -- public client id
 		ClientSecret: envOr("INF_CODE_OAUTH_CLIENT_SECRET", ""),
 		TokenURL:     "https://www.tokensinfinity.com/acode/v1/refresh_token",
 	},

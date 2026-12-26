@@ -228,7 +228,7 @@ func hostMemoryBytes() int64 {
 		"/sys/fs/cgroup/memory.max",
 		"/sys/fs/cgroup/memory/memory.limit_in_bytes",
 	} {
-		data, err := os.ReadFile(path)
+		data, err := os.ReadFile(path) //#nosec G304 -- path is one of the fixed /proc and /sys memory files
 		if err != nil {
 			continue
 		}
