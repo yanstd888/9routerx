@@ -108,6 +108,17 @@ func statusForModelErr(err error) int {
 	}
 }
 
+// upstreamErrorDetail drops the request URL from *url.Error: the console
+// buffer is readable by every dashboard session, and the URL can carry query
+// credentials. The operation and the transport cause keep the diagnostic value.
+func upstreamErrorDetail(err error) string {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Op + " " + ue.Err.Error()
+	}
+	return err.Error()
+}
+
 // writeModelResolveError classifies err BEFORE replacing its text (the
 // classifier matches on substrings), logs the original chain, and answers with
 // a fixed sentence. Resolver errors can embed repo/driver text and connection
@@ -133,7 +144,7 @@ func (h *ChatHandler) forwardMultimodal(w http.ResponseWriter, r *http.Request, 
 
 	req, err := http.NewRequestWithContext(r.Context(), "POST", url, strings.NewReader(string(finalBody)))
 	if err != nil {
-		log.Error("chat", "build multimodal request failed", "error", err, "path", path)
+		log.Error("chat", "build multimodal request failed", "error", upstreamErrorDetail(err), "path", path)
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to build upstream request")
 		return
 	}
@@ -144,7 +155,7 @@ func (h *ChatHandler) forwardMultimodal(w http.ResponseWriter, r *http.Request, 
 	if err != nil {
 		// net/http wraps transport failures as *url.Error, which repeats the
 		// full upstream URL; keep that in the log.
-		log.Error("chat", "multimodal upstream request failed", "error", err, "path", path)
+		log.Error("chat", "multimodal upstream request failed", "error", upstreamErrorDetail(err), "path", path)
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, "upstream request failed")
 		return
 	}
@@ -325,7 +336,7 @@ func (h *ChatHandler) HandleAudioTranscriptions(w http.ResponseWriter, r *http.R
 	url := multimodalPath(ctx.providerCfg, "/audio/transcriptions")
 	req, err := http.NewRequestWithContext(r.Context(), "POST", url, bytes.NewReader(finalBody))
 	if err != nil {
-		log.Error("chat", "build transcription request failed", "error", err)
+		log.Error("chat", "build transcription request failed", "error", upstreamErrorDetail(err))
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to build upstream request")
 		return
 	}
@@ -336,7 +347,7 @@ func (h *ChatHandler) HandleAudioTranscriptions(w http.ResponseWriter, r *http.R
 
 	resp, err := h.Client.Do(req)
 	if err != nil {
-		log.Error("chat", "multimodal upstream request failed", "error", err)
+		log.Error("chat", "multimodal upstream request failed", "error", upstreamErrorDetail(err))
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, "upstream request failed")
 		return
 	}
@@ -453,7 +464,7 @@ func (h *ChatHandler) HandleVideoGet(w http.ResponseWriter, r *http.Request) {
 
 	req, err := http.NewRequestWithContext(r.Context(), "GET", videoURL, nil)
 	if err != nil {
-		log.Error("chat", "build video status request failed", "error", err)
+		log.Error("chat", "build video status request failed", "error", upstreamErrorDetail(err))
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to build upstream request")
 		return
 	}
@@ -461,7 +472,7 @@ func (h *ChatHandler) HandleVideoGet(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := h.Client.Do(req)
 	if err != nil {
-		log.Error("chat", "video status upstream request failed", "error", err, "video_id", requestID)
+		log.Error("chat", "video status upstream request failed", "error", upstreamErrorDetail(err), "video_id", requestID)
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, "upstream request failed")
 		return
 	}

@@ -52,6 +52,10 @@ func (h *DashboardHandler) HandleRollbackSettingsKey(w http.ResponseWriter, r *h
 			handlerutil.WriteJSONError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		if errors.Is(err, db.ErrSettingsRollbackInvalidEntry) {
+			handlerutil.WriteJSONError(w, http.StatusBadRequest, "history entry is not restorable")
+			return
+		}
 		handlerutil.WriteInternalError(w, "settings", "failed to roll back settings key", err, "id", entryID)
 		return
 	}

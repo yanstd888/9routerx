@@ -10,6 +10,26 @@ import (
 	"github.com/yanstd888/9routerx/internal/log"
 )
 
+// A non-multipart request is a fixed client mistake: keep the actionable
+// cause, unlike driver errors.
+func TestHandleCreateFileKeepsMultipartValidation(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	h := NewFileHandler(repo)
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/files", strings.NewReader("hello"))
+	req.Header.Set("Content-Type", "text/plain")
+	rec := httptest.NewRecorder()
+	h.HandleCreateFile(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "multipart/form-data") {
+		t.Errorf("body = %q, want the actionable multipart cause", body)
+	}
+}
+
 // TestHandleListBatchesHidesRepoError pins the 500 contract for the batch API:
 // the client gets a fixed sentence, the driver error goes to the log.
 func TestHandleListBatchesHidesRepoError(t *testing.T) {

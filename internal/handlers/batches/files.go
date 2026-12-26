@@ -43,9 +43,14 @@ func (h *FileHandler) HandleCreateFile(w http.ResponseWriter, r *http.Request) {
 	err := r.ParseMultipartForm(32 << 20) // 32 MB max
 	if err != nil {
 		// Parse errors can name the temp file it spilled to, so the detail
-		// stays in the log; the client only learns the form was unreadable.
+		// stays in the log. The two sentinel causes are fixed sentences and
+		// tell the client what to change, so they are safe to keep.
 		log.Error("files", "parse multipart failed", "error", err)
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, "Failed to parse multipart form")
+		msg := "Failed to parse multipart form"
+		if errors.Is(err, http.ErrMissingBoundary) || errors.Is(err, http.ErrNotMultipart) {
+			msg += ": " + err.Error()
+		}
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, msg)
 		return
 	}
 	defer func() {

@@ -15,6 +15,11 @@ import (
 // the stored value is masked, so restoring it would clobber the live secret.
 var ErrSettingsRollbackCredential = errors.New("credential keys cannot be rolled back")
 
+// ErrSettingsRollbackInvalidEntry marks a history row whose stored value cannot
+// be restored (legacy truncated payload). Retrying or restoring the database
+// cannot recover the missing bytes, so the handler answers 400, not 500.
+var ErrSettingsRollbackInvalidEntry = errors.New("history entry is not restorable")
+
 // Settings history (E3): every write to the settings blob snapshots the keys
 // it touched — old value, new value, source — into settingsHistory, capped at
 // 100 entries per key. The rollback endpoint restores one key's old value and
@@ -168,7 +173,7 @@ func (r *Repo) RollbackSettingsKey(entryID int64, source string) error {
 	}
 	var value any
 	if err := json.Unmarshal([]byte(oldValue), &value); err != nil {
-		return fmt.Errorf("settings rollback: stored old value is not JSON: %w", err)
+		return fmt.Errorf("%w: stored old value is not JSON: %w", ErrSettingsRollbackInvalidEntry, err)
 	}
 	if err := r.UpdateSettingsRaw(map[string]any{key: value}); err != nil {
 		return fmt.Errorf("settings rollback: apply: %w", err)

@@ -2,6 +2,7 @@
 package db
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -44,6 +45,22 @@ func TestSettingsHistoryMasksTOTPAndTunnelSecrets(t *testing.T) {
 				t.Errorf("history entry for key %q leaked %q: %s", e.Key, secret, blob)
 			}
 		}
+	}
+
+	// A legacy row whose stored value is truncated is not restorable: the
+	// handler must see a distinct sentinel and answer 400, not 500.
+	if err := repo.UpdateSettingsRaw(map[string]any{"plainKey": "value"}); err != nil {
+		t.Fatalf("write plain setting: %v", err)
+	}
+	plain, err := repo.GetSettingsHistory("plainKey", 1)
+	if err != nil || len(plain) == 0 {
+		t.Fatalf("read plain history: %v (%d entries)", err, len(plain))
+	}
+	if _, err := repo.RawDB().Exec(`UPDATE settingsHistory SET oldValue = ?, oldValueFull = '' WHERE id = ?`, "not-json", plain[0].ID); err != nil {
+		t.Fatalf("truncate history row: %v", err)
+	}
+	if err := repo.RollbackSettingsKey(plain[0].ID, "test"); !errors.Is(err, ErrSettingsRollbackInvalidEntry) {
+		t.Errorf("rollback err = %v, want ErrSettingsRollbackInvalidEntry", err)
 	}
 
 	// Rollback of a masked key is refused (it would restore the old secret).

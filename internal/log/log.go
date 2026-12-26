@@ -288,6 +288,16 @@ func MaskSecret(secret string) string {
 }
 
 // Debug logs a debug-level message.
+// stringifyError keeps the structured log valid when a caller passes an
+// error value: encoding/json/v2 cannot marshal most error types (no exported
+// fields), and the text format would print a Go-syntax struct.
+func stringifyError(v any) any {
+	if err, ok := v.(error); ok {
+		return err.Error()
+	}
+	return v
+}
+
 func Debug(tag, msg string, kv ...any) {
 	if !shouldLog(LevelDebug) {
 		return
@@ -362,7 +372,7 @@ func output(l Level, tag, msg string, kv ...any) {
 			}
 			for i := 0; i < len(kv); i += 2 {
 				key := fmt.Sprint(kv[i])
-				entry[key] = kv[i+1]
+				entry[key] = stringifyError(kv[i+1])
 			}
 		}
 		b, err := json.Marshal(entry)
@@ -397,7 +407,7 @@ func output(l Level, tag, msg string, kv ...any) {
 			b.WriteString(" ")
 			b.WriteString(textField(kv[i]))
 			b.WriteString("=")
-			b.WriteString(textField(kv[i+1]))
+			b.WriteString(textField(stringifyError(kv[i+1])))
 		}
 	}
 

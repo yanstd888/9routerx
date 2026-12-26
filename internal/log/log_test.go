@@ -4,6 +4,8 @@ package log
 import (
 	"bytes"
 	"context"
+	json "encoding/json"
+	"errors"
 	"log"
 	"strings"
 	"testing"
@@ -25,6 +27,29 @@ func TestMaskSecret(t *testing.T) {
 		if got != tt.want {
 			t.Errorf("MaskSecret(%q) = %q, want %q", tt.input, got, tt.want)
 		}
+	}
+}
+
+// An error value in kv must not break the JSON stream: encoding/json/v2
+// cannot marshal most error types, so the logger stringifies them.
+func TestJSONLogOutputWithErrorValue(t *testing.T) {
+	SetJSONFormat(true)
+	defer SetJSONFormat(false)
+
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+
+	Error("test", "boom", "error", errors.New("database is closed"))
+
+	output := strings.TrimSpace(buf.String())
+	if !strings.Contains(output, `"error":"database is closed"`) {
+		t.Errorf("expected stringified error in output, got: %s", output)
+	}
+	// The stdlib logger prefixes its own timestamp; parse from the JSON object.
+	line := output[strings.IndexByte(output, '{'):]
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(line), &parsed); err != nil {
+		t.Errorf("log line is not valid JSON: %v (%s)", err, line)
 	}
 }
 
