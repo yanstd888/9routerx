@@ -147,6 +147,44 @@ func TestHandleAuthLoginTOTP_WrongCodeIsUnauthorized(t *testing.T) {
 	requireNoSession(t, rec)
 }
 
+func TestHandleAuthLoginTOTP_FiveWrongCodesLockout(t *testing.T) {
+	authTestEnv(t)
+	auth.ResetLoginLimiter()
+	secret, _, err := auth.GenerateTOTPSecret("dashboard-owner", "9RouterX")
+	if err != nil {
+		t.Fatalf("generate secret: %v", err)
+	}
+	enableTOTPForTest(t, secret, nil)
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	storePassword(t, repo, "s3cret-pass")
+	h := NewDashboardHandler(repo)
+
+	ip := auth.LoginClientIP(httptest.NewRequest(http.MethodPost, "/api/auth/login", nil))
+
+	// The prompt (right password, no code yet) must not consume an attempt.
+	rec := totpLoginRequest(t, h, "/api/auth/login", "s3cret-pass", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 prompt, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if left := auth.LoginAttemptsLeft(ip); left != 5 {
+		t.Fatalf("prompt consumed an attempt: %d left, want 5", left)
+	}
+
+	// One wrong code costs exactly one attempt: four are answered 401 and the
+	// fifth installs the lockout, matching the password path.
+	for i := 1; i <= 4; i++ {
+		rec := totpLoginRequest(t, h, "/api/auth/login/totp", "s3cret-pass", "000000")
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("wrong code %d: expected 401, got %d: %s", i, rec.Code, rec.Body.String())
+		}
+	}
+	rec = totpLoginRequest(t, h, "/api/auth/login/totp", "s3cret-pass", "000000")
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("fifth wrong code: expected 429, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestHandleAuthLoginTOTP_BackupCodeBurnsOnUse(t *testing.T) {
 	authTestEnv(t)
 	auth.ResetLoginLimiter()

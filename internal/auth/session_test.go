@@ -54,6 +54,22 @@ func TestVerifyRejectsExpired(t *testing.T) {
 	}
 }
 
+func TestDecodeClaimsRejectsMissingExp(t *testing.T) {
+	const secret = "test-secret"
+	// exp=0 is what a token minted without an expiry looks like. Verify already
+	// refuses it; decodeClaims (SessionClaimSet) must not hand out its claims.
+	token, err := signClaims(secret, SessionClaims{Authenticated: true, Iat: time.Now().Unix()})
+	if err != nil {
+		t.Fatalf("signClaims failed: %v", err)
+	}
+	if Verify(token, secret) {
+		t.Fatal("Verify must reject a token with no expiry")
+	}
+	if claims := decodeClaims(token, secret); claims != nil {
+		t.Fatalf("decodeClaims returned claims for a token with no expiry: %+v", claims)
+	}
+}
+
 func TestSessionValidReadsCookie(t *testing.T) {
 	t.Setenv("JWT_SECRET", "session-test-secret")
 	t.Setenv("DATA_DIR", t.TempDir())

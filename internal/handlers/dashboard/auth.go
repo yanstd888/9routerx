@@ -131,8 +131,12 @@ func (h *DashboardHandler) handleLogin(w http.ResponseWriter, r *http.Request, s
 		}
 		if secondFactorRequired {
 			// Password was right; the caller still needs to supply a code. No
-			// session, no success audit record, and no failed-attempt penalty.
-			cancelAttempt()
+			// session and no success audit record, but the reservation made
+			// before the password check must not count as a failure: clear the
+			// bucket so a prompt costs nothing. (Cancelling only this
+			// reservation would leave a lock installed by it, and the bucket's
+			// earlier failures, in place.)
+			auth.RecordLoginSuccess(ip)
 			noStore(w)
 			handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 				"success":      false,
@@ -142,8 +146,9 @@ func (h *DashboardHandler) handleLogin(w http.ResponseWriter, r *http.Request, s
 		}
 		if !proceed {
 			// A wrong TOTP or backup code counts like a bad credential: the
-			// per-client lockout also bounds online code guessing.
-			auth.RecordLoginFail(ip)
+			// per-client lockout also bounds online code guessing. The
+			// reservation made before the password check already counted this
+			// attempt, so it must not be recorded a second time.
 			if locked, retryAfter := auth.LoginLocked(ip); locked {
 				securitylog.Record(securitylog.Entry{
 					Type:      "login_locked",
