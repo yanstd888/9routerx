@@ -385,6 +385,7 @@ func (r *Repo) APIKeyIDsExist(ids []string) (map[string]bool, error) {
 	for i, id := range ids {
 		args[i] = id
 	}
+	//#nosec G202 -- only fixed "?" placeholders are concatenated; ids are bound args
 	query := `SELECT id FROM apiKeys WHERE id IN (?` + strings.Repeat(",?", len(ids)-1) + `)`
 	rows, err := r.db.QueryContext(context.Background(), query, args...)
 	if err != nil {

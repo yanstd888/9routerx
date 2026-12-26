@@ -193,11 +193,13 @@ func (r *Repo) GetProviderConnectionsByIDs(ids []string) (map[string]*models.Pro
 	if sealed {
 		columns += ", " + sealedColumns
 	}
+	//#nosec G202 -- only fixed "?" placeholders are concatenated; ids are bound args
 	query := `SELECT ` + columns + ` FROM providerConnections WHERE id IN (?` + strings.Repeat(",?", len(ids)-1) + `)`
 	rows, err := r.db.QueryContext(context.Background(), query, args...)
 	if err != nil && sealed && r.missingVaultColumns(context.Background()) {
 		sealed = false
 		columns = providerConnectionColumns
+		//#nosec G202 -- only fixed "?" placeholders are concatenated; ids are bound args
 		query = `SELECT ` + columns + ` FROM providerConnections WHERE id IN (?` + strings.Repeat(",?", len(ids)-1) + `)`
 		rows, err = r.db.QueryContext(context.Background(), query, args...)
 	}

@@ -108,6 +108,7 @@ func (r *Repo) GetTeamsByIDs(ids []string) (map[string]Team, error) {
 	for i, id := range ids {
 		args[i] = id
 	}
+	//#nosec G202 -- only fixed "?" placeholders are concatenated; ids are bound args
 	query := `SELECT ` + teamSelectCols + ` FROM teams WHERE id IN (?` + strings.Repeat(",?", len(ids)-1) + `)`
 	rows, err := r.db.Query( //nolint:noctx
 		query, args...,
@@ -311,6 +312,7 @@ func (r *Repo) billingTeamIDsForKeysChunk(keyIDs []string) (map[string]string, e
 	for i, id := range keyIDs {
 		args[i] = id
 	}
+	//#nosec G202 -- only fixed "?" placeholders are concatenated; ids are bound args
 	query := `SELECT id, COALESCE(billingTeamId, '') FROM apiKeys WHERE id IN (?` + strings.Repeat(",?", len(keyIDs)-1) + `)`
 	rows, err := r.db.Query( //nolint:noctx
 		query, args...,
