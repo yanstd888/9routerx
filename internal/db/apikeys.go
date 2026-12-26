@@ -373,6 +373,39 @@ func (r *Repo) GetApiKeyByID(id string) (*models.APIKey, error) {
 	return r.queryApiKey("FROM apiKeys WHERE id = ? LIMIT 1", id)
 }
 
+// APIKeyIDsExist batch-checks which of the given IDs exist in apiKeys, in a
+// single query. Returns a set of existing IDs — missing IDs are simply absent.
+// Eliminates the per-ID SELECT calls that dominated import time for large
+// bundles.
+func (r *Repo) APIKeyIDsExist(ids []string) (map[string]bool, error) {
+	if len(ids) == 0 {
+		return map[string]bool{}, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	query := `SELECT id FROM apiKeys WHERE id IN (?` + strings.Repeat(",?", len(ids)-1) + `)`
+	rows, err := r.db.QueryContext(context.Background(), query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("db: api key ids exist: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make(map[string]bool, len(ids))
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("db: scan api key id: %w", err)
+		}
+		out[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("db: iterate api key ids: %w", err)
+	}
+	return out, nil
+}
+
 // RotateApiKeySecret replaces a row's secret with a fresh argon2id verifier and
 // the mask recorded for it.
 //
