@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/yanstd888/9routerx/internal/vault"
 )
 
 // Concurrent logins for one account used to SELECT-then-INSERT: both saw "no
@@ -107,5 +109,36 @@ func TestMutateConnectionDataKeepsConcurrentFields(t *testing.T) {
 		if !strings.Contains(conn.Data, key) {
 			t.Fatalf("field %s lost: %s", key, conn.Data)
 		}
+	}
+}
+
+// Same guarantee with the connection vault enabled: sealing must cover the
+// payload as stored, otherwise the merged refresh token is replaced by a
+// redacted placeholder for a secret the incoming payload omitted.
+func TestUpsertProviderConnectionFullKeepsStoredRefreshTokenWithVault(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := NewRepo(database)
+	v, err := vault.New([]byte("01234567890123456789012345678901"))
+	if err != nil {
+		t.Fatalf("build vault: %v", err)
+	}
+	repo.SetVault(v)
+
+	if err := repo.UpsertProviderConnectionFull("conn-refresh-vault", "p", "oauth", "name", nil, `{"refreshToken":"refresh-one","accessToken":"old"}`); err != nil {
+		t.Fatalf("first upsert: %v", err)
+	}
+	if err := repo.UpsertProviderConnectionFull("conn-refresh-vault", "p", "oauth", "name", nil, `{"accessToken":"new"}`); err != nil {
+		t.Fatalf("second upsert: %v", err)
+	}
+	conn, err := repo.GetProviderConnectionByID("conn-refresh-vault")
+	if err != nil {
+		t.Fatalf("read connection: %v", err)
+	}
+	if !strings.Contains(conn.Data, `"refreshToken":"refresh-one"`) {
+		t.Fatalf("stored refresh token lost: %s", conn.Data)
+	}
+	if !strings.Contains(conn.Data, `"accessToken":"new"`) {
+		t.Fatalf("new access token not stored: %s", conn.Data)
 	}
 }

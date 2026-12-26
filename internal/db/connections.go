@@ -170,11 +170,18 @@ func (r *Repo) UpsertProviderConnectionFull(id, provider, authType, name string,
 	); err != nil {
 		return fmt.Errorf("upsert provider connection %s: %w", id, err)
 	}
-	sealed, err := r.sealConnectionDataOn(tx, id, dataJSON)
+	// Seal the payload as stored, not the input: the ON CONFLICT above keeps a
+	// stored refresh token the incoming payload omitted, and sealing the input
+	// would then redact that merged token away.
+	var merged string
+	if err := tx.QueryRowContext(ctx, `SELECT data FROM providerConnections WHERE id = ?`, id).Scan(&merged); err != nil {
+		return fmt.Errorf("upsert provider connection %s: read merged data: %w", id, err)
+	}
+	sealed, err := r.sealConnectionDataOn(tx, id, merged)
 	if err != nil {
 		return err
 	}
-	if sealed != dataJSON {
+	if sealed != merged {
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE providerConnections SET data = ? WHERE id = ?`, sealed, id,
 		); err != nil {

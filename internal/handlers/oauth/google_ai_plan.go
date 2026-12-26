@@ -238,6 +238,13 @@ func (h *OAuthHandler) HandleGoogleAiPlanExchange(w http.ResponseWriter, r *http
 		connID = "gaip-" + shortHash(tokens.RefreshToken)
 	}
 	connName := connectionDisplayName("google-ai-plan", body.Name, identity.email, "Google AI Ultra")
+	// Reauth is not a rename: keep a custom name when the request did not
+	// supply one. The upsert would otherwise overwrite it with the email.
+	if body.Name == "" && h.Repo != nil {
+		if existing, err := h.Repo.GetProviderConnectionByID(connID); err == nil && existing != nil && existing.Name != nil && *existing.Name != "" {
+			connName = *existing.Name
+		}
+	}
 
 	dataMap := map[string]any{
 		"apiKey":      verified.AccessToken,

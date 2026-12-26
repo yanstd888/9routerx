@@ -11,6 +11,13 @@
 - `internal/db/connections.go`: the shared retry bound is now `mutateAttempts` (used by the connection, KV and provider-limit mutations).
 - `internal/db/mutate_test.go`: regression tests for concurrent `MutateKV` writers keeping every entry, `ErrNoChange` leaving the row untouched, concurrent `MutateProviderLimits` edits keeping both fields, missing-node `ErrNoSuchProviderNode`, and concurrent `MutateSettingsRaw` writers keeping every key.
 
+- `internal/db/connections.go`: the upsert seals the payload as stored (read back inside the transaction) instead of sealing the incoming payload, so a stored refresh token preserved by the `ON CONFLICT` merge is not redacted away; regression test with an attached vault in `connections_upsert_test.go`.
+- `internal/db/vault.go`: nested secret sealing in `SetConnectionData` writes through the transaction (`setConnectionSealed`) rather than a separate repo connection.
+- `internal/handlers/dashboard/connections.go`: an explicit `proxyPoolId` inside the `data` object is no longer overwritten by the stored binding, and an opaque (non-object) replacement payload takes the direct replacement path instead of failing JSON merge with a 500.
+- `internal/handlers/dashboard/usage_credentials.go`: when persisting rotated tokens fails, the in-memory snapshot still receives the new token values, because the exchange already spent the old refresh token.
+- `internal/handlers/oauth/{devin_desktop,google_ai_plan}.go`: reauth without an explicit name keeps the existing custom connection name instead of resetting it to the provider default/email.
+- `internal/db/repos_test.go`: test database lives under `t.TempDir()` so its WAL/shm and migration files are removed with the test directory.
+
 ## Verification
 
 - `gofmt -l` on all touched Go files → empty.

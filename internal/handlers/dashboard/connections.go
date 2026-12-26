@@ -550,7 +550,7 @@ func mergeConnectionPayload(dataStr string, hasProxyPoolField bool) func(map[str
 		if err := json.Unmarshal([]byte(dataStr), &next); err != nil {
 			return fmt.Errorf("decode connection data: %w", err)
 		}
-		if !hasProxyPoolField {
+		if _, inData := next["proxyPoolId"]; !hasProxyPoolField && !inData {
 			if prevPool, _ := fields["proxyPoolId"].(string); strings.TrimSpace(prevPool) != "" {
 				next["proxyPoolId"] = prevPool
 				if prevPSD, ok := fields["providerSpecificData"].(map[string]any); ok {
@@ -740,7 +740,16 @@ func (h *DashboardHandler) HandleCreateConnection(w http.ResponseWriter, r *http
 			// The merge runs against the row as stored inside one transaction:
 			// the pool binding read from a snapshot taken earlier could
 			// otherwise carry a stale payload over a concurrent token refresh.
-			if err := h.Repo.MutateConnectionData(existing.ID, mergeConnectionPayload(dataStr, hasProxyPoolField)); err != nil {
+			if rawData != "" {
+				connName := ""
+				if existing.Name != nil {
+					connName = *existing.Name
+				}
+				err = h.Repo.ReplaceProviderConnectionPayload(existing.ID, connName, rawData)
+			} else {
+				err = h.Repo.MutateConnectionData(existing.ID, mergeConnectionPayload(dataStr, hasProxyPoolField))
+			}
+			if err != nil {
 				handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
@@ -784,7 +793,16 @@ func (h *DashboardHandler) HandleCreateConnection(w http.ResponseWriter, r *http
 				handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
-			if err := h.Repo.MutateConnectionData(dup.ID, mergeConnectionPayload(dataStr, hasProxyPoolField)); err != nil {
+			if rawData != "" {
+				connName := ""
+				if dup.Name != nil {
+					connName = *dup.Name
+				}
+				err = h.Repo.ReplaceProviderConnectionPayload(dup.ID, connName, rawData)
+			} else {
+				err = h.Repo.MutateConnectionData(dup.ID, mergeConnectionPayload(dataStr, hasProxyPoolField))
+			}
+			if err != nil {
 				handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 				return
 			}

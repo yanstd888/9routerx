@@ -271,35 +271,46 @@ func (h *DashboardHandler) refreshUsageCredentials(ctx context.Context, conn *mo
 // refresher and could drop the other writer's rotated refresh token.
 func (h *DashboardHandler) persistUsageTokens(conn *models.ProviderConnection, snapshot map[string]any, result *oauth.TokenResult) {
 	var merged map[string]any
-	_ = h.Repo.MutateConnectionData(conn.ID, func(fields map[string]any) error {
-		// Kiro writes its OAuth token into both fields on login (HandleKiroAPIKey,
-		// HandleKiroImport), so apiKey mirrors accessToken there. Rotating only
-		// accessToken would leave the stale copy in place for every reader that takes
-		// apiKey. An api_key connection whose key differs from the OAuth token keeps
-		// its own key — that one is not ours to overwrite.
-		stored, _ := fields["accessToken"].(string)
-		oauth.SyncMirroredAPIKey(fields, conn.Provider, stored, result.AccessToken)
-		if result.APIKey != "" {
-			fields["apiKey"] = result.APIKey
-		}
-		if result.AccessToken != "" {
-			fields["accessToken"] = result.AccessToken
-		}
-		if result.RefreshToken != "" {
-			fields["refreshToken"] = result.RefreshToken
-		}
-		if result.ExpiresIn > 0 {
-			fields["expiresIn"] = result.ExpiresIn
-			fields["expiresAt"] = time.Now().Add(time.Duration(result.ExpiresIn) * time.Second).UTC().Format(time.RFC3339)
-		}
-		if result.ProjectID != "" {
-			fields["projectId"] = result.ProjectID
-		}
-		oauth.MergeProviderSpecificData(fields, result.ProviderSpecificData)
+	err := h.Repo.MutateConnectionData(conn.ID, func(fields map[string]any) error {
+		applyUsageTokenResult(fields, conn.Provider, result)
 		merged = fields
 		return nil
 	})
+	// The exchange already spent the old refresh token, so the caller must read
+	// quota with the new access token even when the row could not be updated.
+	if err != nil {
+		applyUsageTokenResult(snapshot, conn.Provider, result)
+		return
+	}
 	for key, value := range merged {
 		snapshot[key] = value
 	}
+}
+
+// applyUsageTokenResult folds one refresh result into a connection payload.
+func applyUsageTokenResult(fields map[string]any, provider string, result *oauth.TokenResult) {
+	// Kiro writes its OAuth token into both fields on login (HandleKiroAPIKey,
+	// HandleKiroImport), so apiKey mirrors accessToken there. Rotating only
+	// accessToken would leave the stale copy in place for every reader that takes
+	// apiKey. An api_key connection whose key differs from the OAuth token keeps
+	// its own key — that one is not ours to overwrite.
+	stored, _ := fields["accessToken"].(string)
+	oauth.SyncMirroredAPIKey(fields, provider, stored, result.AccessToken)
+	if result.APIKey != "" {
+		fields["apiKey"] = result.APIKey
+	}
+	if result.AccessToken != "" {
+		fields["accessToken"] = result.AccessToken
+	}
+	if result.RefreshToken != "" {
+		fields["refreshToken"] = result.RefreshToken
+	}
+	if result.ExpiresIn > 0 {
+		fields["expiresIn"] = result.ExpiresIn
+		fields["expiresAt"] = time.Now().Add(time.Duration(result.ExpiresIn) * time.Second).UTC().Format(time.RFC3339)
+	}
+	if result.ProjectID != "" {
+		fields["projectId"] = result.ProjectID
+	}
+	oauth.MergeProviderSpecificData(fields, result.ProviderSpecificData)
 }

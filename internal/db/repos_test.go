@@ -3,28 +3,24 @@ package db
 
 import (
 	"database/sql"
-	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/yanstd888/9routerx/internal/handlerutil"
 )
 
 func setupTestDB(t testing.TB) (*sql.DB, func()) {
-	tmpFile, err := os.CreateTemp("", "test_repos_*.sqlite")
-	if err != nil {
-		t.Fatalf("failed to create temp file: %v", err)
-	}
-	tmpFile.Close()
+	// t.TempDir keeps the database, its WAL files and any migration snapshot
+	// inside one test-owned directory that the test harness removes.
+	dbPath := filepath.Join(t.TempDir(), "test_repos.sqlite")
 
-	db, err := OpenDatabase(tmpFile.Name())
+	db, err := OpenDatabase(dbPath)
 	if err != nil {
-		os.Remove(tmpFile.Name())
 		t.Fatalf("OpenDatabase failed: %v", err)
 	}
 
 	cleanup := func() {
 		db.Close()
-		os.Remove(tmpFile.Name())
 	}
 
 	// Create tables according to the actual schema

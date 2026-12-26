@@ -368,7 +368,7 @@ func (r *Repo) sealConnectionDataOn(t sealTarget, id, data string) (string, erro
 			if err != nil {
 				return data, fmt.Errorf("seal connection %s/nested: %w", id, err)
 			}
-			if err = r.SetConnectionSealed(id, SlotSecret, wrapped, ciphertext); err != nil {
+			if err = setConnectionSealed(t, id, SlotSecret, wrapped, ciphertext); err != nil {
 				return data, err
 			}
 			sealedAny = true
