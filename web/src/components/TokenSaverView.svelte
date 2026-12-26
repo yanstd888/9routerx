@@ -776,7 +776,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
       if (data) {
         rtkEnabled = data.rtkEnabled !== false
         if (data.rtkMode === 'simple' || data.rtkMode === 'advance') rtkMode = data.rtkMode
-        if (data.rtkIntensity === 'minimal' || data.rtkIntensity === 'standard' || data.rtkIntensity === 'aggressive') rtkIntensity = data.rtkIntensity
+        if (data.rtkIntensity === 'minimal' || data.rtkIntensity === 'standard' || data.rtkIntensity === 'aggressive' || data.rtkIntensity === 'extreme') rtkIntensity = data.rtkIntensity
         if (typeof data.rtkMaxLines === 'number' && data.rtkMaxLines > 0) rtkMaxLines = data.rtkMaxLines
         if (typeof data.rtkMaxChars === 'number' && data.rtkMaxChars > 0) rtkMaxChars = data.rtkMaxChars
         if (typeof data.rtkDeduplicate === 'boolean') rtkDeduplicate = data.rtkDeduplicate
