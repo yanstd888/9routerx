@@ -157,7 +157,7 @@ var ProviderModels = map[string][]string{
 	},
 	"aimlapi":             {"openai/gpt-5.4-mini", "openai/gpt-5.4-nano", "openai/gpt-5.6-sol", "anthropic/claude-sonnet-4.6", "anthropic/claude-haiku-5.5", "google/gemini-3.8-flash", "google/gemini-3.1-pro-preview", "deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-pro", "alibaba/qwen3.8-max", "alibaba/qwen3.8-flash"},
 	"subq":                {"subq-savant-1.4", "subq-savant-latest"},
-	"martllm":             {"anthropic/claude-sonnet-5.5", "anthropic/claude-haiku-5.5", "anthropic/claude-opus-5.5", "google/gemini-3.8-flash", "google/gemini-3.1-flash-lite", "deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-pro", "z-ai/glm-5.3", "moonshotai/kimi-k3", "qwen/qwen3.8-omni-flash", "minimax/minimax-m3-1-flash"},
+	"martllm":             {"google/gemini-3.8-flash", "google/gemini-3.1-flash-lite", "deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-pro", "z-ai/glm-5.3", "moonshotai/kimi-k3", "qwen/qwen3.8-omni-flash", "minimax/minimax-m3-1-flash"},
 	"freepi":              {"particle", "deepseek-v4.1-flash", "glm-5.3-flash", "deepseek-v4-flash", "deepseek-v4-pro", "deepseek-v4.1-flash-1017-ultrafast", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon", "gpt-6.2-astra", "gpt-oss-20b", "hy4-flash", "kimi-k3.1-pro", "ling-3.0-flash", "ling-3.1-flash", "mimo-v2.6-flash", "qwen3.5-35b-darkbloom", "qwen3.6-plus-uncensored", "qwen3.7-flash", "solar-mini-4", "solar-pro-4", "abliterated-large-flash", "abliterated-large-v2", "gemma-4-uncensored", "glm-4.7-flash-heretic", "uncensored-1.2", "deepseek-v4.1-flash-abliterated", "inkling-2-mini", "ultra-ultra-fast-credits"},
 	"cheapllm":            {"deepseek-v4.1-flash-1017"},
 	"powertokens":         {"glm-4.7-flash"},
