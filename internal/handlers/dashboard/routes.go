@@ -145,6 +145,7 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Post("/combos", h.HandleCreateCombo)
 		r.Post("/combos/auto-free", h.HandleAutoFreeCombo)
 		r.Post("/combos/auto-family", h.HandleAutoFamilyCombos)
+		r.Post("/combos/auto-intelligence", h.HandleAutoIntelligenceCombo)
 		r.Get("/combos/presets", h.HandleGetComboPresets)
 		r.Post("/combos/presets", h.HandleCreateComboPresets)
 		r.Put("/combos/{id}", h.HandleUpdateCombo)
@@ -262,6 +263,7 @@ func RegisterRoutes(r chi.Router, h *DashboardHandler) {
 		r.Post("/jailbreak/presets/upload", h.HandleUploadJailbreakPreset)
 
 		// Models
+		r.Get("/models/available", h.HandleAvailableModels)
 		r.Get("/models/custom", h.HandleGetCustomModels)
 		r.Get("/models/caps", h.HandleGetModelCaps)
 		r.Post("/models/custom", h.HandleSaveCustomModel)

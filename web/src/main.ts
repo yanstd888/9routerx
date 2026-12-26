@@ -8,7 +8,13 @@ import { mount } from 'svelte'
 import App from './App.svelte'
 import './index.css'
 import { registerServiceWorker } from './lib/pwa'
+import { installChunkPreloadRecovery } from './lib/chunkLoad'
 
+// Before anything can request a lazy chunk: a tab left open across a deploy
+// holds chunk names the new binary no longer embeds, and Vite reports that as
+// `vite:preloadError`. Reloading once per tab turns that into a working page
+// instead of a half-rendered or spinner-only dashboard.
+installChunkPreloadRecovery()
 registerServiceWorker()
 const app = mount(App, {
   target: document.getElementById('app')!,

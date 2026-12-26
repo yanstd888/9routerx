@@ -2,12 +2,13 @@
 <script lang="ts">
   import { t } from '../../lib/i18n.svelte'
   import { notifications } from '../../lib/notifications'
-  import { Database, Download, Gift, Play, Plus, Search, Server } from 'lucide-svelte'
+  import { Boxes, Database, Download, Gift, KeyRound, Play, Plus, RefreshCw, Search, Server, Timer } from 'lucide-svelte'
   import { api, type ProviderConnection, type ProviderNode } from '../../api/client'
   import Button from '../../lib/ui/Button.svelte'
   import { PROVIDER_CATALOG, isChatProvider } from '../../lib/providers'
+  import { stickyLimitOf } from '../../lib/providerStrategy'
   import ProviderCard from './ProviderCard.svelte'
-  import { getProviderStats, groupProviderConnections, matchesFilter, matchesSearch, providerAuthTypes } from './types'
+  import { getProviderGlyph, getProviderStats, groupProviderConnections, matchesFilter, matchesSearch, providerAuthTypes } from './types'
 
   interface Props {
     connections: ProviderConnection[]
@@ -34,6 +35,157 @@
 
   let searchQuery = $state('')
   let statusFilter = $state<'all' | 'connected' | 'error' | 'disabled' | 'not_connected'>('all')
+
+  // Live summary of what the gateway can route right now: available models
+  // come from the dashboard-scoped connection catalog (GET /api/models/available),
+  // connections from the props.
+  let availableModels = $state<number | null>(null)
+  let loadingModels = $state(true)
+
+  $effect(() => {
+    // Re-read when the connection count changes so adding or removing a
+    // connection refreshes the summary without polling. A 10s data refresh
+    // that returns the same count does not retrigger this.
+    void connections.length
+    let cancelled = false
+    loadingModels = true
+    api
+      .getAvailableModels()
+      .then((res) => {
+        if (cancelled) return
+        availableModels = typeof res?.count === 'number' ? res.count : null
+      })
+      .catch(() => {
+        if (!cancelled) availableModels = null
+      })
+      .finally(() => {
+        if (!cancelled) loadingModels = false
+      })
+    return () => {
+      cancelled = true
+    }
+  })
+
+  const activeConnections = $derived(connections.filter((c) => c.isActive === 1))
+  const activeProviderCount = $derived(new Set(activeConnections.map((c) => c.provider)).size)
+  const authBreakdown = $derived.by(() => {
+    const counts = { apiKey: 0, oauth: 0, other: 0 }
+    for (const c of activeConnections) {
+      const kind = (c.authType || '').toLowerCase()
+      if (kind === 'apikey' || kind === 'api_key') counts.apiKey++
+      else if (kind === 'oauth' || kind === 'oauth2') counts.oauth++
+      else counts.other++
+    }
+    return counts
+  })
+
+  // Active connection-rotation policy (global). Read once per data load: no
+  // polling and no per-frame work — the value only changes when settings do.
+  let rotation = $state<{ strategy: string; limit: number } | null>(null)
+  $effect(() => {
+    let cancelled = false
+    api
+      .getSettings()
+      .then((s) => {
+        if (cancelled) return
+        rotation = {
+          strategy: s?.fallbackStrategy || 'round-robin',
+          limit: stickyLimitOf(undefined, s?.stickyRoundRobinLimit),
+        }
+      })
+      .catch(() => {
+        if (!cancelled) rotation = null
+      })
+    return () => {
+      cancelled = true
+    }
+  })
+
+  const ROTATION_LABELS: Record<string, string> = {
+    'round-robin': 'Round robin',
+    'fill-first': 'Fill first (priority)',
+    sticky: 'Sticky',
+    'sticky-round-robin': 'Sticky round robin',
+    random: 'Random',
+  }
+
+  // A connection is held back while any of its lock stamps is in the future.
+  // The same stamps the detail page reads (rateLimitedUntil, oauthLockedUntil,
+  // modelLock_*) are checked across the wire row, its `data` JSON and its
+  // provider-specific data, so a lock stored in any of the three is visible.
+  interface ActiveLock {
+    until: number
+    reasons: Set<string>
+  }
+  function activeLock(conn: ProviderConnection, at: number): ActiveLock | null {
+    let parsed: Record<string, unknown> = {}
+    if (typeof conn.data === 'string' && conn.data) {
+      try {
+        const value: unknown = JSON.parse(conn.data)
+        if (value && typeof value === 'object') parsed = value as Record<string, unknown>
+      } catch {
+        // `data` is best-effort JSON; a bad blob simply carries no lock field.
+      }
+    }
+    const specific = (conn.providerSpecificData && typeof conn.providerSpecificData === 'object'
+      ? conn.providerSpecificData
+      : {}) as Record<string, unknown>
+    const props = { ...parsed, ...specific, ...(conn as unknown as Record<string, unknown>) }
+    let until = 0
+    const reasons = new Set<string>()
+    const consider = (value: unknown, reason: string) => {
+      if (typeof value !== 'string') return
+      const ms = new Date(value).getTime()
+      if (!Number.isFinite(ms) || ms <= at) return
+      reasons.add(reason)
+      if (ms > until) until = ms
+    }
+    consider(props.rateLimitedUntil, t('rate limit'))
+    consider(props.oauthLockedUntil, t('oauth lock'))
+    for (const [key, value] of Object.entries(props)) {
+      if (key.startsWith('modelLock_')) consider(value, t('model lock'))
+    }
+    return until > 0 ? { until, reasons } : null
+  }
+
+  function timeLeft(ms: number): string {
+    const seconds = Math.max(0, Math.floor(ms / 1000))
+    if (seconds < 60) return `${seconds}s`
+    if (seconds < 3600) return `${Math.floor(seconds / 60)}m`
+    return `${Math.floor(seconds / 3600)}h`
+  }
+
+  const cooldown = $derived.by(() => {
+    const at = Date.now()
+    const byProvider = new Map<string, { provider: string; count: number; until: number; reasons: Set<string> }>()
+    let connectionCount = 0
+    for (const conn of connections) {
+      const lock = activeLock(conn, at)
+      if (!lock) continue
+      connectionCount++
+      const row = byProvider.get(conn.provider) ?? {
+        provider: conn.provider,
+        count: 0,
+        until: 0,
+        reasons: new Set<string>(),
+      }
+      row.count++
+      if (lock.until > row.until) row.until = lock.until
+      for (const reason of lock.reasons) row.reasons.add(reason)
+      byProvider.set(conn.provider, row)
+    }
+    const providers = [...byProvider.values()]
+      .sort((a, b) => a.until - b.until)
+      .map((row) => ({
+        provider: row.provider,
+        name: getProviderGlyph(row.provider).name,
+        count: row.count,
+        label: timeLeft(row.until - at),
+        title: `${[...row.reasons].join(', ')} · ${new Date(row.until).toLocaleString()}`,
+      }))
+    return { connectionCount, providers }
+  })
+
   let showAllApikey = $state(false)
   let showAllFree = $state(false)
   let showAllOauth = $state(false)
@@ -185,6 +337,63 @@
       <option value="disabled">{t('Disabled')}</option>
       <option value="not_connected">{t('Not Connected')}</option>
     </select>
+  </div>
+
+  <!-- Live routing summary: available models, active connections, providers -->
+  <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+    <div class="flex items-center gap-3 rounded-[14px] border border-border bg-surface p-4">
+      <Boxes class="h-5 w-5 shrink-0 text-brand-500" />
+      <div class="min-w-0">
+        <div class="text-xl font-semibold text-text-main">{loadingModels ? '…' : (availableModels ?? '—')}</div>
+        <div class="text-xs text-text-muted">{t('Available models')}</div>
+      </div>
+    </div>
+    <div class="flex items-center gap-3 rounded-[14px] border border-border bg-surface p-4">
+      <KeyRound class="h-5 w-5 shrink-0 text-brand-500" />
+      <div class="min-w-0">
+        <div class="text-xl font-semibold text-text-main">{activeConnections.length} <span class="text-sm font-normal text-text-muted">/ {connections.length}</span></div>
+        <div class="text-xs text-text-muted">{t('Active connections')} · {authBreakdown.apiKey} {t('API key')} · {authBreakdown.oauth} OAuth{authBreakdown.other > 0 ? ` · ${authBreakdown.other} ${t('other')}` : ''}</div>
+      </div>
+    </div>
+    <div class="flex items-center gap-3 rounded-[14px] border border-border bg-surface p-4">
+      <Server class="h-5 w-5 shrink-0 text-brand-500" />
+      <div class="min-w-0">
+        <div class="text-xl font-semibold text-text-main">{activeProviderCount}</div>
+        <div class="text-xs text-text-muted">{t('Connected providers')}</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Connection rotation + cooldown: which lanes the gateway is holding back. -->
+  <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+    <div class="flex items-start gap-3 rounded-[14px] border border-border bg-surface p-4">
+      <RefreshCw class="h-5 w-5 shrink-0 text-brand-500" />
+      <div class="min-w-0">
+        <div class="text-sm font-semibold text-text-main">{t('Connection rotation')}</div>
+        <div class="text-xs text-text-muted">
+          {rotation ? t(ROTATION_LABELS[rotation.strategy] ?? rotation.strategy) : '…'} · {t('Sticky limit')} {rotation ? rotation.limit : '—'}
+        </div>
+      </div>
+    </div>
+    <div class="flex items-start gap-3 rounded-[14px] border border-border bg-surface p-4">
+      <Timer class="h-5 w-5 shrink-0 text-brand-500" />
+      <div class="min-w-0">
+        <div class="text-sm font-semibold text-text-main">{t('Cooldown')}</div>
+        {#if cooldown.providers.length === 0}
+          <div class="text-xs text-text-muted">{t('No active locks')}</div>
+        {:else}
+          <div class="text-xs text-text-muted">{cooldown.connectionCount} {t('connections cooling down')} · {cooldown.providers.length} {t('providers')}</div>
+          <div class="mt-1.5 flex flex-wrap gap-1">
+            {#each cooldown.providers as p (p.provider)}
+              <span
+                class="rounded-full border border-border bg-surface-2 px-2 py-0.5 text-[10px] text-text-muted"
+                title={p.title}
+              >{p.name} · {p.label}</span>
+            {/each}
+          </div>
+        {/if}
+      </div>
+    </div>
   </div>
 
   <!-- 1. Custom Providers -->

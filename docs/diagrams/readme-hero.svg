@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 420" width="1600" height="420" role="img" aria-labelledby="hero-title hero-desc">
   <title id="hero-title">9RouterX - self-hosted LLM gateway and token saver in one Go binary</title>
-  <desc id="hero-desc">9RouterX runs as a single Go binary on port 20128 for OpenAI- and Anthropic-compatible AI coding clients, routing <!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> total providers (<!-- GEN:PROVIDERCOUNT apikey -->324<!-- /GEN --> API-key, <!-- GEN:PROVIDERCOUNT oauth -->41<!-- /GEN --> OAuth, <!-- GEN:PROVIDERCOUNT freeAll -->37<!-- /GEN --> free, <!-- GEN:PROVIDERCOUNT webCookie -->13<!-- /GEN --> web-cookie), <!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> free models across <!-- GEN:PROVIDERCOUNT freeProviders -->37<!-- /GEN --> providers, <!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> keyless models, <!-- GEN:PROVIDERCOUNT comboStrategies -->16<!-- /GEN --> combo strategies, token saver compression of up to 40% on tool-heavy workloads, and <!-- GEN:PROVIDERCOUNT mcpTools -->14<!-- /GEN --> MCP server tools.</desc>
+  <desc id="hero-desc">9RouterX runs as a single Go binary on port 20128 for OpenAI- and Anthropic-compatible AI coding clients, routing <!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> total providers (<!-- GEN:PROVIDERCOUNT apikey -->323<!-- /GEN --> API-key, <!-- GEN:PROVIDERCOUNT oauth -->41<!-- /GEN --> OAuth, <!-- GEN:PROVIDERCOUNT freeAll -->37<!-- /GEN --> free, <!-- GEN:PROVIDERCOUNT webCookie -->14<!-- /GEN --> web-cookie), <!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> free models across <!-- GEN:PROVIDERCOUNT freeProviders -->37<!-- /GEN --> providers, <!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> keyless models, <!-- GEN:PROVIDERCOUNT comboStrategies -->17<!-- /GEN --> combo strategies, token saver compression of up to 40% on tool-heavy workloads, and <!-- GEN:PROVIDERCOUNT mcpTools -->14<!-- /GEN --> MCP server tools.</desc>
   <defs>
     <pattern id="grid-9x" width="32" height="32" patternUnits="userSpaceOnUse">
       <path d="M 32 0 L 0 0 0 32" fill="none" stroke="rgb(236,238,242)" stroke-opacity="0.035" stroke-width="1" />
@@ -56,7 +56,7 @@
       <path d="M 244 26 L 256 33 L 256 47 L 244 54 L 232 47 L 232 33 Z M 232 33 L 244 40 L 256 33 M 244 40 L 244 54" fill="none" stroke="#3b82f6" stroke-width="1.75" stroke-linejoin="round" />
       <text x="24" y="68" fill="#3b82f6" font-size="42" font-weight="800" class="font-sans"><!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --></text>
       <text x="24" y="102" fill="rgb(236,238,242)" fill-opacity="0.7" font-size="15" font-weight="500" class="font-sans">providers total</text>
-      <text x="24" y="126" fill="rgb(236,238,242)" fill-opacity="0.5" font-size="11.5" class="font-mono"><!-- GEN:PROVIDERCOUNT apikey -->324<!-- /GEN --> key | <!-- GEN:PROVIDERCOUNT oauth -->41<!-- /GEN --> OAuth | <!-- GEN:PROVIDERCOUNT freeAll -->37<!-- /GEN --> free</text>
+      <text x="24" y="126" fill="rgb(236,238,242)" fill-opacity="0.5" font-size="11.5" class="font-mono"><!-- GEN:PROVIDERCOUNT apikey -->323<!-- /GEN --> key | <!-- GEN:PROVIDERCOUNT oauth -->41<!-- /GEN --> OAuth | <!-- GEN:PROVIDERCOUNT freeAll -->37<!-- /GEN --> free</text>
     </g>
 
     
@@ -84,7 +84,7 @@
       <rect width="276" height="152" rx="16" fill="rgb(18,19,22)" fill-opacity="0.62" stroke="rgb(236,238,242)" stroke-opacity="0.1" stroke-width="1" />
       <rect x="1" y="1" width="274" height="150" rx="15" fill="none" stroke="rgb(255,255,255)" stroke-opacity="0.04" stroke-width="1" />
       <path d="M 246 25 L 234 41 L 244 41 L 241 54 L 255 37 L 245 37 Z" fill="none" stroke="#e0a447" stroke-width="1.75" stroke-linejoin="round" />
-      <text x="24" y="68" fill="#3b82f6" font-size="42" font-weight="800" class="font-sans"><!-- GEN:PROVIDERCOUNT comboStrategies -->16<!-- /GEN --></text>
+      <text x="24" y="68" fill="#3b82f6" font-size="42" font-weight="800" class="font-sans"><!-- GEN:PROVIDERCOUNT comboStrategies -->17<!-- /GEN --></text>
       <text x="24" y="102" fill="rgb(236,238,242)" fill-opacity="0.7" font-size="15" font-weight="500" class="font-sans">combo strategies</text>
       <text x="24" y="126" fill="rgb(236,238,242)" fill-opacity="0.5" font-size="11.5" class="font-mono">auto, fallback, fusion, smart</text>
     </g>

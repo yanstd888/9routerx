@@ -104,7 +104,7 @@ Cline, Cursor and Roo Code take the same base URL (`http://127.0.0.1:20128/v1`) 
 
 | Capability | What it does | Guide |
 | :--- | :--- | :--- |
-| Combo routing and failover | Ordered model chains with <!-- GEN:PROVIDERCOUNT comboStrategies -->16<!-- /GEN --> strategy options (fallback, round-robin, sticky TTL, fusion, quota-aware and more), health probes and a circuit breaker | [Combos](https://9routerx.yanstd.dev/combos.html), [Failover](https://9routerx.yanstd.dev/failover-rate-limits.html) |
+| Combo routing and failover | Ordered model chains with <!-- GEN:PROVIDERCOUNT comboStrategies -->17<!-- /GEN --> strategy options (fallback, round-robin, sticky TTL, fusion, quota-aware and more), health probes and a circuit breaker | [Combos](https://9routerx.yanstd.dev/combos.html), [Failover](https://9routerx.yanstd.dev/failover-rate-limits.html) |
 | Token Saver | RTK tool-output compression, 50+ per-tool filters, GCF headroom, context squeezing and output-style directives | [Token Saver](https://9routerx.yanstd.dev/token-saver.html) |
 | Reversible compaction | Parks oversized payloads under a `[9rx-ref:<id>]` marker the model can recall with `get_original_context` | [Reversible Compaction](https://9routerx.yanstd.dev/reversible-compaction.html) |
 | Per-key governance | Daily USD cutoffs checked at request start, rate limits, CIDR allowlists, per-key system prompts, plan templates | [Governance](https://9routerx.yanstd.dev/governance.html), [Plans](https://9routerx.yanstd.dev/advanced-features.html) |
@@ -119,10 +119,10 @@ Cost and account-protection controls ship **off by default** and change nothing 
 
 The <!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> built-in entries fall into these catalog categories (four credential groups plus one sponsored placement). These are catalog groupings, not authentication-flow counts: follow each provider's own credential form.
 
-- **<!-- GEN:PROVIDERCOUNT apikey -->324<!-- /GEN --> API-key entries:** OpenAI, Anthropic, Gemini, DeepSeek, Groq and other API services.
+- **<!-- GEN:PROVIDERCOUNT apikey -->323<!-- /GEN --> API-key entries:** OpenAI, Anthropic, Gemini, DeepSeek, Groq and other API services.
 - **<!-- GEN:PROVIDERCOUNT oauth -->41<!-- /GEN --> OAuth-category entries:** browser, device-code, token-import and some API-key forms (for example `muse`), so this is not a count of one-click logins.
 - **<!-- GEN:PROVIDERCOUNT freeAll -->37<!-- /GEN --> free-category entries:** <!-- GEN:PROVIDERCOUNT freeTier -->22<!-- /GEN --> `CategoryFreeTier` plus <!-- GEN:PROVIDERCOUNT free -->15<!-- /GEN --> `CategoryFree`. Quotas belong to the upstream service and can change.
-- **<!-- GEN:PROVIDERCOUNT webCookie -->13<!-- /GEN --> web-cookie entries:** browser-session lanes that stay off until enabled; see [Security and Privacy](#security-and-privacy).
+- **<!-- GEN:PROVIDERCOUNT webCookie -->14<!-- /GEN --> web-cookie entries:** browser-session lanes that stay off until enabled; see [Security and Privacy](#security-and-privacy).
 - **<!-- GEN:PROVIDERCOUNT sponsorship -->1<!-- /GEN --> sponsored placement:** a marked paid slot, never counted as a free-tier or OAuth lane.
 
 Any OpenAI- or Anthropic-compatible server (vLLM, Ollama, llama.cpp, LM Studio, LiteLLM or a private gateway) can be added under **Providers → Add Custom**, with custom headers and per-connection proxy pools. The Providers page also hosts marked sponsored placements; they are never counted as free-tier or OAuth lanes (contact [@yanstd888 on Telegram](https://t.me/yanstd888)). Credential forms per provider: [Providers](https://9routerx.yanstd.dev/providers.html).

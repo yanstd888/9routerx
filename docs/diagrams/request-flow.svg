@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 430" width="1600" height="430" role="img" aria-labelledby="rf-title rf-desc">
   <title id="rf-title">9RouterX Request Flow and 3-Tier Cascade</title>
-  <desc id="rf-desc">Left-to-right request flow from AI coding clients into the 9RouterX single binary on port 20128 through Governance, Token Saver Suite, Semantic cache, and Combo Router (<!-- GEN:PROVIDERCOUNT comboStrategies -->16<!-- /GEN --> strategies), cascading across Subscription, Cheap API, and Free tier (<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> models) with auto fallback on 429, 402, 403, and 502.</desc>
+  <desc id="rf-desc">Left-to-right request flow from AI coding clients into the 9RouterX single binary on port 20128 through Governance, Token Saver Suite, Semantic cache, and Combo Router (<!-- GEN:PROVIDERCOUNT comboStrategies -->17<!-- /GEN --> strategies), cascading across Subscription, Cheap API, and Free tier (<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> models) with auto fallback on 429, 402, 403, and 502.</desc>
   <defs>
     <pattern id="grid-rf" width="32" height="32" patternUnits="userSpaceOnUse">
       <path d="M 32 0 L 0 0 0 32" fill="none" stroke="rgb(236,238,242)" stroke-opacity="0.035" stroke-width="1" />
@@ -145,7 +145,7 @@
       <animate attributeName="opacity" values="0.2;1;0.2" dur="4s" begin="3s" repeatCount="indefinite" />
     </circle>
     <text x="42" y="314" fill="#3b82f6" font-size="14" font-weight="700" class="font-sans">4. Combo Router &amp; Resilience</text>
-    <text x="42" y="332" fill="rgb(236,238,242)" fill-opacity="0.6" font-size="11.5" class="font-mono"><!-- GEN:PROVIDERCOUNT comboStrategies -->16<!-- /GEN --> strategies across <!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> providers</text>
+    <text x="42" y="332" fill="rgb(236,238,242)" fill-opacity="0.6" font-size="11.5" class="font-mono"><!-- GEN:PROVIDERCOUNT comboStrategies -->17<!-- /GEN --> strategies across <!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> providers</text>
   </g>
 
   
@@ -181,7 +181,7 @@
     </rect>
     <circle cx="44" cy="106" r="5" fill="#3b82f6" />
     <text x="58" y="111" fill="#eceef2" font-size="15.5" font-weight="700" class="font-sans">Subscription (OAuth / cookie)</text>
-    <text x="58" y="133" fill="rgb(236,238,242)" fill-opacity="0.65" font-size="12.5" class="font-mono"><!-- GEN:PROVIDERCOUNT oauth -->41<!-- /GEN --> OAuth | <!-- GEN:PROVIDERCOUNT webCookie -->13<!-- /GEN --> web-cookie catalog</text>
+    <text x="58" y="133" fill="rgb(236,238,242)" fill-opacity="0.65" font-size="12.5" class="font-mono"><!-- GEN:PROVIDERCOUNT oauth -->41<!-- /GEN --> OAuth | <!-- GEN:PROVIDERCOUNT webCookie -->14<!-- /GEN --> web-cookie catalog</text>
 
     <line x1="210" y1="152" x2="210" y2="174" stroke="#e0a447" stroke-width="1.5" marker-end="url(#arrow-wait)" />
 
@@ -191,7 +191,7 @@
     </rect>
     <circle cx="44" cy="202" r="5" fill="#f97316" />
     <text x="58" y="207" fill="#eceef2" font-size="15.5" font-weight="700" class="font-sans">Cheap API (DeepSeek / Groq / ...)</text>
-    <text x="58" y="229" fill="rgb(236,238,242)" fill-opacity="0.65" font-size="12.5" class="font-mono"><!-- GEN:PROVIDERCOUNT apikey -->324<!-- /GEN --> API-key providers, cost-weighted</text>
+    <text x="58" y="229" fill="rgb(236,238,242)" fill-opacity="0.65" font-size="12.5" class="font-mono"><!-- GEN:PROVIDERCOUNT apikey -->323<!-- /GEN --> API-key providers, cost-weighted</text>
 
     <line x1="210" y1="248" x2="210" y2="270" stroke="#e0a447" stroke-width="1.5" marker-end="url(#arrow-wait)" />
 

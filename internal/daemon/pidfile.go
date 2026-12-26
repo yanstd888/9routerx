@@ -4,7 +4,6 @@ package daemon
 import (
 	"errors"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -109,17 +108,5 @@ func (c claim) owner() bool {
 	if err != nil {
 		return false
 	}
-	return exe == c.exePath || resolvedPath(exe) == resolvedPath(c.exePath)
-}
-
-// resolvedPath expands symlinks on whichever side the filesystem allows it; a
-// path that no longer exists cannot be expanded on either, so it compares as
-// itself. Windows reports an image as \Device\HarddiskVolume… and macOS reports
-// a symlinked install location, neither of which is the form written to the pid
-// file.
-func resolvedPath(path string) string {
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		return resolved
-	}
-	return filepath.Clean(path)
+	return proc.SameExecutable(exe, c.exePath)
 }

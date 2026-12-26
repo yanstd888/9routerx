@@ -15,6 +15,7 @@ subscription, the next is cheap, the last is free.
 | Strategy ID | Behaviour |
 |---|---|
 | `fallback` | Try candidates in order until one succeeds |
+| `intelligence` | Re-rank candidates by the model intelligence table on every request (strongest first; models absent from the table keep their relative order behind every known one), then walk that order with the normal failover |
 | `round-robin` | Rotate across candidates |
 | `sticky` | Hold the same candidate while it succeeds |
 | `capacity` | Skip candidates that cannot serve the request's capabilities |
@@ -75,6 +76,11 @@ Two shortcuts build a chain for you:
   tiers you have connected.
 - **Auto-family** (`POST /api/combos/auto-family`) — builds one chain per model
   family, so `claude`, `gpt`, and `gemini` each get their own fallback.
+- **Auto-intelligence** (`POST /api/combos/auto-intelligence`) — builds one
+  strongest-first chain from the chat models this gateway can actually reach,
+  ranked by the intelligence table (unranked models are left out). `?limit=N`
+  caps the rungs (1–50, default 12). The row is saved on the `intelligence`
+  strategy and rebuilt in place (`auto-intelligence`), never duplicated.
 
 **Presets** (`GET /api/combos/presets`) offer the Cursor and Claude default
 lists. Every preset is *derived*, never hard-coded: the Claude items are whatever

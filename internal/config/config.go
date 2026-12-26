@@ -170,6 +170,134 @@ func envFileCandidates() []string {
 	return candidates
 }
 
+// DefaultMemoryLimitMiB is the built-in soft GOMEMLIMIT. It is deliberately
+// below the memory ceiling of the small boxes this gateway is built for (a
+// router, a Raspberry Pi, the cheapest VPS), and it is only a ceiling: Go's
+// soft limit may be exceeded when the box briefly needs more heap.
+const DefaultMemoryLimitMiB = 1800
+
+// hostMemoryCapFraction keeps the built-in cap well inside physical RAM. A
+// soft limit set at or above total memory buys nothing: the OOM killer, not
+// the runtime, would still decide who survives.
+const hostMemoryCapFraction = 0.80
+
+// DefaultMemoryLimitBytes returns the built-in cap for a host with hostBytes
+// bytes of RAM: 80% of physical memory, never above DefaultMemoryLimitMiB.
+// A non-positive value means "host memory unknown" — the conservative fixed
+// ceiling applies then. The result is rounded down to a whole MiB so the
+// string the runtime receives stays readable.
+func DefaultMemoryLimitBytes(hostBytes int64) int64 {
+	ceiling := int64(DefaultMemoryLimitMiB) << 20
+	if hostBytes <= 0 {
+		return ceiling
+	}
+	capped := int64(float64(hostBytes) * hostMemoryCapFraction)
+	if capped <= 0 || capped >= ceiling {
+		return ceiling
+	}
+	const mib = int64(1) << 20
+	return capped &^ (mib - 1)
+}
+
+// EffectiveMemoryLimitRequestWithHost returns the operator's explicit value
+// when one was supplied, otherwise the host-bounded built-in default. The
+// host is a parameter so this rule is testable on any machine.
+func EffectiveMemoryLimitRequestWithHost(raw string, hostBytes int64) string {
+	if s := strings.TrimSpace(raw); s != "" {
+		return s
+	}
+	return strconv.FormatInt(DefaultMemoryLimitBytes(hostBytes)>>20, 10) + "MiB"
+}
+
+// EffectiveMemoryLimitRequest is the production entry point: it fills in the
+// default when the operator did not set 9ROUTERX_GOMEMLIMIT.
+func EffectiveMemoryLimitRequest(raw string) string {
+	return EffectiveMemoryLimitRequestWithHost(raw, hostMemoryBytes())
+}
+
+// hostMemoryBytes reads the tightest memory ceiling visible on this host.
+// Containers are handled first: a cgroup limit is stricter than the machine's
+// physical RAM, and the gateway must fit inside the container. Everything is
+// best-effort — an unknown size falls back to the fixed 1800 MiB ceiling.
+func hostMemoryBytes() int64 {
+	var host int64
+	if data, err := os.ReadFile("/proc/meminfo"); err == nil {
+		host = memInfoTotalBytes(data)
+	}
+	for _, path := range []string{
+		"/sys/fs/cgroup/memory.max",
+		"/sys/fs/cgroup/memory/memory.limit_in_bytes",
+	} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		if limit := cgroupMemoryBytes(data); limit > 0 && (host <= 0 || limit < host) {
+			host = limit
+		}
+	}
+	return host
+}
+
+// memInfoTotalBytes parses the MemTotal line of /proc/meminfo (kB).
+func memInfoTotalBytes(data []byte) int64 {
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[0] != "MemTotal:" {
+			continue
+		}
+		kb, err := strconv.ParseInt(fields[1], 10, 64)
+		if err != nil || kb <= 0 {
+			return 0
+		}
+		return kb << 10
+	}
+	return 0
+}
+
+// cgroupMemoryBytes parses a cgroup memory limit file. "max" (cgroup v2) and
+// the very large sentinel used by cgroup v1 both mean "no limit".
+func cgroupMemoryBytes(data []byte) int64 {
+	s := strings.TrimSpace(string(data))
+	if s == "" || s == "max" {
+		return 0
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n <= 0 {
+		return 0
+	}
+	// cgroup v1 writes a near-64-bit sentinel for an unlimited group.
+	if n > (int64(1) << 62) {
+		return 0
+	}
+	return n
+}
+
+// MemoryLimitFromEnvOrFile returns 9ROUTERX_GOMEMLIMIT from the process
+// environment, else from the .env next to the executable or the working
+// directory. It deliberately returns the raw request (empty when unset);
+// EffectiveMemoryLimitRequest applies the built-in default.
+func MemoryLimitFromEnvOrFile() string {
+	if raw := strings.TrimSpace(os.Getenv("9ROUTERX_GOMEMLIMIT")); raw != "" {
+		return raw
+	}
+	for _, path := range envFileCandidates() {
+		if _, err := os.Stat(path); err != nil {
+			continue
+		}
+		v := viper.New()
+		v.SetConfigFile(path)
+		v.SetConfigType("env")
+		if err := v.ReadInConfig(); err != nil {
+			continue
+		}
+		if raw := strings.TrimSpace(v.GetString("9ROUTERX_GOMEMLIMIT")); raw != "" {
+			return raw
+		}
+	}
+	return ""
+}
+
 // LoadConfig loads the configuration from environment variables, .env file, and platform defaults using Viper.
 func LoadConfig() *Config {
 	return LoadConfigFromViper(NewViper())
@@ -280,7 +408,11 @@ func (c *Config) Validate() error {
 		if err != nil {
 			return fmt.Errorf("invalid PORT %q: must be a number between 1 and 65535 — unset PORT (or remove it from .env) to use the default %d", raw, DefaultPort)
 		}
-		if port < 1 || port > 65535 {
+		// Treat any value <= 0 as unset: LoadConfigFromViper already falls
+		// back to DefaultPort for port <= 0, so rejecting it here would
+		// contradict the loader and break operators whose environment carries
+		// PORT=0 (a common default in container images).
+		if port > 0 && (port < 1 || port > 65535) {
 			return fmt.Errorf("invalid PORT %d: must be between 1 and 65535 — unset PORT (or remove it from .env) to use the default %d", port, DefaultPort)
 		}
 	}

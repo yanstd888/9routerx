@@ -31,6 +31,8 @@
   import ComboFlowCard from './ComboFlowCard.svelte'
   import { usageBlocks, isPanelVisible } from '../../lib/usagePanel.svelte'
   import Card from '../../lib/ui/Card.svelte'
+  import ChunkLoadError from '../../lib/ui/ChunkLoadError.svelte'
+  import { loadView } from '../../lib/chunkLoad'
   import { emailPrivacy, formatEmailLabel } from '../../lib/privacy'
   // TASK-9routerX-shadcn-dashboard: the shadcn dashboard layer — a LayerChart
   // area chart (gradient fill) and the bar/donut grid, both fed by data the
@@ -792,7 +794,7 @@
       {/if}
     {/each}
   {:else if section === 'cache'}
-    {#await import('../CacheAnalyticsView.svelte')}
+    {#await loadView(() => import('../CacheAnalyticsView.svelte'))}
       <div class="p-8 text-text-muted">{t('Loading...')}</div>
     {:then mod}
       <mod.default>
@@ -800,9 +802,11 @@
           {@render sectionMenu?.()}
         {/snippet}
       </mod.default>
+    {:catch error}
+      <ChunkLoadError {error} minHeight="min-h-[40vh]" />
     {/await}
   {:else if section === 'compression'}
-    {#await import('../CompressionAnalyticsView.svelte')}
+    {#await loadView(() => import('../CompressionAnalyticsView.svelte'))}
       <div class="p-8 text-text-muted">{t('Loading...')}</div>
     {:then mod}
       <mod.default>
@@ -810,6 +814,8 @@
           {@render sectionMenu?.()}
         {/snippet}
       </mod.default>
+    {:catch error}
+      <ChunkLoadError {error} minHeight="min-h-[40vh]" />
     {/await}
   {:else}
     <RequestDetailsTab

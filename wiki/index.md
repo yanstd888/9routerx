@@ -34,7 +34,7 @@ lane; Kiro still requires a supported credential flow.
 
 ## Route requests across providers
 
-1. [Providers](providers.html): <!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> built-in entries (<!-- GEN:PROVIDERCOUNT apikey -->324<!-- /GEN --> API category, <!-- GEN:PROVIDERCOUNT oauth -->41<!-- /GEN --> OAuth category, <!-- GEN:PROVIDERCOUNT freeAll -->37<!-- /GEN --> free, <!-- GEN:PROVIDERCOUNT webCookie -->13<!-- /GEN --> web-cookie); auth modes vary by entry.
+1. [Providers](providers.html): <!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> built-in entries (<!-- GEN:PROVIDERCOUNT apikey -->323<!-- /GEN --> API category, <!-- GEN:PROVIDERCOUNT oauth -->41<!-- /GEN --> OAuth category, <!-- GEN:PROVIDERCOUNT freeAll -->37<!-- /GEN --> free, <!-- GEN:PROVIDERCOUNT webCookie -->14<!-- /GEN --> web-cookie); auth modes vary by entry.
 2. [Free Models](free-models.html): <!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> static free models across <!-- GEN:PROVIDERCOUNT freeProviders -->37<!-- /GEN --> providers, including <!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> keyless, and what keyless does and does not mean.
 3. [Combos](combos.html): fallback chains and the other routing strategies.
 4. [Failover & Rate Limits](failover-rate-limits.html): what happens on a `429`

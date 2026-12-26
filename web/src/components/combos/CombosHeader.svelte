@@ -11,8 +11,15 @@
     onAutoFamily?: () => void
     /** Open the Cursor/Claude preset import dialog. */
     onOpenPresets?: () => void
+    /**
+     * Builds/refreshes the strongest-first combo from the models this gateway
+     * can actually reach. Optional so the header still renders on a page that
+     * does not offer the action.
+     */
+    onAutoIntelligence?: () => void
     autoFreeBusy?: boolean
     autoFamilyBusy?: boolean
+    autoIntelligenceLoading?: boolean
   }
 
   let {
@@ -20,8 +27,10 @@
     onAutoFree = undefined,
     onAutoFamily = undefined,
     onOpenPresets = undefined,
+    onAutoIntelligence = undefined,
     autoFreeBusy = false,
-    autoFamilyBusy = false
+    autoFamilyBusy = false,
+    autoIntelligenceLoading = false
   }: Props = $props()
 </script>
 
@@ -35,14 +44,16 @@
       <li>
         <span class="font-medium text-text-main">{t('Round Robin')}</span>{t('— rotates models across requests to spread load')}</li>
       <li>
+        <span class="font-medium text-text-main">{t('Intelligence')}</span>{t('— strongest model first, re-ranked on every request')}</li>
+      <li>
         <span class="font-medium text-text-main">{t('Fusion')}</span>{t('— queries all models in parallel, then a judge synthesizes one answer. Best quality, but costs the most: every request bills all panel models + the judge (N+1 calls)')}</li>
     </ul>
   </div>
 
-  <!-- Upstream parity: the header carries one control. Bulk actions live in the
-       selection bar next to the combos, so a destructive button never sits
-       permanently beside Create. The generators below are additive (they never
-       delete anything), so they live here as secondary buttons. -->
+  <!-- Upstream parity: the header carries the creation controls. Bulk actions
+       live in the selection bar next to the combos, so a destructive button
+       never sits permanently beside Create. The generators below are additive
+       (they never delete anything), so they live here as secondary buttons. -->
   <div
     class="flex flex-wrap items-center gap-2 border-t border-border pt-4"
     role="group"
@@ -77,6 +88,16 @@
         class="whitespace-nowrap"
         title={t('Import the built-in Cursor or Claude combo presets')}
       >{t('Import Presets')}</Button>
+    {/if}
+    {#if onAutoIntelligence}
+      <Button
+        variant="secondary"
+        size="sm"
+        loading={autoIntelligenceLoading}
+        onclick={onAutoIntelligence}
+        title={t('Build a strongest-first combo from the models this gateway can reach')}
+        class="whitespace-nowrap"
+      >{t('Auto Intelligence')}</Button>
     {/if}
   </div>
 </div>

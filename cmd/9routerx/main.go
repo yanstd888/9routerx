@@ -39,7 +39,7 @@ func binaryName() string {
 func main() {
 	// Only set a soft memory limit when the operator opted in; the Go default
 	// stays in place otherwise so existing installations keep their behaviour.
-	if err := app.ApplyMemoryLimit(os.Getenv("9ROUTERX_GOMEMLIMIT")); err != nil {
+	if err := app.ApplyMemoryLimit(config.MemoryLimitFromEnvOrFile()); err != nil {
 		log.Printf("invalid 9ROUTERX_GOMEMLIMIT: %v", err)
 	}
 	self := binaryName()
@@ -305,9 +305,10 @@ func foregroundOrBackground(cCtx *cli.Context) error {
 	if cCtx.Bool("service-process") {
 		return runServer(cCtx)
 	}
-	// On a terminal, bare `9routerx` offers the interface picker; without one
-	// (service unit, container, pipe) it boots the server as before.
-	if stdinIsTerminal() {
+	// Bare `9routerx` starts the gateway in the foreground, so the operator
+	// does not have to pick from the interactive menu. Set 9ROUTERX_MENU=1 to
+	// restore the old interactive picker.
+	if stdinIsTerminal() && os.Getenv("9ROUTERX_MENU") == "1" {
 		return runMenu(cCtx)
 	}
 	return runServer(cCtx)

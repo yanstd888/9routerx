@@ -48,9 +48,16 @@ async function readSettings(page: Page, baseURL: string): Promise<Record<string,
   return (await res.json()) as Record<string, unknown>
 }
 
-/** Slots the modal previews, as one string. */
+/**
+ * Slots the modal previews, as one string.
+ *
+ * Scoped to `.glyph-modal`: the dashboard's update banner also renders a
+ * release-notes `<p>` containing "→", so an unscoped `p:has-text("→")`
+ * `.first()` matches the banner instead of the preview whenever an update
+ * check lands while the editor is open.
+ */
 async function previewText(page: Page): Promise<string> {
-  return (await page.locator('p:has-text("→")').first().innerText()).trim()
+  return (await page.locator('.glyph-modal p:has-text("→")').first().innerText()).trim()
 }
 
 beforeAll(async () => {

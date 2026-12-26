@@ -106,11 +106,16 @@ func TestPathResolution(t *testing.T) {
 				if f.Path != tt.want[i] {
 					t.Errorf("file %d: got %q, want %q", i, f.Path, tt.want[i])
 				}
-				// Resolved absolutely, with nothing left unexpanded.
+				// Resolved absolutely, with nothing left unexpanded. Match the
+				// tilde as a path component: a substring check false-positives
+				// on Windows 8.3 short names (C:\Users\SMATTA~1\...).
 				if !filepath.IsAbs(f.Path) {
 					t.Errorf("file %d: %q is not absolute", i, f.Path)
 				}
-				for _, bad := range []string{"~", "$HOME", "%USERPROFILE%", "${"} {
+				if hasUnexpandedTilde(f.Path) {
+					t.Errorf("file %d: %q still holds an unexpanded ~", i, f.Path)
+				}
+				for _, bad := range []string{"$HOME", "%USERPROFILE%", "${"} {
 					if strings.Contains(f.Path, bad) {
 						t.Errorf("file %d: %q still holds %q", i, f.Path, bad)
 					}
@@ -215,4 +220,17 @@ func writeFixture(t *testing.T, path, content string) {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatalf("write %s: %v", path, err)
 	}
+}
+
+// hasUnexpandedTilde reports whether a path still begins with the `~` home
+// shorthand. A Windows 8.3 short component (C:\Users\SMATTA~1) also contains a
+// `~` but is a resolved path, not an unexpanded shorthand, so only the leading
+// component counts.
+func hasUnexpandedTilde(p string) bool {
+	trimmed := strings.TrimSpace(p)
+	if trimmed == "~" || strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, `~\`) {
+		return true
+	}
+	parts := strings.FieldsFunc(trimmed, func(r rune) bool { return r == '/' || r == '\\' })
+	return len(parts) > 0 && parts[0] == "~"
 }
