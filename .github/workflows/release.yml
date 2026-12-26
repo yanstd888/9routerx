@@ -551,7 +551,11 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           for attempt in 1 2 3; do
             git fetch origin main
-            git checkout -B publish-manifest FETCH_HEAD
+            # -f: the tag checkout may carry a Formula/routerx.rb that differs
+            # from main's (regenerated above from this build's SHA256SUMS), and
+            # a plain checkout aborts on that local change. Both files are
+            # rewritten from /tmp right below, so discarding them is intended.
+            git checkout -f -B publish-manifest FETCH_HEAD
             cp /tmp/version.json version.json
             cp /tmp/formula.rb Formula/routerx.rb
             if git diff --quiet HEAD -- version.json Formula/routerx.rb; then
