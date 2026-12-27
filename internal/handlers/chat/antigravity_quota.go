@@ -46,9 +46,17 @@ var (
 	// request to them 404s at Cloud Code.
 	agRosterMu      sync.RWMutex
 	agRosterCache   = make(map[string]map[string]struct{}) // connectionID -> served model id set
+	agRosterAt      = make(map[string]time.Time)           // connectionID -> roster fetch timestamp
 	agLastRefreshAt = make(map[string]time.Time)           // connectionID -> last refresh timestamp
-	agInflightMu    sync.Mutex
-	agInflight      = make(map[string]chan struct{}) // connectionID -> in-flight barrier channel
+
+	// agRosterTTL bounds how long a discovery snapshot may veto routing. A
+	// roster fetched once after a 429 must not exclude a model forever: the
+	// blocked request never reaches upstream, so nothing would refresh it
+	// before a process restart. After the TTL the roster is treated as
+	// unknown (fail open) and the next quota error refreshes it.
+	agRosterTTL  = 5 * time.Minute
+	agInflightMu sync.Mutex
+	agInflight   = make(map[string]chan struct{}) // connectionID -> in-flight barrier channel
 
 	// MinAntigravityQuotaRefreshInterval prevents hammering quota API during 429 bursts.
 	MinAntigravityQuotaRefreshInterval = 30 * time.Second
@@ -149,6 +157,7 @@ func ClearAntigravityQuotaCache() {
 
 	agRosterMu.Lock()
 	agRosterCache = make(map[string]map[string]struct{})
+	agRosterAt = make(map[string]time.Time)
 	agRosterMu.Unlock()
 
 	agWeeklyMu.Lock()
@@ -173,6 +182,7 @@ func ClearAntigravityQuotaCacheFor(connectionID string) {
 
 	agRosterMu.Lock()
 	delete(agRosterCache, connectionID)
+	delete(agRosterAt, connectionID)
 	agRosterMu.Unlock()
 
 	agInflightMu.Lock()
@@ -221,23 +231,61 @@ func BlockAntigravityModelUntil(connectionID, model string, resetAt time.Time) {
 	log.Warn("ag_quota", "model locked until reset", "connection", shortConn, "model", model, "resetAt", resetAt.Format(time.RFC3339))
 }
 
+// antigravityModelFamilyKeys expands a model id into the identities the
+// discovery roster may use for the same lane: the id itself, its canonical
+// synonym, and the untiered family id. fetchAvailableModels can list either
+// the family id (`gemini-helium`) or a tier id (`gemini-helium-high`), and a
+// quota is shared by the family, so an exact-string roster check would veto a
+// served lane.
+func antigravityModelFamilyKeys(model string) map[string]struct{} {
+	keys := make(map[string]struct{}, 3)
+	if model == "" {
+		return keys
+	}
+	add := func(id string) {
+		if id != "" {
+			keys[id] = struct{}{}
+		}
+	}
+	add(model)
+	canonical := model
+	if c, exists := translator.AntigravityModelSynonyms[model]; exists {
+		canonical = c
+		add(canonical)
+	}
+	for _, id := range []string{model, canonical} {
+		for _, suffix := range []string{"-xhigh", "-high", "-medium", "-low"} {
+			if base, ok := strings.CutSuffix(id, suffix); ok {
+				add(base)
+				break
+			}
+		}
+	}
+	return keys
+}
+
 // IsAntigravityModelServed reports whether the account's roster lists model.
-// Absence is false only when the roster is known; an unknown roster (never
-// refreshed) lets the request through so a fresh account is not blanked by
-// a missing discovery.
+// Absence is false only when the roster is fresh; an unknown or expired
+// roster lets the request through so a missing/stale discovery cannot blank
+// an account. Matching is family-aware because the roster and the requested
+// id may name different tiers of the same model.
 func IsAntigravityModelServed(connectionID, model string) bool {
 	agRosterMu.RLock()
-	defer agRosterMu.RUnlock()
 	roster, ok := agRosterCache[connectionID]
+	fetchedAt := agRosterAt[connectionID]
+	agRosterMu.RUnlock()
 	if !ok || len(roster) == 0 {
 		return true
 	}
-	if _, ok := roster[model]; ok {
+	if !fetchedAt.IsZero() && time.Since(fetchedAt) > agRosterTTL {
 		return true
 	}
-	if canonical, exists := translator.AntigravityModelSynonyms[model]; exists {
-		if _, ok := roster[canonical]; ok {
-			return true
+	wanted := antigravityModelFamilyKeys(model)
+	for served := range roster {
+		for key := range antigravityModelFamilyKeys(served) {
+			if _, match := wanted[key]; match {
+				return true
+			}
 		}
 	}
 	return false
@@ -471,6 +519,7 @@ func RefreshAntigravityQuota(ctx context.Context, client *http.Client, connectio
 	if len(roster) > 0 {
 		agRosterMu.Lock()
 		agRosterCache[connectionID] = roster
+		agRosterAt[connectionID] = time.Now().UTC()
 		agRosterMu.Unlock()
 	}
 

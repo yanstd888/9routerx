@@ -642,6 +642,64 @@ func TestAntigravityRoster_DropsUnservedModel(t *testing.T) {
 	}
 }
 
+// TestAntigravityRoster_MatchesTieredFamily pins family-aware membership: the
+// discovery roster may list the family id while routing asks for a tier id
+// (or the reverse), and both name the same quota-sharing lane.
+func TestAntigravityRoster_MatchesTieredFamily(t *testing.T) {
+	ClearAntigravityQuotaCache()
+	const connID = "conn-roster-family"
+	agRosterMu.Lock()
+	agRosterCache[connID] = map[string]struct{}{
+		"gemini-helium":     {},
+		"gemini-4-hydrogen": {},
+		"gemini-3.8-flash":  {},
+	}
+	agRosterAt[connID] = time.Now().UTC()
+	agRosterMu.Unlock()
+
+	for _, model := range []string{
+		"gemini-helium",
+		"gemini-helium-high",
+		"gemini-helium-xhigh",
+		"gemini-4-hydrogen",
+		"gemini-4-hydrogen-high",
+		"gemini-4-hydrogen-low",
+		"gemini-3.8-flash-high",
+	} {
+		if !IsAntigravityModelServed(connID, model) {
+			t.Errorf("%s: served family member rejected", model)
+		}
+	}
+	for _, model := range []string{"gemini-4-carbon-high", "gemini-4-argon-high", "claude-opus-5-5"} {
+		if IsAntigravityModelServed(connID, model) {
+			t.Errorf("%s: unserved model accepted", model)
+		}
+	}
+}
+
+// TestAntigravityRoster_Expires pins the TTL: a roster fetched once must not
+// veto routing forever, because a blocked request never reaches upstream and
+// therefore cannot refresh it before a restart.
+func TestAntigravityRoster_Expires(t *testing.T) {
+	ClearAntigravityQuotaCache()
+	const connID = "conn-roster-ttl"
+	agRosterMu.Lock()
+	agRosterCache[connID] = map[string]struct{}{"gemini-3.8-flash-high": {}}
+	agRosterAt[connID] = time.Now().Add(-agRosterTTL - time.Second)
+	agRosterMu.Unlock()
+
+	if !IsAntigravityModelServed(connID, "claude-opus-5-5") {
+		t.Error("expired roster must not veto routing")
+	}
+
+	agRosterMu.Lock()
+	agRosterAt[connID] = time.Now().UTC()
+	agRosterMu.Unlock()
+	if IsAntigravityModelServed(connID, "claude-opus-5-5") {
+		t.Error("fresh roster must still veto an unserved model")
+	}
+}
+
 // TestClearAntigravityQuotaCacheFor_PurgesOnlyTarget pins BP-2: deleting a
 // connection drops its own cached quota, roster, strike block and refresh
 // timestamp, while another connection's entries survive untouched.
@@ -653,6 +711,9 @@ func TestClearAntigravityQuotaCacheFor_PurgesOnlyTarget(t *testing.T) {
 	agQuotaMu.Unlock()
 	agRosterMu.Lock()
 	agRosterCache["conn-target"] = map[string]struct{}{"m": {}}
+	agRosterAt["conn-target"] = time.Now()
+	agRosterCache["conn-other"] = map[string]struct{}{"m": {}}
+	agRosterAt["conn-other"] = time.Now()
 	agRosterMu.Unlock()
 	agWeeklyMu.Lock()
 	agWeeklyAt["token-key"] = time.Now()
@@ -675,6 +736,12 @@ func TestClearAntigravityQuotaCacheFor_PurgesOnlyTarget(t *testing.T) {
 	agRosterMu.RLock()
 	if _, ok := agRosterCache["conn-target"]; ok {
 		t.Error("target roster entry survived purge")
+	}
+	if _, ok := agRosterAt["conn-target"]; ok {
+		t.Error("target roster timestamp survived purge")
+	}
+	if _, ok := agRosterCache["conn-other"]; !ok {
+		t.Error("other connection's roster entry was purged")
 	}
 	agRosterMu.RUnlock()
 	agWeeklyMu.RLock()
