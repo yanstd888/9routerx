@@ -726,23 +726,25 @@ func TestProbeHTTPClientRefusesBoundPoolWithoutUsableURL(t *testing.T) {
 	}
 }
 
-// CodeRabbit minors: the chat probe resolves projectId in the chat lane's
-// order with no invented default, and a persisted probe verdict never
-// leaves a previous probe's errorCode attached to a new outcome.
+// CodeRabbit minors: the chat probe resolves projectId stored-top-level
+// first, then the loadCodeAssist discovery, never the nested
+// providerSpecificData copy, with no invented default; and a persisted
+// probe verdict never leaves a previous probe's errorCode attached to a
+// new outcome.
 func TestChatProbeProjectIDMatchesChatLaneOrder(t *testing.T) {
 	data := connectionProbeData{
 		ProjectID:            "stored-top",
 		ProviderSpecificData: map[string]any{"projectId": "stored-psd"},
 	}
-	if got := chatProbeProjectID(oauthProbeAttempt{projectID: "proved"}, data); got != "proved" {
-		t.Errorf("proved project = %q, want proved", got)
-	}
-	if got := chatProbeProjectID(oauthProbeAttempt{}, data); got != "stored-top" {
-		t.Errorf("stored project = %q, want stored-top (chat reads top-level first)", got)
+	if got := chatProbeProjectID(oauthProbeAttempt{projectID: "proved"}, data); got != "stored-top" {
+		t.Errorf("stored project = %q, want stored-top (stored beats discovered)", got)
 	}
 	data.ProjectID = ""
-	if got := chatProbeProjectID(oauthProbeAttempt{}, data); got != "stored-psd" {
-		t.Errorf("psd project = %q, want stored-psd", got)
+	if got := chatProbeProjectID(oauthProbeAttempt{projectID: "proved"}, data); got != "proved" {
+		t.Errorf("discovered project = %q, want proved", got)
+	}
+	if got := chatProbeProjectID(oauthProbeAttempt{}, data); got != "" {
+		t.Errorf("psd-only project = %q, want empty (psd copy is not consulted)", got)
 	}
 	if got := chatProbeProjectID(oauthProbeAttempt{}, connectionProbeData{}); got != "" {
 		t.Errorf("unknown project = %q, want empty (no invented default)", got)

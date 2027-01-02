@@ -82,6 +82,7 @@
   import ModelFilterChips from './ModelFilterChips.svelte'
   import ModelBatchBar from './ModelBatchBar.svelte'
   import {
+    hasRowProbing,
     badgeFor,
     canProbeRow,
     probeOutcomeFrom,
@@ -490,6 +491,10 @@
   // Written by both the sweep and the per-row refresh (PR #196); the shared
   // ProbeStatus keeps those two writers from drifting apart.
   let oneByOneStatuses = $state<Record<string, ProbeStatus>>({})
+  // A per-row probe (refresh / chat probe) writes the same map without
+  // setting isTestingOneByOne; the sweep derives its guard from the map
+  // so it can never start over a row probe already in flight.
+  let anyRowProbing = $derived(hasRowProbing(oneByOneStatuses))
 
   // Row UI state
   let activeProxyDropdownId = $state<string | null>(null)
@@ -1165,7 +1170,7 @@
   // One-by-One Health Test (upstream handleRunOneByOneTest): sequential probes
   // with a pause between them, a live summary, and a cooperative stop.
   async function runOneByOneTest() {
-    if (isTestingOneByOne || providerConnections.length === 0) return
+    if (isTestingOneByOne || anyRowProbing || providerConnections.length === 0) return
 
     const queued: Record<string, { state: 'queued' | 'testing' | 'success' | 'failed'; error?: string | null }> = {}
     for (const c of providerConnections) {
@@ -3601,7 +3606,7 @@
         <button
           type="button"
           onclick={runOneByOneTest}
-          disabled={isTestingOneByOne || providerConnections.length === 0}
+          disabled={isTestingOneByOne || anyRowProbing || providerConnections.length === 0}
           class="inline-flex items-center justify-center gap-2 font-semibold transition-[color,background-color,border-color,transform] duration-150 ease-out cursor-pointer active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed bg-surface-2 hover:bg-surface-3 text-text-main border border-border h-7 px-3 text-xs rounded-[8px]"
         >
           <span class="material-symbols-outlined text-[18px] {isTestingOneByOne ? 'animate-spin text-primary' : ''}">sync</span>

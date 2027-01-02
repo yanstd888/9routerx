@@ -1,6 +1,7 @@
 // 9RouterX — derived from the work of https://github.com/yanstd888/ — port and modifications by the maintainers — https://t.me/aiclub_id
 import { describe, expect, test } from 'bun:test'
 import {
+  hasRowProbing,
   badgeFor,
   canProbeRow,
   probeOutcomeFrom,
@@ -204,5 +205,30 @@ describe('chat probe opt-in', () => {
     })
     expect(authLabel).toContain('Auth failed')
     expect(authLabel).toContain('Token invalid or revoked')
+  })
+
+  // Auth passed, no projectId known: a probe failure, never "Auth failed".
+  test('a no-project answer labels as Probe failed', () => {
+    const label = chatProbeLabel({
+      valid: false,
+      chatTested: false,
+      probeKind: 'auth-loadCodeAssist-no-project',
+      error: 'Auth OK via loadCodeAssist but no projectId is known'
+    })
+    expect(label).toContain('Probe failed')
+    expect(label).not.toContain('Auth failed')
+    expect(label).toContain('no projectId is known')
+  })
+})
+
+describe('hasRowProbing', () => {
+  test('true only while a row probe is in flight', () => {
+    expect(hasRowProbing({})).toBe(false)
+    expect(hasRowProbing({ a: { state: 'success', error: null } })).toBe(false)
+    expect(hasRowProbing({ a: { state: 'queued', error: null } })).toBe(false)
+    expect(hasRowProbing({ a: testingStatus() })).toBe(true)
+    expect(
+      hasRowProbing({ a: { state: 'failed', error: 'x' }, b: testingStatus() })
+    ).toBe(true)
   })
 })
