@@ -23,7 +23,7 @@ import (
 // 16 hex chars (64-bit); 9RouterX uses 32 hex chars (128-bit). The only
 // in-repo producer is the daemon, which derives through CLIToken, so the
 // longer form is self-consistent. An external upstream CLI still deriving
-// the 16-char form is accepted only with ROUTERX_CLI_TOKEN_LEGACY=1.
+// the 16-char form is accepted only with 9ROUTERX_CLI_TOKEN_LEGACY=1.
 const cliAuthSalt = "9r-cli-auth"
 
 // CLIToken returns the local CLI token, deriving it exactly like upstream
@@ -73,7 +73,7 @@ func ValidCLIToken(provided string) bool {
 	}
 	// Legacy upstream 16-hex form, only when the operator opts in: while
 	// accepted, the effective strength stays 64-bit.
-	if os.Getenv("ROUTERX_CLI_TOKEN_LEGACY") == "1" && len(provided) == 16 {
+	if os.Getenv("9ROUTERX_CLI_TOKEN_LEGACY") == "1" && len(provided) == 16 {
 		return subtle.ConstantTimeCompare([]byte(expected[:16]), []byte(provided)) == 1
 	}
 	return false

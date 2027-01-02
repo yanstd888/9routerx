@@ -20,7 +20,7 @@ func TestCLITokenLength128Bit(t *testing.T) {
 	if ValidCLIToken(token[:16]) {
 		t.Fatal("legacy 16-char token accepted without opt-in")
 	}
-	t.Setenv("ROUTERX_CLI_TOKEN_LEGACY", "1")
+	t.Setenv("9ROUTERX_CLI_TOKEN_LEGACY", "1")
 	if !ValidCLIToken(token[:16]) {
 		t.Fatal("legacy 16-char token rejected with opt-in")
 	}
