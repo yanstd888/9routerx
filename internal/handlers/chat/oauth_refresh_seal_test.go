@@ -44,7 +44,7 @@ func TestOAuthRefreshSealsPersistedTokens(t *testing.T) {
 	}
 
 	h := NewChatHandler(repo)
-	if _, err := h.refreshOAuthLocked("conn-seal", "old-access-secret"); err != nil {
+	if _, err := h.refreshOAuthLocked(context.Background(), "conn-seal", "old-access-secret"); err != nil {
 		t.Fatalf("refresh: %v", err)
 	}
 

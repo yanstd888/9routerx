@@ -106,7 +106,7 @@ func DedupRefresh(ctx context.Context, provider, oldToken string, force bool, fn
 		}
 	}
 
-	res, err, _ := refreshFlight.Do(key, func() (any, error) {
+	ch := refreshFlight.DoChan(key, func() (any, error) {
 		if !force {
 			if cached := getCachedRefresh(key); cached != nil {
 				return cached, nil
@@ -127,6 +127,18 @@ func DedupRefresh(ctx context.Context, provider, oldToken string, force bool, fn
 		}
 		return result, nil
 	})
+
+	// A waiter whose request went away must not stay parked on the flight
+	// for the full refresh timeout; the leader keeps running detached
+	// (WithoutCancel above) and still caches the rotated token.
+	var res any
+	var err error
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case out := <-ch:
+		res, err = out.Val, out.Err
+	}
 
 	if err != nil {
 		return nil, err

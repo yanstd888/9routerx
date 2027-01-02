@@ -242,3 +242,33 @@ func TestDedupRefresh_AliasSharesCache(t *testing.T) {
 		t.Errorf("expected 1 call shared between aliases, got %d", callCount)
 	}
 }
+
+func TestDedupRefreshWaiterAbandonsOnContextCancel(t *testing.T) {
+	release := make(chan struct{})
+	started := make(chan struct{})
+	fn := func(ctx context.Context) (*TokenResult, error) {
+		close(started)
+		<-release
+		return &TokenResult{AccessToken: "fresh"}, nil
+	}
+	go func() {
+		_, _ = DedupRefresh(context.Background(), "test-waiter", "old-token", false, fn)
+	}()
+	<-started
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := DedupRefresh(ctx, "test-waiter", "old-token", false, fn)
+		done <- err
+	}()
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("waiter returned nil error after context cancel")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("waiter did not abandon flight after context cancel")
+	}
+	close(release)
+}

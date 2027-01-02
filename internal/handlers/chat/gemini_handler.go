@@ -75,7 +75,7 @@ func (h *ChatHandler) forwardGeminiNativeRequest(
 
 	// OAuth refresh for providers using Gemini-native format (antigravity, etc)
 	var projectID string
-	refreshedKey, pid, err := h.refreshOAuthTokenIfExpired(connectionID, apiKey)
+	refreshedKey, pid, err := h.refreshOAuthTokenIfExpiredCtx(ctx, connectionID, apiKey)
 	if err != nil {
 		log.Warn("gemini", "token refresh error", "conn", connectionID, "error", err)
 	} else {
@@ -98,7 +98,7 @@ func (h *ChatHandler) forwardGeminiNativeRequest(
 			// A missing/empty project is NOT an auth failure; refreshing there
 			// only hammers the onboarding RPCs (the 429 source) without helping.
 			log.Info("gemini", "force refresh OAuth token", "conn", connectionID)
-			refreshedKey, pid2, err2 := h.forceRefreshOAuthToken(connectionID)
+			refreshedKey, pid2, err2 := h.forceRefreshOAuthTokenCtx(ctx, connectionID)
 			if err2 != nil {
 				log.Warn("gemini", "force refresh error", "conn", connectionID, "error", err2)
 			}
@@ -235,6 +235,10 @@ func (h *ChatHandler) ForceRefreshOAuthToken(connectionID string) (string, strin
 }
 
 func (h *ChatHandler) refreshOAuthTokenIfExpired(connectionID, currentToken string) (string, string, error) {
+	return h.refreshOAuthTokenIfExpiredCtx(context.Background(), connectionID, currentToken)
+}
+
+func (h *ChatHandler) refreshOAuthTokenIfExpiredCtx(ctx context.Context, connectionID, currentToken string) (string, string, error) {
 	if connectionID == "" {
 		return currentToken, "", nil
 	}
@@ -262,7 +266,7 @@ func (h *ChatHandler) refreshOAuthTokenIfExpired(connectionID, currentToken stri
 			return needs, rerr
 		},
 		func() (string, error) {
-			res, rerr := h.refreshOAuthLocked(connectionID, currentToken)
+			res, rerr := h.refreshOAuthLocked(ctx, connectionID, currentToken)
 			if res.passthrough {
 				return "", rerr
 			}
@@ -390,7 +394,7 @@ func (h *ChatHandler) persistRefreshedConnection(connectionID, provider string, 
 
 // refreshOAuthLocked performs the exchange and persists the result. The caller
 // must hold the connection's refresh lock.
-func (h *ChatHandler) refreshOAuthLocked(connectionID, currentToken string) (oauthTokenResult, error) {
+func (h *ChatHandler) refreshOAuthLocked(ctx context.Context, connectionID, currentToken string) (oauthTokenResult, error) {
 	db := h.Repo.RawDB()
 	row := db.QueryRowContext(context.Background(), "SELECT provider, data FROM providerConnections WHERE id = ?", connectionID)
 	var provider string
@@ -413,7 +417,7 @@ func (h *ChatHandler) refreshOAuthLocked(connectionID, currentToken string) (oau
 	if raw, ok := connMap["providerSpecificData"].(map[string]any); ok {
 		connPSD = raw
 	}
-	refreshResult, err := oauth.Refresh(context.Background(), &oauth.Params{
+	refreshResult, err := oauth.Refresh(ctx, &oauth.Params{
 		Client:               h.Client,
 		Provider:             provider,
 		RefreshToken:         oauthData.RefreshToken,
@@ -462,6 +466,10 @@ func (h *ChatHandler) refreshOAuthLocked(connectionID, currentToken string) (oau
 
 // forceRefreshOAuthToken unconditionally refreshes the OAuth token for a connection ID.
 func (h *ChatHandler) forceRefreshOAuthToken(connectionID string) (string, string, error) {
+	return h.forceRefreshOAuthTokenCtx(context.Background(), connectionID)
+}
+
+func (h *ChatHandler) forceRefreshOAuthTokenCtx(ctx context.Context, connectionID string) (string, string, error) {
 	if connectionID == "" {
 		return "", "", nil
 	}
@@ -473,7 +481,7 @@ func (h *ChatHandler) forceRefreshOAuthToken(connectionID string) (string, strin
 	// not race an in-flight lazy one on the same single-use refresh token.
 	var forced oauthTokenResult
 	err := oauth.WithRefreshLock(connectionID, func() error {
-		res, ferr := h.forceRefreshLocked(connectionID)
+		res, ferr := h.forceRefreshLocked(ctx, connectionID)
 		forced = res
 		return ferr
 	})
@@ -484,7 +492,7 @@ func (h *ChatHandler) forceRefreshOAuthToken(connectionID string) (string, strin
 
 // forceRefreshLocked is the body of a forced refresh, run while the caller
 // holds the connection's refresh lock.
-func (h *ChatHandler) forceRefreshLocked(connectionID string) (oauthTokenResult, error) {
+func (h *ChatHandler) forceRefreshLocked(ctx context.Context, connectionID string) (oauthTokenResult, error) {
 	db := h.Repo.RawDB()
 	row := db.QueryRowContext(context.Background(), "SELECT provider, data FROM providerConnections WHERE id = ?", connectionID)
 	var provider string
@@ -509,7 +517,7 @@ func (h *ChatHandler) forceRefreshLocked(connectionID string) (oauthTokenResult,
 	if raw, ok := connMap["providerSpecificData"].(map[string]any); ok {
 		forcePSD = raw
 	}
-	result, err := oauth.Refresh(context.Background(), &oauth.Params{
+	result, err := oauth.Refresh(ctx, &oauth.Params{
 		Client:               h.Client,
 		Provider:             provider,
 		RefreshToken:         oauthData.RefreshToken,

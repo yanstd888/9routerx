@@ -55,7 +55,7 @@ func TestOAuthRefreshReportsPersistFailure(t *testing.T) {
 	t.Run("lazy", func(t *testing.T) {
 		h, cleanup := seedUnpersistableConnection(t, provider)
 		defer cleanup()
-		res, err := h.refreshOAuthLocked("conn-persist", "old-access-secret")
+		res, err := h.refreshOAuthLocked(context.Background(), "conn-persist", "old-access-secret")
 		if err == nil {
 			t.Fatal("refresh reported success although the rotated token could not be persisted")
 		} else if !strings.Contains(err.Error(), "conn-persist") {
