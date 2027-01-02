@@ -340,8 +340,12 @@ func (h *DashboardHandler) HandleAuthStatus(w http.ResponseWriter, r *http.Reque
 	}
 	noStore(w)
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
-		"requireLogin":   auth.RequireLogin(h.Repo),
-		"authMode":       stringOr(raw, "authMode", "password"),
+		"requireLogin": auth.RequireLogin(h.Repo),
+		// Effective mode, not the stored one: a legacy stored SSO mode has
+		// no login flow in this build and password login stays available
+		// (ssoPasswordDisabled), so reporting "sso" here would make the
+		// login page hide the only working form.
+		"authMode":       effectiveAuthMode(raw),
 		"ssoType":        stringOr(raw, "ssoType", "oidc"),
 		"oidcConfigured": oidcConfigured(raw),
 		"oidcLoginLabel": loginLabel(raw, "oidcLoginLabel", "Sign in with OIDC"),
@@ -434,26 +438,27 @@ func writeLoginLocked(w http.ResponseWriter, retryAfter int) {
 	})
 }
 
-// ssoPasswordDisabled mirrors upstream's SSO-only gate: when authMode is sso
-// (or the legacy oidc/saml values) and the matching IdP is configured,
-// password login is rejected with the provider-specific message.
+// ssoPasswordDisabled never disables password login. The previous
+// SSO-only gate assumed an OIDC/SAML login flow behind it; this build ships
+// only the settings, metadata and connection-test endpoints, no IdP login.
+// Honouring authMode=sso here would lock the operator out with no replacement
+// path, so a stored sso value (legacy DB, imported bundle) fails safe to
+// password login. Settings save refuses new sso values outright
+// (validateAuthModeUpdate in settings.go).
 func ssoPasswordDisabled(raw map[string]any) (string, bool) {
-	mode, _ := raw["authMode"].(string)
-	switch mode {
-	case "sso", "saml", "oidc":
-	default:
-		return "", false
-	}
-	if ssoTypeOf(raw, mode) == "saml" {
-		if samlConfigured(raw) {
-			return "Password login is disabled. Use SAML SSO sign in.", true
-		}
-		return "", false
-	}
-	if oidcConfigured(raw) {
-		return "Password login is disabled. Use OIDC sign in.", true
-	}
 	return "", false
+}
+
+// effectiveAuthMode is the mode the login page can actually act on. Stored
+// SSO modes (legacy DB, imported bundle) collapse to password, matching
+// ssoPasswordDisabled; anything else passes through.
+func effectiveAuthMode(raw map[string]any) string {
+	switch strings.ToLower(strings.TrimSpace(stringOr(raw, "authMode", "password"))) {
+	case "sso", "oidc", "saml", "both":
+		return "password"
+	default:
+		return stringOr(raw, "authMode", "password")
+	}
 }
 
 // ssoTypeOf resolves the active SSO flavor, defaulting to oidc unless the
