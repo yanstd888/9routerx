@@ -22,7 +22,7 @@
         "message": "git: already on branch"
       }
     ],
-    "includePatterns": ["^\\*\\s+\\S+", "^\\s{2}\\S+", "Switched to", "Already on"],
+    "includePatterns": ["^\\*\\s+\\S+", "^\\s{2}\\S+", "Switched to", "Already on", "^Your branch "],
     "dropPatterns": ["^\\s*$"],
     "collapsePatterns": [],
     "deduplicate": false,

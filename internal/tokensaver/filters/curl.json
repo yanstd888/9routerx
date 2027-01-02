@@ -12,7 +12,7 @@
   "rules": {
     "stripAnsi": true,
     "dropPatterns": ["^\\s*% Total\\s+% Received", "^\\s*\\d+\\s+\\d+", "^\\s*$"],
-    "includePatterns": ["^HTTP/\\d(?:\\.\\d)? \\d{3}", "^curl: \\(\\d+\\)", "^[<{]"],
+    "includePatterns": ["^HTTP/\\d(?:\\.\\d)? \\d{3}", "^curl: \\(\\d+\\)", "^[<{]", "^[A-Za-z][A-Za-z0-9-]*:"],
     "collapsePatterns": [],
     "deduplicate": true,
     "maxLines": 100,

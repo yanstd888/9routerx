@@ -1,10 +1,7 @@
 // 9RouterX — derived from the work of https://github.com/yanstd888/ — port and modifications by the maintainers — https://t.me/aiclub_id
 package tokensaver
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
 // A JSON payload must survive RTK compression byte-for-byte. Every filter
 // reduces its input line by line, so a structured body that matches a prose
@@ -70,13 +67,13 @@ func TestLoadFilters_AllDeclaredPatternsCompile(t *testing.T) {
 
 func TestMatchFilter_ProseStillMatches(t *testing.T) {
 	cfg := DefaultRTKConfig()
-	if m := MatchFilter("total 0\nFAIL src/app.test.ts\n  ● Test suite failed", "", cfg); m == nil {
+	// Identified by its command, jest output still matches its filter.
+	if m := MatchFilter("total 0\nFAIL src/app.test.ts\n  ● Test suite failed", "npm test", cfg); m == nil {
 		t.Fatal("expected a filter for jest output, got nil")
 	}
-	if m := MatchFilter("nothing structured or noisy here at all", "", cfg); m == nil || m.ID != "generic-output" {
-		t.Fatalf("expected generic-output fallback, got %v", m)
-	}
-	if strings.Contains(MatchFilter("nothing structured or noisy here at all", "", cfg).ID, "json") {
-		t.Fatal("prose must not fall through to the JSON path")
+	// Without a command, prose matches nothing: there is no generic
+	// content fallback, because content cannot identify its own output.
+	if m := MatchFilter("nothing structured or noisy here at all", "", cfg); m != nil {
+		t.Fatalf("commandless prose matched %q, want nil", m.ID)
 	}
 }

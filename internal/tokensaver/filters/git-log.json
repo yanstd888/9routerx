@@ -10,7 +10,7 @@
     "patterns": ["^commit [0-9a-f]{7,40}", "^Author: "]
   },
   "rules": {
-    "includePatterns": ["^commit [0-9a-f]{7,40}", "^\\s{4}\\S"],
+    "includePatterns": ["^commit [0-9a-f]{7,40}", "^\\s{4}\\S", "^[0-9a-f]{7,40}\\s+\\S", "^ \\S"],
     "dropPatterns": ["^Author: ", "^Date: ", "^\\s*$"],
     "collapsePatterns": [],
     "deduplicate": false,

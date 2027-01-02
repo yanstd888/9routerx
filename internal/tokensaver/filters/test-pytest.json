@@ -17,7 +17,9 @@
       "Traceback \\(most recent call last\\):",
       "=+ short test summary info =+",
       "=+ .*failed",
-      "AssertionError"
+      "AssertionError",
+      "SKIPPED",
+      "=+ .*passed"
     ],
     "dropPatterns": ["^\\.", "^\\s*$"],
     "collapsePatterns": ["^E\\s+"],

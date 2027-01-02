@@ -18,6 +18,52 @@ import (
 	"github.com/yanstd888/9routerx/internal/translator"
 )
 
+// rtkCommandBody builds a chat body whose tool result is identified by the
+// command that produced it. Since the RTK substance fix, a filter may only
+// rewrite command-identified output: a bare tool message with no originating
+// tool call passes through untouched (saved=0), so fixtures must carry the
+// assistant tool_calls turn the way a real agent history does. The payload is
+// verbose `go test -v` output: 100 passing tests the filter may drop (with an
+// omission marker) plus one FAIL needle it must keep.
+func rtkCommandBody(t *testing.T, extra map[string]any) []byte {
+	t.Helper()
+	var sb strings.Builder
+	for i := 0; i < 100; i++ {
+		sb.WriteString("=== RUN   TestPass")
+		sb.WriteString(strconv.Itoa(i))
+		sb.WriteString("\n--- PASS: TestPass")
+		sb.WriteString(strconv.Itoa(i))
+		sb.WriteString(" (0.00s)\n")
+	}
+	sb.WriteString("--- FAIL: TestNeedle (0.01s)\n    x_test.go:42: needle failure detail\nFAIL\tpkg\t1.0s\n")
+	body := map[string]any{
+		"messages": []any{
+			map[string]any{
+				"role": "assistant",
+				"tool_calls": []any{
+					map[string]any{
+						"id":   "call_rtk",
+						"type": "function",
+						"function": map[string]any{
+							"name":      "terminal",
+							"arguments": `{"command":"go test ./... -v"}`,
+						},
+					},
+				},
+			},
+			map[string]any{"role": "tool", "tool_call_id": "call_rtk", "content": sb.String()},
+		},
+	}
+	for k, v := range extra {
+		body[k] = v
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatalf("marshal body: %v", err)
+	}
+	return raw
+}
+
 func TestRTKCompressionMetricsCalculationAndLog(t *testing.T) {
 	h, cleanup := setupHandlerForForward(t)
 	defer cleanup()
@@ -27,24 +73,17 @@ func TestRTKCompressionMetricsCalculationAndLog(t *testing.T) {
 	stdlog.SetOutput(&logBuf)
 	defer stdlog.SetOutput(os.Stderr)
 
-	var sb strings.Builder
-	for i := 0; i < 300; i++ {
-		sb.WriteString("unique log line number ")
-		sb.WriteString(strconv.Itoa(i))
-		sb.WriteString("\n")
-	}
-	body, err := json.Marshal(map[string]any{
-		"messages": []any{
-			map[string]any{"role": "tool", "content": sb.String()},
-		},
-	})
-	if err != nil {
-		t.Fatalf("marshal body: %v", err)
-	}
+	body := rtkCommandBody(t, nil)
 
 	got, origTokens, savedTokens, savedPct := h.applyTokenSavers(context.Background(), body, false)
 	if string(got) == string(body) {
 		t.Fatal("expected RTK to modify body")
+	}
+	if !strings.Contains(string(got), "--- FAIL: TestNeedle") {
+		t.Errorf("FAIL needle dropped by compression: %s", got)
+	}
+	if !strings.Contains(string(got), "lines omitted") {
+		t.Errorf("deletion is silent, no omission marker: %s", got)
 	}
 	if origTokens <= 0 {
 		t.Fatalf("expected origTokens > 0, got %d", origTokens)
@@ -208,24 +247,10 @@ func TestTryForwardWithConnection_RTKEndToEnd(t *testing.T) {
 	stdlog.SetOutput(&logBuf)
 	defer stdlog.SetOutput(os.Stderr)
 
-	var sb strings.Builder
-	for i := 0; i < 300; i++ {
-		sb.WriteString("unique tool log line ")
-		sb.WriteString(strconv.Itoa(i))
-		sb.WriteString("\n")
-	}
-	body, err := json.Marshal(map[string]any{
-		"model": "deepseek-chat",
-		"messages": []any{
-			map[string]any{"role": "tool", "content": sb.String()},
-		},
-	})
-	if err != nil {
-		t.Fatalf("marshal body: %v", err)
-	}
+	body := rtkCommandBody(t, map[string]any{"model": "deepseek-chat"})
 
 	rec := httptest.NewRecorder()
-	err = h.tryForwardWithConnection(forwardRequestParams{
+	err := h.tryForwardWithConnection(forwardRequestParams{
 		Ctx:          context.Background(),
 		W:            rec,
 		Provider:     "deepseek",

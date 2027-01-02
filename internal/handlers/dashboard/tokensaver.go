@@ -15,8 +15,11 @@ import (
 
 // TestRTKRequest represents the request body for POST /api/tokensaver/rtk/test.
 type TestRTKRequest struct {
-	Text   string                `json:"text"`
-	Config *tokensaver.RTKConfig `json:"config,omitempty"`
+	Text string `json:"text"`
+	// Command identifies the output, exactly as in production: without it
+	// the body cannot be identified and the preview returns it untouched.
+	Command string                `json:"command,omitempty"`
+	Config  *tokensaver.RTKConfig `json:"config,omitempty"`
 }
 
 // HandleTestRTK handles POST /api/tokensaver/rtk/test.
@@ -59,7 +62,7 @@ func (h *DashboardHandler) HandleTestRTK(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	res := tokensaver.CompressTextDetailed(req.Text, cfg)
+	res := tokensaver.CompressTextDetailedWithCommand(req.Text, req.Command, cfg)
 	handlerutil.WriteJSON(w, http.StatusOK, res)
 }
 
