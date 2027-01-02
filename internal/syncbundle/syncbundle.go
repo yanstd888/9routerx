@@ -15,8 +15,9 @@
 // Encryption needs ROUTER_MASTER_KEY. Without one, Export still produces the
 // plaintext JSON (an operator may want a portable, diffable snapshot) but
 // Encrypt refuses: the bundle would otherwise land on disk carrying provider
-// credentials with nothing saying so. Import accepts both shapes — the
-// "sxb1:" prefix marks an encrypted blob, its absence a plaintext bundle.
+// credentials with nothing saying so. Import requires the encrypted
+// "sxb1:" shape; a plaintext bundle needs the explicit
+// ROUTERX_ALLOW_PLAINTEXT_BUNDLE=1 opt-in (legacy files only).
 package syncbundle
 
 import (
@@ -53,6 +54,14 @@ var secretSettingKeys = []string{
 	"apiKeySecret",
 	"initialPassword",
 	"masterKey",
+	// 2FA enrollment and host-access credentials: the dashboard JSON export
+	// strips these (exportSecretSettingKeys) and the bundle must too — a
+	// bundle is a config move, not a credential transfer for the target's
+	// second factor or its tunnel/tailnet identity.
+	"totp",
+	"tunnelToken",
+	"tunnelCfApiToken",
+	"tailscaleAuthKey",
 }
 
 // Bundle is one exported configuration snapshot. Sections a gateway does not

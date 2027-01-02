@@ -1,5 +1,5 @@
 // 9RouterX — source port and modifications by https://github.com/yanstd888/ — https://t.me/aiclub_id
-// Bundle import: decrypt (or accept plaintext), validate the schema, and
+// Bundle import: decrypt (plaintext only on explicit opt-in), validate, and
 // upsert every section through the repo's own setters.
 //
 // Idempotency is the contract: every section upserts by its natural key, so
@@ -16,6 +16,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	json "encoding/json/v2"
@@ -60,8 +61,15 @@ func (r ImportReport) String() string {
 	return b.String()
 }
 
+// AllowPlaintextBundleEnv is the explicit opt-in for importing a legacy
+// unencrypted bundle. Export already refuses to write plaintext; accepting
+// it on import by default would let any file an operator is handed install
+// provider credentials and settings with no authenticity at all.
+const AllowPlaintextBundleEnv = "ROUTERX_ALLOW_PLAINTEXT_BUNDLE"
+
 // Import parses blob (decrypting it when it carries the encrypted prefix),
 // validates the schema version, and applies every section it carries.
+// A plaintext bundle is refused unless AllowPlaintextBundleEnv=1.
 func Import(repo *db.Repo, blob []byte) (ImportReport, error) {
 	if repo == nil {
 		return ImportReport{}, fmt.Errorf("syncbundle.Import: nil repo")
@@ -72,6 +80,8 @@ func Import(repo *db.Repo, blob []byte) (ImportReport, error) {
 		if plain, err = Decrypt(blob); err != nil {
 			return ImportReport{}, fmt.Errorf("syncbundle.Import: %w", err)
 		}
+	} else if os.Getenv(AllowPlaintextBundleEnv) != "1" {
+		return ImportReport{}, fmt.Errorf("syncbundle.Import: refusing plaintext bundle; export an encrypted bundle or set %s=1 to import a legacy plaintext file", AllowPlaintextBundleEnv)
 	}
 
 	var bundle Bundle
