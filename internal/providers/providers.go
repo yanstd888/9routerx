@@ -2868,7 +2868,7 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthScheme: "bearer",
 	},
 	"gemini-cli": {
-		BaseURL:    "https://daily-cloudcode-pa.googleapis.com/v1internal",
+		BaseURL:    "https://daily-cloudcode-pa.googleapis.com", // fork: request construction appends /v1internal; a suffix here would double the URL
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 		Format:     "gemini-native",
