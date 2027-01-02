@@ -167,11 +167,7 @@ func (h *MediaHandler) tryAntigravityImageConn(w http.ResponseWriter, r *http.Re
 		return fmt.Errorf("wrap antigravity image request: %w", err)
 	}
 
-	baseURL := strings.TrimRight(providerCfg.BaseURL, "/")
-	if baseURL == "" {
-		baseURL = "https://daily-cloudcode-pa.googleapis.com"
-	}
-	targetURL := fmt.Sprintf("%s/v1internal:generateContent", baseURL)
+	targetURL := antigravityGenerateContentURL(providerCfg.BaseURL)
 
 	httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(wrappedReq))
 	if err != nil {

@@ -285,8 +285,7 @@ func (h *MediaHandler) tryAntigravitySearchConn(w http.ResponseWriter, r *http.R
 		return searchError(http.StatusInternalServerError, fmt.Sprintf("marshal antigravity search request: %v", err))
 	}
 
-	baseURL := strings.TrimRight(providerCfg.BaseURL, "/")
-	targetURL := fmt.Sprintf("%s/v1internal:generateContent", baseURL)
+	targetURL := antigravityGenerateContentURL(providerCfg.BaseURL)
 
 	httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(searchBytes))
 	if err != nil {

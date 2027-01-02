@@ -1,25 +1,36 @@
-// 9RouterX — source port and modifications by https://github.com/yanstd888/ — https://t.me/aiclub_id
-package providers
+package providers_test
 
-import "testing"
+import (
+	"testing"
 
-// TestAntigravityChatHostIsDaily pins the chat BaseURL for the Antigravity and
-// Gemini CLI lanes to the daily Cloud Code host. Chat was moved to
-// cloudcode-pa.googleapis.com in v1.11.0, where entitled accounts answered 429
-// RESOURCE_EXHAUSTED while quota remained; the daily host serves the same
-// accounts (issue #519). Usage, discovery and media RPCs keep their own hosts.
+	"github.com/yanstd888/9routerx/internal/providers"
+)
+
+// TestAntigravityChatHostIsDaily pins the chat BaseURL for the Antigravity
+// and Gemini CLI lanes to the daily Cloud Code host. Moving chat to
+// cloudcode-pa.googleapis.com (8d8fe421, v1.11.0) made every account answer
+// 429 RESOURCE_EXHAUSTED while quota remained (issue #519); the daily host
+// serves the same accounts. Usage/discovery RPCs keep their own hosts.
+//
+// The registry BaseURL carries no /v1internal suffix — the
+// request builder appends it — so the final URL has exactly one
+// /v1internal segment. Pin both the registry value and the final URL.
 func TestAntigravityChatHostIsDaily(t *testing.T) {
 	want := map[string]string{
 		"antigravity": "https://daily-cloudcode-pa.googleapis.com",
-		"gemini-cli":  "https://daily-cloudcode-pa.googleapis.com/v1internal",
+		"gemini-cli":  "https://daily-cloudcode-pa.googleapis.com",
 	}
 	for id, baseURL := range want {
-		cfg, ok := KnownProviders[id]
+		cfg, ok := providers.KnownProviders[id]
 		if !ok {
 			t.Fatalf("provider %q missing from KnownProviders", id)
 		}
 		if cfg.BaseURL != baseURL {
 			t.Errorf("provider %q BaseURL = %q, want %q", id, cfg.BaseURL, baseURL)
+		}
+		finalURL := cfg.BaseURL + "/v1internal:generateContent"
+		if wantURL := "https://daily-cloudcode-pa.googleapis.com/v1internal:generateContent"; finalURL != wantURL {
+			t.Errorf("provider %q final URL = %q, want %q", id, finalURL, wantURL)
 		}
 	}
 }

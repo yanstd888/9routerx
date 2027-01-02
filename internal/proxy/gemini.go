@@ -20,9 +20,82 @@ import (
 	"github.com/yanstd888/9routerx/internal/translator"
 )
 
+// antigravityDailyBaseURL is the Cloud Code host that serves Antigravity
+// chat for entitled accounts; antigravityFallbackBaseURL is the current
+// host, kept as a second attempt for when the legacy daily host is gone
+// (transport failure, 404/410, gateway 5xx). Quota/auth/client errors
+// (429/401/403/400) never fall back: the second host would only repeat
+// them, and a real quota 429 must surface for cooldown handling.
+const (
+	antigravityDailyBaseURL    = "https://daily-cloudcode-pa.googleapis.com"
+	antigravityFallbackBaseURL = "https://cloudcode-pa.googleapis.com"
+)
+
 // ForwardGemini sends an OpenAI-format request to a Gemini-native endpoint.
-// projectID is non-empty for antigravity (cloudcode-pa.googleapis.com).
+// projectID is non-empty for antigravity. Antigravity/gemini-cli chat
+// targets the daily host first and falls back to the current host only
+// when the daily host itself appears gone (see hostFallbackEligible).
 func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.ProviderConfig, apiKey, bodyStr string, isStream bool, projectID, modelName string) (*http.Response, error) {
+	resp, err := forwardGeminiOnce(ctx, client, cfg, apiKey, bodyStr, isStream, projectID, modelName, "")
+	if err == nil || projectID == "" || cfg == nil || !hostFallbackEligible(ctx, err) {
+		return resp, err
+	}
+	base := strings.TrimRight(cfg.BaseURL, "/")
+	var alt string
+	switch base {
+	case antigravityDailyBaseURL:
+		alt = antigravityFallbackBaseURL
+	case antigravityDailyBaseURL + "/v1internal":
+		alt = antigravityFallbackBaseURL + "/v1internal"
+	default:
+		return resp, err
+	}
+	log.Warn("gemini", "daily cloudcode host unreachable, retrying on fallback host", "model", modelName, "error", err)
+	fbResp, fbErr := forwardGeminiOnce(ctx, client, cfg, apiKey, bodyStr, isStream, projectID, modelName, alt)
+	if fbErr == nil {
+		return fbResp, nil
+	}
+	// The fallback host answers 429 RESOURCE_EXHAUSTED to entitled Starter
+	// accounts even when quota is untouched. If the daily attempt was not
+	// itself a quota/auth verdict, a fallback 429/401/403 must not become
+	// one: the handler would block the model as if quota were spent.
+	// Surface the original daily error instead.
+	var fbUErr *UpstreamError
+	if errors.As(fbErr, &fbUErr) {
+		switch fbUErr.StatusCode {
+		case http.StatusTooManyRequests, http.StatusUnauthorized, http.StatusForbidden:
+			log.Warn("gemini", "fallback host verdict discarded; daily error stands", "model", modelName, "fallbackStatus", fbUErr.StatusCode, "error", err)
+			return nil, err
+		}
+	}
+	return nil, fmt.Errorf("fallback host also failed (%s); original daily error: %w", fbErr.Error(), err)
+}
+
+// hostFallbackEligible reports whether a failed daily-host attempt may be
+// retried on the fallback host: transport failures and host-gone/gateway
+// statuses only. Context cancellation and quota/auth/client verdicts are
+// final.
+func hostFallbackEligible(ctx context.Context, err error) bool {
+	if err == nil || ctx.Err() != nil {
+		return false
+	}
+	var uErr *UpstreamError
+	if errors.As(err, &uErr) {
+		switch uErr.StatusCode {
+		case http.StatusNotFound, http.StatusGone,
+			http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			return true
+		}
+		return false
+	}
+	// Only a genuine transport failure may retry. Translation, wrap, and
+	// request-construction errors are deterministic: retrying them on the
+	// second host repeats the same failure and buries the original error.
+	var urlErr *url.Error
+	return errors.As(err, &urlErr)
+}
+
+func forwardGeminiOnce(ctx context.Context, client *http.Client, cfg *providers.ProviderConfig, apiKey, bodyStr string, isStream bool, projectID, modelName, baseURLOverride string) (*http.Response, error) {
 	body := []byte(bodyStr)
 	if projectID != "" {
 		// Body-inspecting tier resolution (upstream getModelUpstreamId): an
@@ -88,6 +161,9 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 	// (/v1beta, /v1internal, /v1) or an OpenAI-compatible path; this function
 	// appends its own version below, so keep only the origin up to it.
 	baseURL := strings.TrimRight(cfg.BaseURL, "/")
+	if baseURLOverride != "" {
+		baseURL = strings.TrimRight(baseURLOverride, "/")
+	}
 	if idx := strings.Index(baseURL, "/v1"); idx != -1 {
 		baseURL = baseURL[:idx]
 	}
@@ -138,7 +214,7 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 		errBody, readErr := io.ReadAll(io.LimitReader(resp.Body, constants.UpstreamErrLimit))
 		_ = resp.Body.Close()
 		if readErr != nil {
-			return nil, fmt.Errorf("upstream returned %d and body read failed: %w", resp.StatusCode, readErr)
+			return nil, &UpstreamError{StatusCode: resp.StatusCode, Body: errBody, Header: resp.Header, ReadErr: readErr}
 		}
 		// A request body can hold the operator's prompt and credentials. Only
 		// write it to disk when the operator explicitly opted in; off by default.
