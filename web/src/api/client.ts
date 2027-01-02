@@ -58,6 +58,29 @@ export interface ComboModelTestResult {
   status?: number
 }
 
+/** Per-member health status GET /api/combos derives from connection rows. */
+export type ComboMemberHealthStatus =
+  | 'ok'
+  | 'cooldown'
+  | 'error'
+  | 'disabled'
+  | 'no-connection'
+  | 'nested-combo'
+  | 'unknown'
+
+/** One combo member's derived health snapshot (never stored server-side). */
+export interface ComboMemberHealth {
+  member: string
+  provider?: string
+  model?: string
+  status: ComboMemberHealthStatus
+  lastError?: string
+  /** RFC3339 — when the last error was recorded. */
+  lastAt?: string
+  /** RFC3339 — cooldown/lock recovery time, when cooling down. */
+  until?: string
+}
+
 export interface Combo {
   id: string
   name: string
@@ -70,6 +93,8 @@ export interface Combo {
   matchRules?: string
   /** Derived server-side: the members the rules currently own. */
   autoMembers?: string[]
+  /** Derived server-side: per-member last known state, in ladder order. */
+  memberHealth?: ComboMemberHealth[]
   /** N3 spending ceiling in USD micros; absent/0 = unbounded. */
   budgetLimitMicros?: number
   /** Budget window the ceiling is measured over. */
