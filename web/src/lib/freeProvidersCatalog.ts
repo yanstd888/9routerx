@@ -561,10 +561,10 @@ export const FALLBACK_CATALOG = {
     {
       "id": "supertoken",
       "name": "SuperToken",
-      "url": "https://std.ai.id",
+      "url": "https://supertoken.id",
       "page_url": "https://yanstd888.github.io/awesome-free-ai/s/supertoken/",
       "signup_url": null,
-      "base_url": "https://std.ai.id/v1",
+      "base_url": "https://api.supertoken.id/v1",
       "openai_compatible": true,
       "keyless": false,
       "ninerouterx_id": null,

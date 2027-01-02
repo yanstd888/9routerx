@@ -459,6 +459,17 @@ var modelCapabilities = map[string]Capabilities{
 	"kimi-for-coding-highspeed": {Vision: true, VideoInput: true, Reasoning: true, Tools: true, ThinkingFormat: "kimi", ThinkingCanDisable: new(false)},
 	"kimi-k2.7-code":            {Vision: true, VideoInput: true, Reasoning: true, Tools: true, ThinkingFormat: "kimi", ThinkingCanDisable: new(false)},
 	"kimi-k2.7-code-highspeed":  {Vision: true, VideoInput: true, Reasoning: true, Tools: true, ThinkingFormat: "kimi", ThinkingCanDisable: new(false)},
+	// SubQ Savant: 4M-token window shared by input and output, text/image/file
+	// input, tools and structured outputs, reasoning always on with
+	// reasoning_effort low/high/max (no off switch). MaxOutput is the shared
+	// 4M window: no separate output cap is published, and stating it
+	// explicitly prevents the generic 4096 fallback from understating it.
+	// These live in the canonical table, not a provider block: SubQ is served
+	// through custom OpenAI-compatible nodes whose id is a UUID, and a
+	// provider-keyed override is unreachable from those ids.
+	"subq-savant-1.4":    {Vision: true, PDF: true, Tools: true, Reasoning: true, ThinkingFormat: "subq", ThinkingCanDisable: new(false), ThinkingEffortSupported: true, ContextWindow: 4194304, MaxOutput: 4194304},
+	"subq-savant-1.5":    {Vision: true, PDF: true, Tools: true, Reasoning: true, ThinkingFormat: "subq", ThinkingCanDisable: new(false), ThinkingEffortSupported: true, ContextWindow: 4194304, MaxOutput: 4194304},
+	"subq-savant-latest": {Vision: true, PDF: true, Tools: true, Reasoning: true, ThinkingFormat: "subq", ThinkingCanDisable: new(false), ThinkingEffortSupported: true, ContextWindow: 4194304, MaxOutput: 4194304},
 }
 
 // codexExtendedContextWindow is the context window the codex registry
@@ -568,15 +579,6 @@ var providerCapabilities = map[string]map[string]Capabilities{
 		"MiniMaxAI/MiniMax-M2.5":                {Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingEffortSupported: true, ContextWindow: 1048576, MaxOutput: 65536},
 		"Qwen/Qwen3.6-Max-Preview":              {Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingEffortSupported: true, ContextWindow: 1000000, MaxOutput: 32768},
 		"Qwen/Qwen3.6-Plus":                     {Vision: true, Reasoning: true, Tools: true, ThinkingFormat: "openai", ThinkingEffortSupported: true, ContextWindow: 1000000, MaxOutput: 32768},
-	},
-	// SubQ Savant: 4M-token window shared by input and output, text/image/file
-	// input, tools and structured outputs, reasoning always on with
-	// reasoning_effort low/high/max (no off switch). MaxOutput is the shared
-	// 4M window: no separate output cap is published, and stating it
-	// explicitly prevents the generic 4096 fallback from understating it.
-	"subq": {
-		"subq-savant-1.4":    {Vision: true, PDF: true, Tools: true, Reasoning: true, ThinkingFormat: "subq", ThinkingCanDisable: new(false), ThinkingEffortSupported: true, ContextWindow: 4194304, MaxOutput: 4194304},
-		"subq-savant-latest": {Vision: true, PDF: true, Tools: true, Reasoning: true, ThinkingFormat: "subq", ThinkingCanDisable: new(false), ThinkingEffortSupported: true, ContextWindow: 4194304, MaxOutput: 4194304},
 	},
 	"poe": {
 		"gpt-5.2":         {Tools: true},

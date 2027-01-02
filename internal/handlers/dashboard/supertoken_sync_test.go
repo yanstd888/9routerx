@@ -32,7 +32,7 @@ func TestSuperTokenSyncAddsOnlyNewModels(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := withProbeStub(t, func(call int, p capturedProbe) (int, []byte, error) {
-		if p.method != http.MethodGet || p.url != "https://std.ai.id/v1/models" || p.headers.Get("Authorization") != "Bearer test-key" {
+		if p.method != http.MethodGet || p.url != "https://api.supertoken.id/v1/models" || p.headers.Get("Authorization") != "Bearer test-key" {
 			t.Fatalf("unexpected SuperToken catalogue request to %s %s or wrong authorization", p.method, p.url)
 		}
 		if call == 0 {
