@@ -169,13 +169,12 @@ func apiKeySecretFor(k *models.APIKey, privileged bool) string {
 	return k.Key
 }
 
-// apiKeyDisplay returns the masked value for a key, falling back to masking
-// the plaintext on the fly for a row that never recorded one.
+// apiKeyDisplay returns the masked value for a key. The stored keyDisplay
+// is never returned verbatim: a pre-#888 row stores the 8+4 "***" mask,
+// which discloses a 9–12 rune key whole. db.DisplayMask reduces every
+// stored spelling to the one bullet format the dashboard renders.
 func apiKeyDisplay(k *models.APIKey) string {
-	if k.KeyDisplay != nil && *k.KeyDisplay != "" {
-		return *k.KeyDisplay
-	}
-	return maskClientKey(k.Key)
+	return db.DisplayMask(k)
 }
 
 // maskClientKey shows the first/last few chars of a client key (dashboard
@@ -190,15 +189,7 @@ func apiKeyDisplay(k *models.APIKey) string {
 // width, so the row does not reflow when the operator presses reveal and the
 // buttons beside the value stay where they were.
 func maskClientKey(key string) string {
-	n := handlerutil.RuneCount(key)
-	if n <= 12 {
-		return "***"
-	}
-	const prefix = 6
-	const suffix = 4
-	return handlerutil.RunePrefix(key, prefix) +
-		strings.Repeat("•", n-prefix-suffix) +
-		handlerutil.RuneSuffix(key, suffix)
+	return keikey.Mask(key)
 }
 
 // apiKeyIDs collects the non-empty ids of a key listing, for the single
@@ -277,13 +268,21 @@ func (h *DashboardHandler) HandleCreateApiKey(w http.ResponseWriter, r *http.Req
 	if req.Key == "" {
 		req.Key = "sk-" + strings.ReplaceAll(uuid.New().String(), "-", "")
 	}
+	if strings.Contains(req.Key, "*") {
+		// A caller-supplied key containing "*" could impersonate a mask
+		// spelling (shape-based mask recognition would pass it through
+		// unmasked, or re-mask a stored display into "***"). Reject it
+		// at creation; minted keys never contain one.
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "key must not contain '*'")
+		return
+	}
 
 	verifier, err := keikey.Hash(req.Key)
 	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	display := handlerutil.MaskAPIKey(req.Key)
+	display := keikey.Mask(req.Key)
 
 	// Write-ahead audit: the create is trailed before it happens, so a failed
 	// create still leaves a trace. The secret never enters the log — the id
@@ -334,7 +333,7 @@ func (h *DashboardHandler) HandleRotateApiKey(w http.ResponseWriter, r *http.Req
 	// Write-ahead audit, like create/update/toggle/delete: the new secret is
 	// never logged, only that this key's credential was replaced.
 	h.recordAudit(r, AuditActionRotateKey, id, apiKeyAuditState(existing), map[string]any{"id": id, "rotated": true})
-	if err := h.Repo.RotateApiKeySecret(id, verifier, keikey.LookupHash(plaintext), handlerutil.MaskAPIKey(plaintext)); err != nil {
+	if err := h.Repo.RotateApiKeySecret(id, verifier, keikey.LookupHash(plaintext), keikey.Mask(plaintext)); err != nil {
 		log.Error("apikeys", "rotate: store secret failed", "error", err)
 		handlerutil.WriteJSONError(w, http.StatusInternalServerError, err.Error())
 		return

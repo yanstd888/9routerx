@@ -177,7 +177,7 @@ func TestExportStripsAuthSecretsAndMasksKeys(t *testing.T) {
 	if strings.Contains(string(plain), "sk-client-secret-value-1234567890") {
 		t.Fatalf("client api key value leaked into the bundle")
 	}
-	if !strings.Contains(string(plain), `"keyMasked":"sk-****7890"`) {
+	if !strings.Contains(string(plain), `"keyMasked":"sk-c`) || !strings.Contains(string(plain), `7890"`) || strings.Contains(string(plain), "****") {
 		t.Fatalf("masked key shape missing: %s", plain)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/yanstd888/9routerx/internal/handlerutil"
+	"github.com/yanstd888/9routerx/internal/keikey"
 	"github.com/yanstd888/9routerx/internal/models"
 )
 
@@ -313,12 +314,12 @@ func IsHashedKeyRow(k *models.APIKey) bool {
 	return k != nil && strings.HasPrefix(k.Key, hashedKeyPrefix)
 }
 
-// LedgerIdentity returns the secret spelling the usage ledger and the budget
-// reader match for this key. A legacy row still holds its plaintext, so the
-// ledger can carry it verbatim; a hash-only row has no plaintext left and the
-// mask recorded at issuance is the only form its spend can be matched on.
-// MaskAPIKey is idempotent, so a caller that still expects a raw key can pass
-// either spelling to the existing readers unchanged.
+// LedgerIdentity returns the secret spelling historical usage rows may
+// carry for this key: the plaintext for a legacy row, the mask recorded at
+// issuance for a hash-only row. It is a matching spelling, not an identity
+// — masks collide between distinct short keys, so new ledger rows are
+// attributed by LedgerKeyID and readers match every spelling in
+// ledgerSpellingsFor.
 func LedgerIdentity(k *models.APIKey) string {
 	if k == nil {
 		return ""
@@ -332,20 +333,175 @@ func LedgerIdentity(k *models.APIKey) string {
 	return ""
 }
 
-// LedgerMask returns the masked spelling this gateway records in usageHistory
-// for the key: the mask of the plaintext while a legacy row still holds one,
-// otherwise the mask stored when the secret was issued.
+// ledgerKeyIDPrefix namespaces the per-key ledger identity written into
+// usageHistory.clientKey. The prefix keeps it disjoint from every mask or
+// raw-key spelling a historical row can carry.
+const ledgerKeyIDPrefix = "kid:"
+
+// LedgerKeyID returns the stable per-key ledger identity: the key row's id,
+// namespaced. It is independent of the display mask (which collides for
+// short custom keys) and survives secret rotation, which keeps the row id
+// and its usage history. Empty when the row has no id.
+func LedgerKeyID(k *models.APIKey) string {
+	if k == nil || k.ID == "" {
+		return ""
+	}
+	return ledgerKeyIDPrefix + k.ID
+}
+
+// LedgerMask returns the masked spelling for the key, preferring the mask
+// stored on the row (keyDisplay) over re-deriving one from the plaintext:
+// the stored value is the spelling historical rows were actually written
+// with, and shape inference on a re-masked value is how short-key masks
+// used to collapse into each other.
 func LedgerMask(k *models.APIKey) string {
 	if k == nil {
 		return ""
 	}
+	if k.KeyDisplay != nil && *k.KeyDisplay != "" {
+		return *k.KeyDisplay
+	}
 	if !IsHashedKeyRow(k) && k.Key != "" {
 		return handlerutil.MaskAPIKey(k.Key)
 	}
-	if k.KeyDisplay != nil {
-		return *k.KeyDisplay
-	}
 	return ""
+}
+
+// ledgerSpellings is every spelling a usageHistory row can carry for one
+// key, split by column: clientKey holds the client attribution, apiKey the
+// provider credential this build writes (or the client key the upstream
+// Next.js dashboard wrote). Readers match the union so historical rows
+// keep counting after the identity change.
+type ledgerSpellings struct {
+	client []string
+	api    []string
+}
+
+func dedupeSpellings(in []string) []string {
+	seen := make(map[string]bool, len(in))
+	out := in[:0]
+	for _, s := range in {
+		if s == "" || seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	return out
+}
+
+// ledgerSpellingsFor resolves a key row's spellings: the kid identity new
+// rows are written with, the stored display mask, the current mask, the
+// pre-#888 legacy mask historical rows carry, and (apiKey column only)
+// the raw plaintext a legacy/Next.js row may hold.
+func ledgerSpellingsFor(k *models.APIKey) ledgerSpellings {
+	if k == nil {
+		return ledgerSpellings{}
+	}
+	display := ""
+	if k.KeyDisplay != nil {
+		display = *k.KeyDisplay
+	}
+	if IsHashedKeyRow(k) || k.Key == "" {
+		return ledgerSpellings{
+			client: dedupeSpellings([]string{LedgerKeyID(k), display}),
+			api:    dedupeSpellings([]string{display}),
+		}
+	}
+	masked := handlerutil.MaskAPIKey(k.Key)
+	legacy := handlerutil.LegacyMaskAPIKey(k.Key)
+	return ledgerSpellings{
+		client: dedupeSpellings([]string{LedgerKeyID(k), display, masked, legacy}),
+		api:    dedupeSpellings([]string{k.Key, display, masked, legacy}),
+	}
+}
+
+// resolveLedgerSpellings maps the identity a caller holds — a kid ledger
+// identity, a raw secret, or a stored mask — to the row's full spelling
+// set when the row can be found, so budget/quota readers attribute new
+// kid rows and historical mask rows to the same key. An unresolvable
+// value degrades to its own raw spellings.
+func (r *Repo) resolveLedgerSpellings(identity string) (ledgerSpellings, string) {
+	if id, ok := strings.CutPrefix(identity, ledgerKeyIDPrefix); ok && id != "" {
+		if row, err := r.GetApiKeyByID(id); err == nil && row != nil {
+			return ledgerSpellingsFor(row), row.ID
+		}
+		return ledgerSpellings{client: []string{identity}}, id
+	}
+	if row, err := r.GetApiKeyByKey(identity); err == nil && row != nil {
+		return ledgerSpellingsFor(row), row.ID
+	}
+	return ledgerSpellingsForRaw(identity), ""
+}
+
+// ledgerSpellingsForRaw resolves spellings from a bare secret (or a stored
+// mask passed where a secret was expected): the value itself plus both
+// mask generations. No kid identity — a bare secret does not name a row.
+func ledgerSpellingsForRaw(raw string) ledgerSpellings {
+	if raw == "" {
+		return ledgerSpellings{}
+	}
+	masked := handlerutil.MaskAPIKey(raw)
+	legacy := handlerutil.LegacyMaskAPIKey(raw)
+	return ledgerSpellings{
+		client: dedupeSpellings([]string{raw, masked, legacy}),
+		api:    dedupeSpellings([]string{raw, masked, legacy}),
+	}
+}
+
+// DisplayMask returns the operator-facing masked form of a key, in the one
+// bullet format the dashboard renders (keikey.Mask: head 4 + bullets +
+// tail 4, "***" for short keys). A stored keyDisplay is never returned
+// verbatim unless it is already a bullet mask with a bounded reveal: rows
+// written before #888 stored the 8+4 "***" mask, which for a 9–12 rune
+// key discloses the whole secret, and an imported display column can hold
+// anything. Those values are reduced to the short-key reveal (head 4 +
+// tail 2) or re-masked, so no listing can hand back a usable credential.
+// Ledger attribution does not use this value — see LedgerKeyID — so
+// redacting it cannot orphan the key's spend.
+func DisplayMask(k *models.APIKey) string {
+	if k == nil {
+		return ""
+	}
+	if k.KeyDisplay != nil && *k.KeyDisplay != "" {
+		display := *k.KeyDisplay
+		if strings.Contains(display, "•") {
+			head, tail, _ := strings.Cut(display, "•")
+			tail = strings.TrimLeft(tail, "•")
+			if handlerutil.RuneCount(head) <= 6 && handlerutil.RuneCount(tail) <= 4 && !strings.Contains(tail, "•") {
+				return display
+			}
+			return keikey.Mask(display)
+		}
+		if strings.Contains(display, "…") {
+			// Ellipsis mask from an older build: bounded reveal already,
+			// rendered in the bullet format like every other display.
+			head, tail, _ := strings.Cut(display, "…")
+			if handlerutil.RuneCount(head) <= 6 && handlerutil.RuneCount(tail) <= 4 {
+				return head + "•••" + tail
+			}
+			return keikey.Mask(display)
+		}
+		if handlerutil.IsMaskedAPIKey(display) {
+			if display == "***" {
+				return display
+			}
+			head, tail, _ := strings.Cut(display, "***")
+			return handlerutil.RunePrefix(head, 4) + "•••" + handlerutil.RuneSuffix(tail, 2)
+		}
+		return keikey.Mask(display)
+	}
+	if !IsHashedKeyRow(k) && k.Key != "" {
+		return keikey.Mask(k.Key)
+	}
+	return "***"
+}
+
+// DisplayMaskPtr is DisplayMask as a pointer, for listing shapes that
+// carry the display as an optional field.
+func DisplayMaskPtr(k *models.APIKey) *string {
+	mask := DisplayMask(k)
+	return &mask
 }
 
 // HashApiKeyRow fills the F-6 hash columns for a row and replaces the

@@ -75,7 +75,7 @@ func (h *ChatHandler) resilienceAdmitProbe(ctx context.Context, provider string,
 	// dashboard's own diagnostics) reserves unweighted, which is the FIFO
 	// order.
 	if caller := middleware.AuthenticatedApiKeyFromContext(ctx); caller != nil {
-		release, probe, ok := h.Resilience.ReserveForKeyProbe(ctx, providers.ResolveAlias(provider), account, proxy, db.LedgerMask(caller))
+		release, probe, ok := h.Resilience.ReserveForKeyProbe(ctx, providers.ResolveAlias(provider), account, proxy, db.LedgerKeyID(caller))
 		if !ok {
 			return nil, nil, false
 		}

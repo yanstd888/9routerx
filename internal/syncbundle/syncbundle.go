@@ -279,7 +279,7 @@ func exportAPIKeys(repo *db.Repo) ([]KeyMeta, error) {
 			// A hash-only row's key column holds a sentinel derived from its
 			// lookup hash, so masking that column would ship a fragment of the
 			// index. The stored mask is what identifies the row to an operator.
-			KeyMasked:            maskKey(db.LedgerIdentity(k)),
+			KeyMasked:            db.DisplayMask(k),
 			Name:                 k.Name,
 			MachineID:            k.MachineID,
 			IsActive:             k.IsActive,
@@ -317,19 +317,6 @@ func exportAPIKeys(repo *db.Repo) ([]KeyMeta, error) {
 func stripSecretSettings(settings map[string]any) {
 	for _, key := range secretSettingKeys {
 		delete(settings, key)
-	}
-}
-
-// maskKey keeps the shape a human needs to recognise a key ("sk-ab…wxyz")
-// and nothing a client could authenticate with.
-func maskKey(key string) string {
-	switch {
-	case key == "":
-		return ""
-	case len(key) <= 8:
-		return "****"
-	default:
-		return key[:3] + "****" + key[len(key)-4:]
 	}
 }
 

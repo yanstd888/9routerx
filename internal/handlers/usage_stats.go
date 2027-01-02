@@ -217,6 +217,17 @@ func maskAPIKeyForStats(key string) string {
 	if trimmed == "" || trimmed == "local-no-key" || trimmed == "***" {
 		return ""
 	}
+	if strings.HasPrefix(trimmed, "kid:") {
+		// The per-key ledger identity is attribution, not a display
+		// spelling; never render the row id as if it were a mask.
+		return ""
+	}
+	// An existing mask is already safe to show and must keep its identity:
+	// a 9-rune 4+2 mask fell into the <=12 raw-key rule below and every
+	// distinct short-key mask collapsed to the same "s***" bucket.
+	if handlerutil.IsMaskedAPIKey(trimmed) || strings.Contains(trimmed, "•") {
+		return trimmed
+	}
 	if handlerutil.RuneCount(trimmed) <= 12 {
 		return handlerutil.RunePrefix(trimmed, 1) + "***"
 	}
@@ -330,13 +341,24 @@ func HandleUsageStats(repo *db.Repo) http.HandlerFunc {
 				if k.Name == nil || *k.Name == "" {
 					continue
 				}
-				// LedgerIdentity resolves the spelling the ledger actually
-				// carries: the plaintext for a legacy row, the stored mask for a
-				// hash-only one. Index it and its masked form, so a stored row
-				// resolves either way without ever leaking the secret.
+				// Index every spelling a ledger row can carry for this
+				// key — kid identity, plaintext/stored mask, display mask
+				// and both mask generations — so a stored row resolves
+				// to the friendly name either way without leaking the
+				// secret.
+				for _, spelling := range []string{
+					db.LedgerKeyID(k), db.LedgerIdentity(k),
+					db.LedgerMask(k), db.DisplayMask(k),
+				} {
+					if spelling != "" {
+						keyNames[spelling] = *k.Name
+					}
+				}
 				if secret := db.LedgerIdentity(k); secret != "" {
-					keyNames[secret] = *k.Name
 					if m := maskAPIKeyForStats(secret); m != "" {
+						keyNames[m] = *k.Name
+					}
+					if m := handlerutil.LegacyMaskAPIKey(secret); m != "" && m != "***" {
 						keyNames[m] = *k.Name
 					}
 				}

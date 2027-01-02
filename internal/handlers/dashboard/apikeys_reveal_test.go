@@ -264,8 +264,8 @@ func TestApiKeyFromBeforeHashingIsNotFabricated(t *testing.T) {
 		if got, _ := row["key"].(string); got != "" {
 			t.Errorf("hashed row key = %q, want empty (the plaintext is unrecoverable)", got)
 		}
-		if got, _ := row["keyDisplay"].(string); got != "sk-leg…alue" {
-			t.Errorf("hashed row keyDisplay = %q, want the stored mask", got)
+		if got, _ := row["keyDisplay"].(string); got != "sk-leg•••alue" {
+			t.Errorf("hashed row keyDisplay = %q, want the stored mask in bullet form", got)
 		}
 		return
 	}

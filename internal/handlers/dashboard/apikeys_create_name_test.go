@@ -105,3 +105,42 @@ func TestHandleCreateApiKeyNameIsTrimmedAndCapped(t *testing.T) {
 		})
 	}
 }
+
+// A caller-supplied key containing "*" could impersonate a mask spelling:
+// shape-based mask recognition would pass it through unmasked. Creation
+// refuses it, and a minted key's stored display is the bullet format the
+// dashboard renders (never the "***" spelling).
+func TestHandleCreateApiKeyRejectsAsteriskAndStoresBulletDisplay(t *testing.T) {
+	repo, cleanup := setupTestDB(t)
+	defer cleanup()
+	router := setupTestRouter(repo)
+
+	raw, _ := json.Marshal(map[string]any{"name": "star", "key": "sk-a***od"})
+	req := httptest.NewRequest(http.MethodPost, "/api/keys", bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("POST /api/keys with * key = %d, want 400 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if keys, err := repo.GetApiKeys(); err != nil || len(keys) != 0 {
+		t.Fatalf("refused create left keys=%v err=%v", keys, err)
+	}
+
+	raw, _ = json.Marshal(map[string]any{"name": "minted"})
+	req = httptest.NewRequest(http.MethodPost, "/api/keys", bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/keys minted = %d (body: %s)", rec.Code, rec.Body.String())
+	}
+	row := listKeys(t, router)
+	display, _ := row["keyDisplay"].(string)
+	if !strings.Contains(display, "•") || strings.Contains(display, "*") {
+		t.Errorf("keyDisplay = %q, want bullet mask", display)
+	}
+	if !strings.HasPrefix(display, "sk-") {
+		t.Errorf("keyDisplay = %q, want sk- prefix", display)
+	}
+}

@@ -3,7 +3,11 @@ package handlerutil
 
 import "strings"
 
-// MaskAPIKey returns the form of an API key that is safe to persist and display.
+// MaskAPIKey returns the masked form of an API key that is safe to display
+// and to group by. It is NOT a ledger identity: reduced masks collide
+// between distinct short keys, so quota/budget attribution keys off the
+// key row id (db.LedgerKeyID) and treats masks only as historical
+// spellings to match.
 //
 // The tail is kept because every key an instance mints shares the same
 // `sk-{machineId}` prefix, so a prefix-only mask collapses a whole team key set
@@ -24,7 +28,7 @@ func MaskAPIKey(key string) string {
 	// hash-only key row, re-masked by ledger readers) passes through. Without
 	// this the 15-rune mask of a real key falls into the short-key branch and
 	// re-masks to a different spelling, so usage rows stop matching their key.
-	if isMaskedAPIKey(trimmed) {
+	if IsMaskedAPIKey(trimmed) {
 		return trimmed
 	}
 	switch n := RuneCount(trimmed); {
@@ -37,10 +41,12 @@ func MaskAPIKey(key string) string {
 	}
 }
 
-// isMaskedAPIKey reports whether s is exactly a shape MaskAPIKey produces:
+// IsMaskedAPIKey reports whether s is exactly a shape MaskAPIKey produces:
 // "***", a 4+2 short-key mask, or the historical 8+4 mask, with no other
-// asterisks. A real key cannot collide: minted keys carry no asterisks.
-func isMaskedAPIKey(s string) bool {
+// asterisks. Caller-supplied keys containing "*" are rejected at creation
+// so a raw key cannot impersonate a mask; readers that hold the key row
+// use its stored keyDisplay instead of inferring from shape.
+func IsMaskedAPIKey(s string) bool {
 	if s == "***" {
 		return true
 	}
@@ -55,4 +61,17 @@ func isMaskedAPIKey(s string) bool {
 		return RuneCount(tail) == 4
 	}
 	return false
+}
+
+// LegacyMaskAPIKey reproduces the pre-#888 mask spelling (8 head + 4 tail,
+// "***" at 8 runes or fewer) exactly as historical usage rows recorded it.
+// It exists only so ledger readers can still match those rows; the 8+4
+// reveal discloses 9–12 rune keys whole, so this form must never be
+// written, displayed, or used as an identity again.
+func LegacyMaskAPIKey(key string) string {
+	trimmed := strings.TrimSpace(key)
+	if RuneCount(trimmed) <= 8 {
+		return "***"
+	}
+	return RunePrefix(trimmed, 8) + "***" + RuneSuffix(trimmed, 4)
 }

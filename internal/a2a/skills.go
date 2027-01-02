@@ -113,7 +113,7 @@ func skillListKeys(ctx context.Context, repo *db.Repo, p sendParams) (map[string
 		}
 		out = append(out, keyMeta{
 			ID: k.ID, Name: k.Name, IsActive: k.IsActive,
-			ExpiresAt: k.ExpiresAt, UsedCount: k.UsedCount, Display: k.KeyDisplay,
+			ExpiresAt: k.ExpiresAt, UsedCount: k.UsedCount, Display: db.DisplayMaskPtr(k),
 		})
 	}
 	return map[string]any{"keys": out, "total": len(out)}, nil

@@ -139,13 +139,19 @@ func (r *Repo) quotaResetIDForKey(ctx context.Context, rawKey string) (int, erro
 func apiKeyTokenUsageBatchQuery(n int) string {
 	rows := make([]string, n)
 	for i := range rows {
-		rows[i] = "(?,?,?,?)"
+		rows[i] = "(?,?,?,?,?,?,?)"
 	}
-	return `WITH k(keyId, rawKey, maskedKey, mark) AS (VALUES ` + strings.Join(rows, ",") + `)
+	// clientKey terms: the kid identity new rows carry, then the historical
+	// spellings (stored display, current mask, pre-#888 legacy mask).
+	// apiKey terms: the raw secret a Next.js row may hold, plus the masks.
+	// Empty spellings are bound as the kid value by the caller, so no term
+	// can match the empty clientKey of a no-key row.
+	return `WITH k(keyId, kid, displayKey, maskedKey, legacyKey, rawKey, mark) AS (VALUES ` + strings.Join(rows, ",") + `)
 SELECT k.keyId,
   (SELECT COALESCE(SUM(COALESCE(u.promptTokens,0) + COALESCE(u.completionTokens,0)), 0)
      FROM usageHistory u
-     WHERE (u.clientKey = k.maskedKey OR u.apiKey = k.rawKey OR u.apiKey = k.maskedKey)
+     WHERE (u.clientKey = k.kid OR u.clientKey = k.displayKey OR u.clientKey = k.maskedKey OR u.clientKey = k.legacyKey
+         OR u.apiKey = k.rawKey OR u.apiKey = k.displayKey OR u.apiKey = k.maskedKey OR u.apiKey = k.legacyKey)
        AND u.id > k.mark)
   + COALESCE((SELECT tokens FROM usageLedgerCarryover WHERE keyId = k.keyId), 0)
   AS used
@@ -157,8 +163,9 @@ FROM k`
 // read it replaces paid three queries and one ledger index scan per row.
 //
 // Each row's spend is computed by the same terms GetApiKeyTokenUsageByID uses
-// for a single key: the history sum over the key's three recorded spellings
-// (masked in clientKey, raw and masked in apiKey), bounded below by the key's
+// for a single key: the history sum over the key's recorded spellings
+// (kid identity and historical masks in clientKey, raw and masks in apiKey),
+// bounded below by the key's
 // reset mark, plus its carryover. The marks are read once per page and travel
 // through the ledger statement as a CTE column, so a key reset between two
 // listings starts at zero here exactly as it does for the limiter.
@@ -180,8 +187,7 @@ func (r *Repo) GetApiKeyTokenUsageForKeys(ctx context.Context, keys []*models.AP
 	seen := make(map[string]bool, len(keys))
 	pending := make([]*models.APIKey, 0, len(keys))
 	for _, k := range keys {
-		secret := LedgerIdentity(k)
-		if k == nil || k.ID == "" || secret == "" || seen[k.ID] {
+		if k == nil || k.ID == "" || seen[k.ID] {
 			continue
 		}
 		seen[k.ID] = true
@@ -224,12 +230,21 @@ func (r *Repo) GetApiKeyTokenUsageForKeys(ctx context.Context, keys []*models.AP
 		return nil, fmt.Errorf("get api key token usage for keys: read mark: %w", err)
 	}
 
-	args := make([]any, 0, 4*len(pending))
+	args := make([]any, 0, 7*len(pending))
 	cteRows := make([]string, 0, len(pending))
 	for _, k := range pending {
-		secret := LedgerIdentity(k)
-		cteRows = append(cteRows, "(?,?,?,?)")
-		args = append(args, k.ID, secret, handlerutil.MaskAPIKey(secret), marks[k.ID])
+		kid := LedgerKeyID(k)
+		display, masked, legacy, raw := kid, kid, kid, kid
+		if k.KeyDisplay != nil && *k.KeyDisplay != "" {
+			display = *k.KeyDisplay
+		}
+		if !IsHashedKeyRow(k) && k.Key != "" {
+			raw = k.Key
+			masked = handlerutil.MaskAPIKey(k.Key)
+			legacy = handlerutil.LegacyMaskAPIKey(k.Key)
+		}
+		cteRows = append(cteRows, "(?,?,?,?,?,?,?)")
+		args = append(args, k.ID, kid, display, masked, legacy, raw, marks[k.ID])
 	}
 
 	rows, err := r.db.QueryContext(ctx, apiKeyTokenUsageBatchQuery(len(cteRows)), args...)
@@ -288,50 +303,50 @@ func (r *Repo) GetApiKeyTokenUsageByID(ctx context.Context, keyID string) (int, 
 	if err != nil {
 		return 0, err
 	}
-	return r.tokenUsageSince(ctx, keyID, LedgerIdentity(row), mark)
+	return r.tokenUsageSince(ctx, keyID, ledgerSpellingsFor(row), mark, "")
 }
 
 // tokenUsageSince sums a key's prompt+completion tokens recorded after a reset
 // mark. A mark of 0 means "the key's whole life", which is the pre-#365 answer.
 //
-// secret is the ledger spelling from LedgerIdentity: the plaintext for a row
-// that still holds one, the stored mask for a hash-only row. Its masked form is
-// matched in clientKey — that is what this gateway writes into usageHistory
-// (maskAPIKey) — and both spellings are matched in apiKey so rows the upstream
-// Next.js dashboard wrote keep counting. Masking an already-masked secret is
-// idempotent, so a hash-only row simply matches the one form twice.
+// sp carries every spelling a ledger row can hold for the key (see
+// ledgerSpellingsFor): the kid identity new rows are written with and the
+// historical mask spellings in clientKey, the raw secret and masks in
+// apiKey for rows the upstream Next.js dashboard wrote. Matching the union
+// is the backward-compatibility bridge — a row written before the identity
+// change keeps counting, and a row written after it is attributed to
+// exactly one key even when two short keys share a mask.
 //
 // The carryover is resolved by row id when the caller knows it: a hash-only row
 // has no plaintext for the old `WHERE key = ?` probe, and its id is the only
-// stable handle left. The key-only fallback stays for the legacy reader.
+// stable handle left. The key-only fallback (carryoverKey) stays for the
+// legacy reader.
 //
 // The history sum and the carryover are read in one statement so a prune landing
 // between two reads cannot report a spend that is neither the before nor the
 // after value.
-//
-// No index is added for the history predicate: it is an OR across two columns,
-// which no single-column index serves, and the alternative — a join on the
-// apiKeys table — costs more than the scan it replaces. The carryover lookup is a
-// primary-key hit on a table with one row per client key.
-func (r *Repo) tokenUsageSince(ctx context.Context, keyID, secret string, mark int) (int, error) {
-	if secret == "" {
+func (r *Repo) tokenUsageSince(ctx context.Context, keyID string, sp ledgerSpellings, mark int, carryoverKey string) (int, error) {
+	if len(sp.client) == 0 && len(sp.api) == 0 {
 		return 0, nil
 	}
-	masked := handlerutil.MaskAPIKey(secret)
-	history := `COALESCE(SUM(COALESCE(promptTokens,0) + COALESCE(completionTokens,0)), 0)
-	   FROM usageHistory WHERE (clientKey = ? OR apiKey = ?)`
-	args := []any{masked, secret}
-	if masked != secret {
-		history = `COALESCE(SUM(COALESCE(promptTokens,0) + COALESCE(completionTokens,0)), 0)
-	   FROM usageHistory WHERE (clientKey = ? OR apiKey = ? OR apiKey = ?)`
-		args = append(args, masked)
+	var terms []string
+	var args []any
+	for _, s := range sp.client {
+		terms = append(terms, "clientKey = ?")
+		args = append(args, s)
 	}
+	for _, s := range sp.api {
+		terms = append(terms, "apiKey = ?")
+		args = append(args, s)
+	}
+	history := `COALESCE(SUM(COALESCE(promptTokens,0) + COALESCE(completionTokens,0)), 0)
+	   FROM usageHistory WHERE (` + strings.Join(terms, " OR ") + `)`
 	if mark > 0 {
 		history += ` AND id > ?`
 		args = append(args, mark)
 	}
 	carryover := `WHERE keyId = (SELECT id FROM apiKeys WHERE key = ? LIMIT 1)`
-	carryoverArg := any(secret)
+	carryoverArg := any(carryoverKey)
 	if keyID != "" {
 		carryover = `WHERE keyId = ?`
 		carryoverArg = keyID

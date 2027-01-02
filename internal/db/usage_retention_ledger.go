@@ -9,12 +9,11 @@ import (
 	"fmt"
 	"log"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/yanstd888/9routerx/internal/handlerutil"
+	"github.com/yanstd888/9routerx/internal/models"
 )
 
 // Ledger retention.
@@ -100,8 +99,8 @@ type ledgerWatchedKey struct {
 // providerNodes table still prunes.
 type ledgerWatchIndex struct {
 	keys      []ledgerWatchedKey
-	byMask    map[string][]int
-	byRaw     map[string][]int
+	byClient  map[string][]int
+	byAPI     map[string][]int
 	providers map[string]int64
 }
 
@@ -230,7 +229,7 @@ func (r *Repo) ledgerWatchedKeys(ctx context.Context) (*ledgerWatchIndex, error)
 	}
 	defer func() { _ = rows.Close() }()
 
-	index := &ledgerWatchIndex{byMask: map[string][]int{}, byRaw: map[string][]int{}}
+	index := &ledgerWatchIndex{byClient: map[string][]int{}, byAPI: map[string][]int{}}
 	for rows.Next() {
 		var id, rawKey, display string
 		var mark int64
@@ -241,22 +240,15 @@ func (r *Repo) ledgerWatchedKeys(ctx context.Context) (*ledgerWatchIndex, error)
 			continue
 		}
 		// A hash-only row's `key` column holds the sentinel that keeps the
-		// UNIQUE constraint satisfied, not a secret. The ledger was written
-		// against the mask recorded at issuance, so that mask — not the
-		// sentinel, and not a mask derived from it — is what a deleted row can
-		// match. Indexing the sentinel instead carried nothing, and the prune
-		// then refunded the key's whole budget.
-		raw, mask := rawKey, ""
-		if strings.HasPrefix(rawKey, hashedKeyPrefix) {
-			raw, mask = "", display
+		// UNIQUE constraint satisfied, not a secret; ledgerSpellingsFor
+		// never indexes it. The spellings are the same set the quota
+		// reader matches — kid identity plus historical masks — so a
+		// prune carries exactly what the reader would have counted.
+		row := &models.APIKey{ID: id, Key: rawKey}
+		if display != "" {
+			row.KeyDisplay = &display
 		}
-		if raw == "" && mask == "" {
-			// A key with no secret and no mask can never match a ledger row,
-			// and the limiter short-circuits it before reading any spend, so
-			// there is nothing a carryover for it could hold.
-			continue
-		}
-		index.add(id, raw, mask, mark)
+		index.add(id, ledgerSpellingsFor(row), mark)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate api keys for carryover: %w", err)
@@ -323,22 +315,16 @@ func (r *Repo) loadProviderMarks(ctx context.Context, index *ledgerWatchIndex) e
 	return nil
 }
 
-// add indexes one key under the spellings a ledger row can carry. rawKey is
-// empty for a hash-only key — its plaintext is gone, and its sentinel must never
-// be indexed as one — so storedMask is what such a row is found by; for a legacy
-// row the mask is derived from the plaintext, exactly as the reader derives it.
-func (w *ledgerWatchIndex) add(id, rawKey, storedMask string, mark int64) {
+// add indexes one key under every spelling a ledger row can carry for it,
+// split by column exactly as the quota reader matches them.
+func (w *ledgerWatchIndex) add(id string, sp ledgerSpellings, mark int64) {
 	i := len(w.keys)
 	w.keys = append(w.keys, ledgerWatchedKey{id: id, mark: mark})
-	mask := storedMask
-	if mask == "" {
-		mask = handlerutil.MaskAPIKey(rawKey)
+	for _, s := range sp.client {
+		w.byClient[s] = append(w.byClient[s], i)
 	}
-	if mask != "" {
-		w.byMask[mask] = append(w.byMask[mask], i)
-	}
-	if rawKey != "" {
-		w.byRaw[rawKey] = append(w.byRaw[rawKey], i)
+	for _, s := range sp.api {
+		w.byAPI[s] = append(w.byAPI[s], i)
 	}
 }
 
@@ -449,10 +435,11 @@ func (c ledgerCarry) total() int64 {
 // fold sums, per key and per provider, what this chunk contributed to those
 // budgets.
 //
-// The three key lookups are exactly the three terms tokenUsageSince sums: the
-// row's clientKey against the key's masked form, and the row's apiKey against
-// both the raw and the masked form (rows the upstream Next.js dashboard wrote
-// put the client key in apiKey; this build puts the upstream credential there).
+// The key lookups are exactly the terms tokenUsageSince sums: the row's
+// clientKey against the key's kid identity and historical mask spellings,
+// and the row's apiKey against the raw and masked forms (rows the upstream
+// Next.js dashboard wrote put the client key in apiKey; this build puts the
+// upstream credential there).
 // Keeping the two in step is what makes the reader's answer identical across a
 // prune.
 //
@@ -484,9 +471,8 @@ func (w *ledgerWatchIndex) foldKeys(chunk []ledgerRow) map[string]int64 {
 		if row.tokens == 0 {
 			continue
 		}
-		candidates = append(candidates[:0], w.byMask[row.clientKey]...)
-		candidates = append(candidates, w.byRaw[row.apiKey]...)
-		candidates = append(candidates, w.byMask[row.apiKey]...)
+		candidates = append(candidates[:0], w.byClient[row.clientKey]...)
+		candidates = append(candidates, w.byAPI[row.apiKey]...)
 		for i := range candidates {
 			if slices.Contains(candidates[:i], candidates[i]) {
 				continue
