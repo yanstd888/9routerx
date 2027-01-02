@@ -30,22 +30,16 @@ func sickStreamResponder() http.HandlerFunc {
 }
 
 // TestComboSkipsInbandErrorOnRetry pins the smarter-combo contract: a member
-// whose upstream injects an error event into the SSE stream must not read as
-// a served success. The client sees the gateway's own error frame, the sick
-// connection is locked, and the immediate retry is served cleanly by the next
-// member. Round-robin is preserved: rotation continues, it just skips the
-// locked connection while its cooldown holds.
+// whose upstream injects an error event into the SSE stream before any content
+// must read as a failed candidate, not a served success. Because the peeker
+// withholds the error frame nothing is committed, so the same request falls
+// over to the next combo member and the client sees only that member's clean
+// answer. The sick connection is cooled down, so the next request does not
+// touch it again.
 //
-// The contract holds with a model response timeout configured too: an in-band
-// error commits the candidate before the timer fires, and that commit must
-// still reach the normal lock-and-fail-over path (PR #750 review).
-//
-// Note: headers are already committed when a mid-stream error is detected, so
-// the combo loop may still append the next member's answer after the error
-// frame in the first response (pre-existing post-commit behavior, same as a
-// mid-stream socket reset). The pinned contract is narrower and stable: the
-// first turn carries a parseable error frame instead of a silent success, and
-// the retry carries no error frame at all.
+// The contract holds with a model response timeout configured too: the in-band
+// error must still reach the normal lock-and-fail-over path before the timer
+// fires (PR #750 review).
 func TestComboSkipsInbandErrorOnRetry(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -80,20 +74,26 @@ func assertComboSkipsInbandErrorOnRetry(t *testing.T, timeoutMs int) {
 
 	first := env.Post(t, "/v1/chat/completions", ChatBody("wombo", true))
 	if first.Status != http.StatusOK {
-		t.Fatalf("first POST /v1/chat/completions = %d, want 200 with an in-band error frame (body: %s)",
+		t.Fatalf("first POST /v1/chat/completions = %d, want 200 from the fallback member (body: %s)",
 			first.Status, truncate(first.Body))
 	}
 	firstBody := string(first.Body)
-	if !strings.Contains(firstBody, `"code":"upstream_error"`) {
-		t.Errorf("first stream = %q, want the gateway error frame, not a silent success", truncate(first.Body))
+	if !strings.Contains(firstBody, "streamed ") {
+		t.Errorf("first stream missing the fallback member content: %q", truncate(first.Body))
+	}
+	if strings.Contains(firstBody, `"code":"upstream_error"`) {
+		t.Errorf("first stream carries a gateway error frame, want a clean fallback: %q", truncate(first.Body))
 	}
 	for _, raw := range []string{`"provider":"Stealth"`, "provider_unavailable"} {
 		if strings.Contains(firstBody, raw) {
-			t.Errorf("first stream relays the raw provider chunk %q, want it swallowed: %q", raw, truncate(first.Body))
+			t.Errorf("first stream relays the raw provider chunk %q, want it withheld: %q", raw, truncate(first.Body))
 		}
 	}
 	if got := sick.Count(); got != 1 {
 		t.Fatalf("sick upstream received %d requests, want 1", got)
+	}
+	if got := well.Count(); got != 1 {
+		t.Fatalf("healthy upstream received %d requests, want 1", got)
 	}
 
 	// The immediate retry must not touch the sick connection again: no error

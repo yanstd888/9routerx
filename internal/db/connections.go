@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yanstd888/9routerx/internal/log"
 	"github.com/yanstd888/9routerx/internal/models"
 )
 
@@ -320,7 +321,9 @@ func (r *Repo) GetProviderConnectionByName(provider, authType, name string) (*mo
 	if err != nil {
 		return nil, fmt.Errorf("get provider connection by name for %s: %w", provider, err)
 	}
-	r.hydrate(&conn)
+	if err := r.hydrate(&conn); err != nil {
+		return nil, err
+	}
 	return &conn, nil
 }
 
@@ -606,6 +609,9 @@ func (r *Repo) openListedConnection(conn *models.ProviderConnection, slots *[6]s
 	var sealed [6]string
 	for i, slot := range slots {
 		if !slot.Valid {
+			// Consistent with the single-row reader: a NULL slot degrades
+			// to plaintext, but never silently — log with the conn id.
+			log.Warn("vault", "sealed slot NULL; row read as plaintext", "conn", conn.ID, "provider", conn.Provider)
 			return conn.Data
 		}
 		sealed[i] = slot.String
