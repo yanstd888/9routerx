@@ -37,8 +37,8 @@ func (r *Repo) UpdateProviderConnection(id string, name string, priority *int, i
 		return err
 	}
 	_, err = r.db.ExecContext(context.Background(),
-		`UPDATE providerConnections SET name = ?, priority = ?, isActive = ?, data = ?, updatedAt = ? WHERE id = ?`,
-		nameVal, priority, activeInt, sealed, now, id,
+		`UPDATE providerConnections SET name = ?, priority = ?, isActive = ?, data = ?, updatedAt = ?, disabledReason = CASE WHEN ? = 1 THEN '' ELSE disabledReason END, disabledAt = CASE WHEN ? = 1 THEN '' ELSE disabledAt END WHERE id = ?`,
+		nameVal, priority, activeInt, sealed, now, activeInt, activeInt, id,
 	)
 	if err != nil {
 		return fmt.Errorf("update provider connection %s: %w", id, err)
@@ -86,8 +86,8 @@ func (r *Repo) SetConnectionStatus(id string, isActive bool) error {
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, err := r.db.ExecContext(context.Background(),
-		`UPDATE providerConnections SET isActive = ?, updatedAt = ? WHERE id = ?`,
-		activeInt, now, id,
+		`UPDATE providerConnections SET isActive = ?, updatedAt = ?, disabledReason = CASE WHEN ? = 1 THEN '' ELSE disabledReason END, disabledAt = CASE WHEN ? = 1 THEN '' ELSE disabledAt END WHERE id = ?`,
+		activeInt, now, activeInt, activeInt, id,
 	)
 	if err != nil {
 		return fmt.Errorf("set connection status %s: %w", id, err)

@@ -37,8 +37,10 @@ func accountsBlacklistUntil(now time.Time) time.Time {
 }
 
 // keysAutopruneTTLMins is the auto-prune sweep interval input: connections
-// deactivated for a credential failure longer than this are dropped from the
-// active pool by the sweep. 0 (default) disables the sweep entirely.
+// deactivated for a credential failure longer than this are reported by the
+// sweep. 0 (default) disables the sweep entirely. The sweep never deletes
+// the row: a misclassified permanent error must stay recoverable by
+// re-enabling the connection, not vanish with its credential.
 var keysAutopruneTTLMins = atomic.Int64{}
 
 // SetKeysAutopruneTTL applies the stored setting (minutes); 0 disables.
@@ -72,8 +74,9 @@ func resetKeysAutopruneSweepForTest() {
 }
 
 // StartKeysAutopruneSweep runs the auto-prune background pass until ctx ends:
-// each tick deactivates connections whose credential-failure marking is older
+// each tick reports connections whose credential-failure marking is older
 // than the configured TTL. A zero TTL (the default) keeps the sweep inert.
+// Reporting only — rows are kept disabled for operator review, never deleted.
 //
 // Only the first invocation spawns the goroutine; later calls return without
 // replacing it. The caller is expected to pass shutdown.Context() so the sweep
@@ -98,13 +101,13 @@ func StartKeysAutopruneSweep(ctx context.Context, h *ChatHandler, interval time.
 					if ttl <= 0 {
 						continue
 					}
-					pruned, err := pruneExpiredConnections(h.Repo, ttl, time.Now().UTC())
+					expired, err := countExpiredDisabledConnections(h.Repo, ttl, time.Now().UTC())
 					if err != nil {
 						log.Warn("autoprune", "sweep failed", "error", err)
 						continue
 					}
-					if pruned > 0 {
-						log.Info("autoprune", "pruned connections past TTL", "count", pruned, "ttl_minutes", int(ttl.Minutes()))
+					if expired > 0 {
+						log.Info("autoprune", "disabled connections past TTL kept for operator review (not deleted)", "count", expired, "ttl_minutes", int(ttl.Minutes()))
 					}
 				}
 			}
@@ -112,10 +115,12 @@ func StartKeysAutopruneSweep(ctx context.Context, h *ChatHandler, interval time.
 	})
 }
 
-// pruneExpiredConnections deletes connections whose credential-failure marking
-// is older than ttl. Marking already removed them from the active pool; the TTL
-// decides when the dead row itself is dropped. Returns the number pruned.
-func pruneExpiredConnections(repo *db.Repo, ttl time.Duration, now time.Time) (int, error) {
+// countExpiredDisabledConnections counts connections whose credential-failure
+// marking is older than ttl. It deliberately does not delete them: marking
+// already removed them from the active pool, and deleting the row would
+// destroy the credential with no recovery path when the permanent-error
+// classification was wrong. The operator deletes or re-enables explicitly.
+func countExpiredDisabledConnections(repo *db.Repo, ttl time.Duration, now time.Time) (int, error) {
 	if repo == nil || ttl <= 0 {
 		return 0, nil
 	}
@@ -124,15 +129,5 @@ func pruneExpiredConnections(repo *db.Repo, ttl time.Duration, now time.Time) (i
 	if err != nil {
 		return 0, err
 	}
-	pruned := 0
-	for _, id := range ids {
-		ok, err := repo.DeleteConnectionDisabledBefore(id, cutoff)
-		if err != nil {
-			return pruned, err
-		}
-		if ok {
-			pruned++
-		}
-	}
-	return pruned, nil
+	return len(ids), nil
 }
