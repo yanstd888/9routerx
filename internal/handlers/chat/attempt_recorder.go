@@ -106,6 +106,13 @@ func RecordAttemptFromContext(ctx context.Context, connID, account, provider, mo
 			statusCode = 500
 		}
 	}
+	if statusCode == 0 && err == nil {
+		// The combo loops record every attempt with status 0 and let the
+		// error carry the verdict; a nil error means this member served.
+		// Recording it as 0 made fallbackReason report the serving member
+		// as a failure ("provider/model=0").
+		statusCode = 200
+	}
 
 	attempt := FallbackAttempt{
 		ConnectionID: connID,

@@ -387,9 +387,6 @@ func fallbackReasonFromAttempts(ctx context.Context, info *UsageLogInfo) string 
 	}
 	var parts []string
 	for _, a := range rec.Snapshot() {
-		if a.Provider == info.Provider && a.Model == info.Model && a.StatusCode >= 200 && a.StatusCode < 300 {
-			continue
-		}
 		if a.StatusCode >= 200 && a.StatusCode < 300 {
 			continue
 		}
@@ -401,10 +398,12 @@ func fallbackReasonFromAttempts(ctx context.Context, info *UsageLogInfo) string 
 // fallbackReasonForUsage decides the fallbackReason a usage row carries.
 // It is a combo-only field: a non-combo request that retried internally
 // must not leak a combo fallback story into its row. "none" is evidence,
-// not a default — it is written only when the attempt recorder actually
-// saw attempts and none of them failed before the serving member. A combo
-// row with no recorded attempts (recorder absent or empty) omits the
-// field rather than guessing the head served.
+// not a default — it is written only when combo dispatch installed the
+// attempt recorder and no earlier member failed. The recorder may still
+// be empty at this point: usage is logged inside the forward, before the
+// combo loop records the serving attempt, so an empty recorder on a
+// serving row means the first tried member served. A combo row with no
+// recorder at all omits the field rather than guessing the head served.
 func fallbackReasonForUsage(ctx context.Context, info *UsageLogInfo, combo string) (string, bool) {
 	if combo == "" {
 		return "", false
@@ -412,7 +411,7 @@ func fallbackReasonForUsage(ctx context.Context, info *UsageLogInfo, combo strin
 	if reason := fallbackReasonFromAttempts(ctx, info); reason != "" {
 		return reason, true
 	}
-	if rec := FallbackAttemptRecorderFrom(ctx); rec != nil && len(rec.Snapshot()) > 0 {
+	if FallbackAttemptRecorderFrom(ctx) != nil {
 		return "none", true
 	}
 	return "", false
