@@ -3,6 +3,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"sort"
@@ -436,25 +437,21 @@ func HandleUsageDashboard(repo *db.Repo) http.HandlerFunc {
 			cacheHitErr error
 		)
 		wg.Add(4)
-		go func() {
-			defer wg.Done()
+		go runUsageRead(&wg, "usage-dashboard-days", &daysErr, func() {
 			allDays, daysErr = repo.GetUsageDailyRange(allUsageDays)
-		}()
-		go func() {
-			defer wg.Done()
+		})
+		go runUsageRead(&wg, "usage-dashboard-perf", &perfErr, func() {
 			perfRows, perfErr = repo.GetRequestDetailPerf()
-		}()
-		go func() {
-			defer wg.Done()
+		})
+		go runUsageRead(&wg, "usage-dashboard-models", &modelErr, func() {
 			modelRows, modelErr = repo.GetUsageGroupByModelSince(weekAgo)
-		}()
-		go func() {
-			defer wg.Done()
+		})
+		go runUsageRead(&wg, "usage-dashboard-cache-hit", &cacheHitErr, func() {
 			// The cache-hit rate is a percentage over a 7-day window, so floor
 			// the window to the hour: an exact per-second key misses on every
 			// poll and stores one entry per request.
 			hit, total, cacheHitErr = cachedUsageCacheHitTotals(repo, now.AddDate(0, 0, -6).UTC().Truncate(time.Hour).Format(time.RFC3339))
-		}()
+		})
 		wg.Wait()
 
 		if daysErr != nil {
@@ -492,4 +489,19 @@ func HandleUsageDashboard(repo *db.Repo) http.HandlerFunc {
 			Lifetime: lifetime,
 		})
 	}
+}
+
+// runUsageRead runs one dashboard read in its own goroutine. A panic in the
+// query becomes that read's error (a 500 for the required reads, the
+// optional-card fallback for cache-hit) instead of crashing the gateway:
+// the Chi recoverer only covers the handler goroutine.
+func runUsageRead(wg *sync.WaitGroup, label string, errp *error, fn func()) {
+	defer wg.Done()
+	defer func() {
+		if r := recover(); r != nil {
+			log.Error("worker", "worker panic recovered", "worker", label, "panic", fmt.Sprint(r))
+			*errp = fmt.Errorf("%s panicked: %v", label, r)
+		}
+	}()
+	fn()
 }
