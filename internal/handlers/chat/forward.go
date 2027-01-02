@@ -260,13 +260,27 @@ func (h *ChatHandler) forwardRequest(
 	return h.handleJSONResponse(ctx, w, resp.Body, translateResponse, metrics)
 }
 
+// readUpstreamBody reads a non-streaming upstream body with the shared cap.
+// Reading cap+1 makes overflow an explicit error instead of silently
+// forwarding a truncated body as if it were whole.
+func readUpstreamBody(upstream io.Reader) ([]byte, error) {
+	body, err := io.ReadAll(io.LimitReader(upstream, constants.MaxUpstreamBodyBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > constants.MaxUpstreamBodyBytes {
+		return nil, fmt.Errorf("upstream response body exceeds %d bytes", constants.MaxUpstreamBodyBytes)
+	}
+	return body, nil
+}
+
 // handleClaudeUpstreamJSON serves a non-streaming Claude Messages response to a
 // Chat Completions client. Translation only runs on a body that really is a
 // Claude Message; anything else (a gateway's error envelope, an OpenAI-shaped
 // reply) is relayed raw so the client — and the probe verdict — reads the
 // failure the upstream actually sent rather than an empty completion.
 func (h *ChatHandler) handleClaudeUpstreamJSON(ctx context.Context, w http.ResponseWriter, upstream io.Reader, metrics *streamMetrics) error {
-	body, err := io.ReadAll(io.LimitReader(upstream, constants.MaxUpstreamBodyBytes))
+	body, err := readUpstreamBody(upstream)
 	if err != nil {
 		return fmt.Errorf("read upstream response body: %w", err)
 	}
@@ -727,7 +741,7 @@ func sseToClaudeJSON(raw []byte) ([]byte, bool) {
 
 // handleJSONResponse forwards a non-streaming JSON response.
 func (h *ChatHandler) handleJSONResponse(ctx context.Context, w http.ResponseWriter, upstream io.Reader, translate bool, metrics *streamMetrics) error {
-	body, err := io.ReadAll(io.LimitReader(upstream, constants.MaxUpstreamBodyBytes))
+	body, err := readUpstreamBody(upstream)
 	if err != nil {
 		return fmt.Errorf("read upstream response body: %w", err)
 	}

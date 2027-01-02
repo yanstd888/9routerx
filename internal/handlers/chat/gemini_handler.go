@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yanstd888/9routerx/internal/constants"
 	"github.com/yanstd888/9routerx/internal/guardrails"
 	"github.com/yanstd888/9routerx/internal/handlers/shared"
 	"github.com/yanstd888/9routerx/internal/handlerutil"
@@ -167,7 +166,7 @@ func (h *ChatHandler) forwardGeminiNativeRequest(
 	// Handle response — antigravity wraps non-streaming response in {"response": {...}}
 	// For streaming (SSE), the events are NOT wrapped — pipe directly.
 	if projectID != "" && !isStream {
-		raw, err := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes))
+		raw, err := readUpstreamBody(resp.Body)
 		if err != nil {
 			log.Error("gemini", "read response body failed", "error", err)
 			return fmt.Errorf("read gemini response body: %w", err)
@@ -706,7 +705,7 @@ func (h *ChatHandler) handleGeminiStream(ctx context.Context, w http.ResponseWri
 // handleGeminiNonStream translates a Gemini non-stream response to OpenAI format,
 // and then to Claude format if translateResponse is true.
 func (h *ChatHandler) handleGeminiNonStream(ctx context.Context, w http.ResponseWriter, upstream io.Reader, translateResp bool, metrics *streamMetrics) error {
-	body, err := io.ReadAll(io.LimitReader(upstream, constants.MaxUpstreamBodyBytes))
+	body, err := readUpstreamBody(upstream)
 	if err != nil {
 		return fmt.Errorf("read gemini response body: %w", err)
 	}

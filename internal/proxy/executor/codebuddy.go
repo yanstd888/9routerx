@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yanstd888/9routerx/internal/constants"
 	"github.com/yanstd888/9routerx/internal/providers"
 	"github.com/yanstd888/9routerx/internal/proxy"
 
@@ -93,11 +92,10 @@ func ForwardCodebuddyCN(w http.ResponseWriter, req *Request) error {
 				// would leave it unable to.
 				resp.Body = replayBody{Reader: io.MultiReader(bytes.NewReader(head), resp.Body), Closer: resp.Body}
 			} else {
-				rest, rerr := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes-int64(len(head))))
+				data, rerr := readUpstreamBodyCappedAfter(head, resp.Body)
 				if rerr != nil {
 					return fmt.Errorf("read codebuddy upstream body: %w", rerr)
 				}
-				data := append(head, rest...)
 				if isCodebuddyRateLimit(data) {
 					return proxy.UpstreamFailure(http.StatusTooManyRequests, "CodeBuddy frequency limit (6004)")
 				}
@@ -109,7 +107,7 @@ func ForwardCodebuddyCN(w http.ResponseWriter, req *Request) error {
 		return execSSEStream(w, stallReader, req)
 	}
 
-	data, err := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes))
+	data, err := readUpstreamBodyCapped(resp.Body)
 	if err != nil {
 		return fmt.Errorf("read codebuddy response: %w", err)
 	}

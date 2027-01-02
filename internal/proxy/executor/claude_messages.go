@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/yanstd888/9routerx/internal/constants"
 	"github.com/yanstd888/9routerx/internal/log"
 	"github.com/yanstd888/9routerx/internal/proxy"
 	"github.com/yanstd888/9routerx/internal/translator"
@@ -203,7 +202,7 @@ func handleClaudeMessagesStream(w http.ResponseWriter, req *Request, upstream io
 // handleClaudeMessagesNonStream handles non-streaming Claude Messages responses,
 // translating Claude JSON to OpenAI JSON when the downstream client is an OpenAI client.
 func handleClaudeMessagesNonStream(w http.ResponseWriter, req *Request, upstream io.Reader) error {
-	body, err := io.ReadAll(io.LimitReader(upstream, constants.MaxUpstreamBodyBytes))
+	body, err := readUpstreamBodyCapped(upstream)
 	if err != nil {
 		return fmt.Errorf("read claude response body: %w", err)
 	}

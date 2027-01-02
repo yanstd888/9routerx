@@ -115,9 +115,12 @@ func RefreshToken(ctx context.Context, token *TokenInfo, psd *ProviderSpecificDa
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read refresh response: %w", err)
+	}
+	if int64(len(body)) > constants.MaxUpstreamBodyBytes {
+		return nil, fmt.Errorf("refresh response exceeds %d byte cap", constants.MaxUpstreamBodyBytes)
 	}
 
 	if resp.StatusCode != 200 {

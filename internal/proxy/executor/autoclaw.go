@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yanstd888/9routerx/internal/constants"
-
 	"github.com/yanstd888/9routerx/internal/proxy"
 	"github.com/yanstd888/9routerx/internal/proxy/oauth"
 	"github.com/yanstd888/9routerx/internal/translator"
@@ -181,7 +179,7 @@ func ForwardAutoclaw(w http.ResponseWriter, req *Request) error {
 	// watchdog must be stopped explicitly so a body that hit the cap cannot
 	// leave the timer armed to log a stall after the response was relayed.
 	defer func() { _ = bodyReader.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(bodyReader, constants.MaxUpstreamBodyBytes))
+	raw, err := readUpstreamBodyCapped(bodyReader)
 	if err != nil {
 		return fmt.Errorf("autoclaw: read non-stream response: %w", err)
 	}

@@ -155,7 +155,7 @@ func (h *ChatHandler) MimoFreeChat(ctx context.Context, w http.ResponseWriter, b
 	}
 
 	if translator.NeedsResponsesBridge(ctx) && !isStream {
-		raw, rErr := io.ReadAll(io.LimitReader(resp.Body, constants.MaxUpstreamBodyBytes))
+		raw, rErr := readUpstreamBody(resp.Body)
 		if rErr != nil {
 			return fmt.Errorf("mimo read response: %w", rErr)
 		}

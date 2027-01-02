@@ -68,7 +68,14 @@ func ForwardOpenAI(ctx context.Context, client *http.Client, cfg *providers.Prov
 // unbounded memory use), closing it.
 func ReadBody(resp *http.Response) ([]byte, error) {
 	defer func() { _ = resp.Body.Close() }()
-	return io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > 10*1024*1024 {
+		return nil, fmt.Errorf("upstream body exceeds %d byte cap", 10*1024*1024)
+	}
+	return body, nil
 }
 
 // hasHeaderFold reports whether headers already carries key under any casing.
