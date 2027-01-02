@@ -3,6 +3,7 @@ package oauth
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -106,7 +107,16 @@ func DedupRefresh(ctx context.Context, provider, oldToken string, force bool, fn
 		}
 	}
 
-	res, err, _ := refreshFlight.Do(key, func() (any, error) {
+	ch := refreshFlight.DoChan(key, func() (res any, err error) {
+		// DoChan runs the flight on its own goroutine and re-panics there when
+		// the flight panics, which would crash the whole process instead of
+		// letting the caller fall back. Convert a panic into an ordinary error.
+		defer func() {
+			if r := recover(); r != nil {
+				res = nil
+				err = fmt.Errorf("oauth refresh panic: %v", r)
+			}
+		}()
 		if !force {
 			if cached := getCachedRefresh(key); cached != nil {
 				return cached, nil
@@ -120,7 +130,10 @@ func DedupRefresh(ctx context.Context, provider, oldToken string, force bool, fn
 		defer cancel()
 		result, err := fn(flightCtx)
 		if err != nil {
-			return nil, err
+			// A failed write-back still carries the rotated token: the
+			// exchange already spent the refresh token, so the caller must be
+			// able to use (and report) it instead of discarding it.
+			return result, err
 		}
 		if result != nil {
 			storeRefresh(key, result)
@@ -128,7 +141,22 @@ func DedupRefresh(ctx context.Context, provider, oldToken string, force bool, fn
 		return result, nil
 	})
 
+	// A waiter whose request went away must not stay parked on the flight
+	// for the full refresh timeout; the leader keeps running detached
+	// (WithoutCancel above) and still caches the rotated token.
+	var res any
+	var err error
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case out := <-ch:
+		res, err = out.Val, out.Err
+	}
+
 	if err != nil {
+		if result, ok := res.(*TokenResult); ok {
+			return CopyTokenResult(result), err
+		}
 		return nil, err
 	}
 	result, ok := res.(*TokenResult)

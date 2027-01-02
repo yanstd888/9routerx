@@ -43,6 +43,71 @@ func seedUnpersistableConnection(t *testing.T, provider string) (*ChatHandler, f
 	return NewChatHandler(repo), cleanup
 }
 
+// A caller that cancels while the exchange is in flight must not lose the
+// rotated credential: the flight persists it under its detached context.
+func TestOAuthRefreshPersistsRotatedTokenAfterCallerCancel(t *testing.T) {
+	const provider = "persist-cancel-provider"
+	oauth.ResetRefreshCache()
+	t.Cleanup(func() {
+		oauth.Unregister(provider)
+		oauth.ResetRefreshCache()
+	})
+	started := make(chan struct{})
+	release := make(chan struct{})
+	oauth.Register(provider, func(ctx context.Context, p *oauth.Params) (*oauth.TokenResult, error) {
+		close(started)
+		<-release
+		return &oauth.TokenResult{AccessToken: "rotated-access-secret", RefreshToken: "rotated-refresh-secret", ExpiresIn: 3600}, nil
+	})
+
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+	data, _ := json.Marshal(map[string]any{
+		"accessToken":  "old-access-secret",
+		"refreshToken": "old-refresh-secret",
+		"expiresAt":    time.Now().Add(-time.Hour).Format(time.RFC3339),
+	})
+	if _, err := database.Exec(`INSERT INTO providerConnections (id, provider, authType, name, priority, isActive, data, createdAt, updatedAt) VALUES
+		('conn-cancel', ?, 'oauth', 'OAuth', 0, 1, ?, '2026-07-18T00:00:00Z', '2026-07-18T00:00:00Z')`,
+		provider, string(data)); err != nil {
+		t.Fatalf("seed connection: %v", err)
+	}
+	h := NewChatHandler(repo)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.refreshOAuthLocked(ctx, "conn-cancel", "old-access-secret")
+		done <- err
+	}()
+	<-started
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "context canceled") {
+			t.Fatalf("caller error = %v, want context canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("caller did not return after cancel")
+	}
+	close(release)
+
+	deadline := time.Now().Add(2 * time.Second)
+	var raw string
+	for time.Now().Before(deadline) {
+		_ = database.QueryRow(`SELECT data FROM providerConnections WHERE id = 'conn-cancel'`).Scan(&raw)
+		var stored map[string]any
+		if json.Unmarshal([]byte(raw), &stored) == nil &&
+			stored["accessToken"] == "rotated-access-secret" &&
+			stored["refreshToken"] == "rotated-refresh-secret" {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("rotated credential was not persisted after caller cancel; stored: %s", raw)
+}
+
 // The upstream exchange already spent the single-use refresh token. A failed
 // write-back must be reported, never answered as a durable refresh.
 func TestOAuthRefreshReportsPersistFailure(t *testing.T) {
@@ -55,7 +120,7 @@ func TestOAuthRefreshReportsPersistFailure(t *testing.T) {
 	t.Run("lazy", func(t *testing.T) {
 		h, cleanup := seedUnpersistableConnection(t, provider)
 		defer cleanup()
-		res, err := h.refreshOAuthLocked("conn-persist", "old-access-secret")
+		res, err := h.refreshOAuthLocked(context.Background(), "conn-persist", "old-access-secret")
 		if err == nil {
 			t.Fatal("refresh reported success although the rotated token could not be persisted")
 		} else if !strings.Contains(err.Error(), "conn-persist") {

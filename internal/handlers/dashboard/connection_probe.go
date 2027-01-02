@@ -1017,24 +1017,38 @@ func (h *DashboardHandler) refreshConnectionToken(ctx context.Context, connectio
 		client = &http.Client{Timeout: connectionProbeTimeout}
 	}
 	var result *oauth.TokenResult
-	err := oauth.WithRefreshLock(connectionID, func() error {
+	_ = oauth.WithRefreshLock(connectionID, func() error {
 		res, err := oauth.Refresh(ctx, &oauth.Params{
 			Client:               client,
 			Provider:             providers.ResolveAlias(provider),
 			RefreshToken:         data.RefreshToken,
 			AccessToken:          data.AccessToken,
 			ProviderSpecificData: oauth.StringMap(data.ProviderSpecificData),
+			Persist: func(ctx context.Context, result *oauth.TokenResult) error {
+				return h.persistRotatedTokens(connectionID, provider, result)
+			},
 		})
-		if err != nil || res == nil || res.AccessToken == "" {
-			return err
+		if res != nil && res.AccessToken != "" {
+			result = res
 		}
-		result = res
-		return nil
+		return err
 	})
-	if err != nil || result == nil {
+	if result == nil {
 		return nil
 	}
 	return result
+}
+
+// persistRotatedTokens writes refreshed OAuth material from the detached
+// refresh flight, so a canceled request cannot drop a rotated credential.
+func (h *DashboardHandler) persistRotatedTokens(connectionID, provider string, result *oauth.TokenResult) error {
+	if result == nil || h.Repo == nil {
+		return nil
+	}
+	return h.Repo.MutateConnectionData(connectionID, func(fields map[string]any) error {
+		applyUsageTokenResult(fields, provider, result)
+		return nil
+	})
 }
 
 // connectionTokenExpired mirrors shouldRefreshCredentials' expiresAt window.

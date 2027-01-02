@@ -34,6 +34,11 @@ type Params struct {
 	// ProviderSpecificData carries per-account OAuth material stored at login
 	// time (e.g. Kiro clientId/clientSecret/region for AWS SSO OIDC refresh).
 	ProviderSpecificData map[string]string
+	// Persist, when set, writes a rotated credential back to storage. It runs
+	// inside the deduplicated refresh flight under the detached flight
+	// context, so a caller whose request is canceled cannot drop the
+	// rotation. Callers that own a stored connection must set it.
+	Persist func(ctx context.Context, result *TokenResult) error
 }
 
 // Refresher refreshes an OAuth token for a specific provider.
@@ -75,7 +80,17 @@ func Refresh(ctx context.Context, p *Params) (*TokenResult, error) {
 		return nil, fmt.Errorf("no OAuth refresher for: %s", p.Provider)
 	}
 	return DedupRefresh(ctx, p.Provider, p.RefreshToken, p.Force, func(ctx context.Context) (*TokenResult, error) {
-		return fn(ctx, p)
+		result, err := fn(ctx, p)
+		if err != nil || result == nil || p.Persist == nil {
+			return result, err
+		}
+		// Persist inside the flight: the flight context outlives the caller
+		// (DedupRefresh strips cancellation), so a rotation the provider
+		// already performed is stored even when the request goes away.
+		if err := p.Persist(ctx, result); err != nil {
+			return result, err
+		}
+		return result, nil
 	})
 }
 

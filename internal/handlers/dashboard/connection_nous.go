@@ -71,7 +71,9 @@ func (h *DashboardHandler) writeNousModels(w http.ResponseWriter, r *http.Reques
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, "Nous token refresh failed")
 		return
 	}
-	h.persistUsageTokens(conn, raw, tokens)
+	// persistUsageTokens logs a write-back failure and still folds the rotated
+	// token into raw, so this catalogue read keeps working from memory.
+	_ = h.persistUsageTokens(conn, raw, tokens)
 	serveNousCatalog(w, r, conn, tokens.AccessToken, false, parseConnectionProbeData(raw))
 }
 

@@ -253,14 +253,25 @@ func (h *DashboardHandler) refreshUsageCredentials(ctx context.Context, conn *mo
 		AccessToken:          creds.accessToken(),
 		ProviderSpecificData: oauth.StringMap(psd),
 		Force:                true,
+		Persist: func(ctx context.Context, result *oauth.TokenResult) error {
+			// Persist from the detached flight without touching the caller's
+			// snapshot: the caller may already be gone on cancellation.
+			return h.persistUsageTokens(conn, map[string]any{}, result)
+		},
 	})
 	if err != nil {
+		if result != nil {
+			// The exchange rotated the credential but the write-back failed;
+			// keep the rotated token usable for this quota read.
+			applyUsageTokenResult(creds.raw, conn.Provider, result)
+			return result, nil
+		}
 		return nil, fmt.Errorf("refresh %s credentials: %w", conn.Provider, err)
 	}
 	if result == nil || result.AccessToken == "" {
 		return nil, nil
 	}
-	h.persistUsageTokens(conn, creds.raw, result)
+	applyUsageTokenResult(creds.raw, conn.Provider, result)
 	return result, nil
 }
 
@@ -269,7 +280,7 @@ func (h *DashboardHandler) refreshUsageCredentials(ctx context.Context, conn *mo
 // follows uses the rotated token. The merge runs inside one transaction on the
 // freshly opened payload: a plain read-modify-write raced the background
 // refresher and could drop the other writer's rotated refresh token.
-func (h *DashboardHandler) persistUsageTokens(conn *models.ProviderConnection, snapshot map[string]any, result *oauth.TokenResult) {
+func (h *DashboardHandler) persistUsageTokens(conn *models.ProviderConnection, snapshot map[string]any, result *oauth.TokenResult) error {
 	var merged map[string]any
 	err := h.Repo.MutateConnectionData(conn.ID, func(fields map[string]any) error {
 		applyUsageTokenResult(fields, conn.Provider, result)
@@ -284,11 +295,12 @@ func (h *DashboardHandler) persistUsageTokens(conn *models.ProviderConnection, s
 		// breadcrumb naming the connection that needs re-authorizing.
 		log.Error("usage", "persist rotated credentials failed; the stored refresh token is stale", "error", err, "connectionId", conn.ID, "provider", conn.Provider)
 		applyUsageTokenResult(snapshot, conn.Provider, result)
-		return
+		return err
 	}
 	for key, value := range merged {
 		snapshot[key] = value
 	}
+	return nil
 }
 
 // applyUsageTokenResult folds one refresh result into a connection payload.
