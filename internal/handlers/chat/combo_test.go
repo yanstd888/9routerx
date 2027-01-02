@@ -680,6 +680,17 @@ func TestAugmentModelsWithCapacityAdapter_Pool(t *testing.T) {
 			wantStrat:  "fallback",
 		},
 		{
+			// Regression pin: a PDF pool naming helium+hydrogen
+			// injected nobody while the capability table denied both
+			// models PDF, so a PDF to a text combo 400'd at the head.
+			name:       "pdf pool prepends helium and hydrogen",
+			settings:   `{"capacityAdapter":{"pdf":{"enabled":true,"models":["ag/gemini-helium-medium","ag/gemini-4-hydrogen-medium"]}}}`,
+			models:     []string{"deepseek/deepseek-chat"},
+			required:   map[string]bool{"pdf": true},
+			wantModels: []string{"ag/gemini-helium-medium", "ag/gemini-4-hydrogen-medium", "deepseek/deepseek-chat"},
+			wantStrat:  "fallback",
+		},
+		{
 			name:       "disabled pool injects nothing",
 			settings:   `{"capacityAdapter":{"vision":{"enabled":false,"models":["ag/gemini-3.8-flash-high"]}}}`,
 			models:     []string{"deepseek/deepseek-chat"},
