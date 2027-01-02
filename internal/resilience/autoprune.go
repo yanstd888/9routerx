@@ -77,6 +77,13 @@ func NewAutoPruneTracker() *AutoPruneTracker {
 // deactivated (403 rate-limit is transient); HTTP 402; or an
 // insufficient_quota body.
 func ClassifyPermanent(statusCode int, body string) bool {
+	// A 429 is a cooldown verdict, never a death verdict — even when the
+	// body says insufficient_quota. Model-scoped 429s (Antigravity roster/
+	// quota) recover at reset; counting them here flipped isActive=0
+	// permanently. Same for 408/5xx transients.
+	if statusCode == 408 || statusCode == 429 || statusCode >= 500 {
+		return false
+	}
 	switch statusCode {
 	case 401:
 		return true

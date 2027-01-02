@@ -447,6 +447,18 @@ func ConnectionModelLocked(data, model string) bool {
 	return ok && time.Now().Before(until)
 }
 
+// ConnectionModelLockedUntil returns when the per-model lock on this
+// connection snapshot lifts, so a skip can be reported with its recovery
+// time instead of silently dropping the account from rotation.
+func ConnectionModelLockedUntil(data, model string) (time.Time, bool) {
+	if !strings.Contains(data, modelLockPrefix) && !strings.Contains(data, "\\u") {
+		return time.Time{}, false
+	}
+	raw, _ := parseConnData(data)
+	until, ok := readTimestampField(raw, modelLockPrefix+model)
+	return until, ok && time.Now().Before(until)
+}
+
 // listModelLockJSONKeys returns all top-level JSON keys starting with modelLockPrefix.
 func listModelLockJSONKeys(data string) []string {
 	var raw map[string]any
