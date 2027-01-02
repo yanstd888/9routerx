@@ -147,6 +147,20 @@ type Combo struct {
 	// periods) and only matters while the ceiling is armed.
 	BudgetLimitMicros int64  `json:"budgetLimitMicros,omitempty"`
 	BudgetPeriod      string `json:"budgetPeriod,omitempty"`
+	// MemberHealth is derived, never stored: per-member last known state
+	// so a dead/cooldown member is visible before traffic falls through.
+	MemberHealth []ComboMemberHealth `json:"memberHealth,omitempty"`
+}
+
+// ComboMemberHealth is one combo member's derived health snapshot.
+type ComboMemberHealth struct {
+	Member    string `json:"member"`
+	Provider  string `json:"provider,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Status    string `json:"status"` // ok | cooldown | error | disabled | no-connection | nested-combo | unknown
+	LastError string `json:"lastError,omitempty"`
+	LastAt    string `json:"lastAt,omitempty"`
+	Until     string `json:"until,omitempty"`
 }
 
 // DashboardToken is one operator-minted dashboard access token (N5 RBAC).
