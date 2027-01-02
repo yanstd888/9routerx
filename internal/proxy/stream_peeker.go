@@ -13,10 +13,12 @@ import (
 var ErrStreamingZeroContent = errors.New("streaming upstream finished without content")
 
 // ErrStreamingInbandError is returned by Finish when the stream carried a
-// provider-injected error event (e.g. Anthropic `event: error` or OpenAI
-// `data: {"error":...}`). The peeker commits the error frame to the client
-// before returning this error, so the caller must stop the chain and must not
-// fail over to the next combo member.
+// provider-injected error event before any content was relayed (e.g.
+// Anthropic `event: error` or OpenAI `data: {"error":...}`). The peeker
+// withholds the error frame instead of committing it, so the caller can fall
+// over to the next key or combo member. Use Committed to confirm nothing was
+// written: after content was already relayed the frame passes straight through
+// and Finish does not report this error.
 var ErrStreamingInbandError = errors.New("streaming upstream carried an in-band error")
 
 // inbandFinishError wraps ErrStreamingInbandError while keeping the provider's
@@ -174,15 +176,18 @@ func (p *StreamContentPeeker) Write(b []byte) (int, error) {
 		return p.ResponseWriter.Write(b)
 	}
 
-	// An in-band error frame is an explicit failure signal; commit and emit it directly
-	// so the caller/client receives the in-band error frame as intended (e.g. TestComboSkipsInbandErrorOnRetry).
+	// An in-band error frame before any content is a reversible upstream
+	// failure: nothing reached the client, so drop the frame and let Finish
+	// report ErrStreamingInbandError. The combo loop retries the next key or
+	// member instead of relaying the error as a completed turn. Once content
+	// was committed Write short-circuits above and the frame is relayed.
 	for _, line := range bytes.Split(b, []byte("\n")) {
 		if _, msg, isErr := DetectInbandSSEError(line); isErr {
-			p.sawContent = true
 			p.sawInbandError = true
 			p.inbandMsg = msg
-			p.commitLocked()
-			return p.ResponseWriter.Write(b)
+			p.heldContent = false
+			p.buf.Reset()
+			return len(b), nil
 		}
 	}
 
@@ -302,11 +307,9 @@ func (p *StreamContentPeeker) writeHeld(b []byte) (int, error) {
 	for _, line := range bytes.Split(chunk, []byte("\n")) {
 		if _, msg, isErr := DetectInbandSSEError(line); isErr {
 			p.heldContent = false
-			p.sawContent = true
 			p.sawInbandError = true
 			p.inbandMsg = msg
-			p.buf.Write(chunk)
-			p.commitLocked()
+			p.buf.Reset()
 			return len(b), nil
 		}
 	}
@@ -385,6 +388,16 @@ func (p *StreamContentPeeker) commitLocked() {
 	if p.flusher != nil {
 		p.flusher.Flush()
 	}
+}
+
+// Committed reports whether the peeker already relayed anything to the client.
+// After Finish returns ErrStreamingInbandError, false means nothing was written
+// and the caller may still retry elsewhere; true means the stream is on the
+// wire and cannot be taken back.
+func (p *StreamContentPeeker) Committed() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.committed
 }
 
 func (p *StreamContentPeeker) Finish() error {
