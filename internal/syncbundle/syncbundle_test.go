@@ -287,6 +287,7 @@ func TestBundleStripsTotpAndHostCredentials(t *testing.T) {
 		"tunnelToken":      "tunnel-token-value",
 		"tunnelCfApiToken": "cf-token-value",
 		"tailscaleAuthKey": "ts-authkey-value",
+		"tunnelEnabled":    true,
 	}); err != nil {
 		t.Fatalf("seed host secrets: %v", err)
 	}
@@ -294,7 +295,7 @@ func TestBundleStripsTotpAndHostCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Export: %v", err)
 	}
-	for _, leaked := range []string{"totp-secret-value", "tunnel-token-value", "cf-token-value", "ts-authkey-value"} {
+	for _, leaked := range []string{"totp-secret-value", "tunnel-token-value", "cf-token-value", "ts-authkey-value", `"tunnelEnabled":true`} {
 		if strings.Contains(string(plain), leaked) {
 			t.Errorf("export leaked %q", leaked)
 		}
@@ -302,10 +303,10 @@ func TestBundleStripsTotpAndHostCredentials(t *testing.T) {
 	// Import side: a hand-crafted bundle carrying them must not install
 	// them over the target's live values.
 	dst := setupRepo(t)
-	if err := dst.UpdateSettingsRaw(map[string]any{"tunnelToken": "live-tunnel-token"}); err != nil {
+	if err := dst.UpdateSettingsRaw(map[string]any{"tunnelToken": "live-tunnel-token", "tunnelEnabled": true}); err != nil {
 		t.Fatalf("seed dst: %v", err)
 	}
-	crafted := []byte(`{"version":1,"gateway":"9RouterX","settings":{"totp":{"secret":"x"},"tunnelToken":"evil","tunnelCfApiToken":"evil","tailscaleAuthKey":"evil","rtkMode":"balanced"}}`)
+	crafted := []byte(`{"version":1,"gateway":"9RouterX","settings":{"totp":{"secret":"x"},"tunnelToken":"evil","tunnelCfApiToken":"evil","tailscaleAuthKey":"evil","tunnelEnabled":false,"rtkMode":"balanced"}}`)
 	if _, err := Import(dst, crafted); err != nil {
 		t.Fatalf("Import crafted: %v", err)
 	}
@@ -315,6 +316,9 @@ func TestBundleStripsTotpAndHostCredentials(t *testing.T) {
 	}
 	if settings["tunnelToken"] != "live-tunnel-token" {
 		t.Errorf("import overwrote live tunnelToken: %v", settings["tunnelToken"])
+	}
+	if settings["tunnelEnabled"] != true {
+		t.Errorf("import changed live tunnelEnabled: %v", settings["tunnelEnabled"])
 	}
 	for _, k := range []string{"totp", "tunnelCfApiToken", "tailscaleAuthKey"} {
 		if _, ok := settings[k]; ok {

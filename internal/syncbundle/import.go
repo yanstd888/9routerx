@@ -65,7 +65,7 @@ func (r ImportReport) String() string {
 // unencrypted bundle. Export already refuses to write plaintext; accepting
 // it on import by default would let any file an operator is handed install
 // provider credentials and settings with no authenticity at all.
-const AllowPlaintextBundleEnv = "ROUTERX_ALLOW_PLAINTEXT_BUNDLE"
+const AllowPlaintextBundleEnv = "9ROUTERX_ALLOW_PLAINTEXT_BUNDLE"
 
 // Import parses blob (decrypting it when it carries the encrypted prefix),
 // validates the schema version, and applies every section it carries.

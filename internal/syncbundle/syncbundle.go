@@ -17,7 +17,7 @@
 // Encrypt refuses: the bundle would otherwise land on disk carrying provider
 // credentials with nothing saying so. Import requires the encrypted
 // "sxb1:" shape; a plaintext bundle needs the explicit
-// ROUTERX_ALLOW_PLAINTEXT_BUNDLE=1 opt-in (legacy files only).
+// 9ROUTERX_ALLOW_PLAINTEXT_BUNDLE=1 opt-in (legacy files only).
 package syncbundle
 
 import (
@@ -62,6 +62,9 @@ var secretSettingKeys = []string{
 	"tunnelToken",
 	"tunnelCfApiToken",
 	"tailscaleAuthKey",
+	// Tunnel activation is a host-local runtime switch: importing a bundle
+	// must not enable or disable the target's tunnel.
+	"tunnelEnabled",
 }
 
 // Bundle is one exported configuration snapshot. Sections a gateway does not
