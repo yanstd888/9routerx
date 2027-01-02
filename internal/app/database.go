@@ -124,5 +124,18 @@ func MigrateVault(repo *db.Repo, cfg *config.Config) error {
 	if result.Sealed > 0 || len(result.Skipped) > 0 {
 		log.Info("vault", "credential migration complete", "sealed", result.Sealed, "skipped", len(result.Skipped))
 	}
+	// M6: with the vault active the operator has opted into the sealed
+	// posture, so legacy plaintext client API keys are hashed in place too
+	// (argon2id verifier + lookup index; the secret value is unchanged and
+	// clients keep authenticating, the plaintext just stops being readable
+	// from the DB/dashboard/export). Without a vault nothing is rewritten:
+	// revealable legacy keys stay revealable until the operator opts in.
+	if v := repo.Vault(); v != nil && v.Enabled() {
+		if n, err := repo.HashLegacyApiKeys(ctx); err != nil {
+			log.Warn("vault", "legacy api key hashing incomplete", "converted", n, "error", err)
+		} else if n > 0 {
+			log.Info("vault", "legacy api keys hashed", "converted", n)
+		}
+	}
 	return nil
 }

@@ -382,9 +382,18 @@ func TestHandleExportImportDatabase_RoundTrip(t *testing.T) {
 		t.Errorf("restored pricing wrong: %s", pricingValue)
 	}
 
-	var apiKey string
-	if err := repo.RawDB().QueryRow(`SELECT key FROM apiKeys`).Scan(&apiKey); err != nil || apiKey != "sk-cli-1" {
-		t.Errorf("restored api key wrong: %q err=%v", apiKey, err)
+	// Export hashes legacy plaintext keys, so the restored row
+	// carries a hash sentinel + verifier + lookup, never the plaintext.
+	// The same secret still authenticates via lookup+verifier.
+	var apiKey, keyHash, lookupHash string
+	if err := repo.RawDB().QueryRow(`SELECT key, COALESCE(keyHash,''), COALESCE(lookupHash,'') FROM apiKeys`).Scan(&apiKey, &keyHash, &lookupHash); err != nil {
+		t.Fatalf("query restored api key: %v", err)
+	}
+	if apiKey == "sk-cli-1" || strings.Contains(apiKey, "sk-cli-1") {
+		t.Errorf("restored api key leaked plaintext: %q", apiKey)
+	}
+	if !strings.Contains(apiKey, "argon2id:") || keyHash == "" || lookupHash == "" {
+		t.Errorf("restored api key not hash-only: key=%q keyHash set=%v lookupHash set=%v", apiKey, keyHash != "", lookupHash != "")
 	}
 }
 

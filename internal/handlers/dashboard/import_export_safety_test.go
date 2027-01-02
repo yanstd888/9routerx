@@ -137,3 +137,70 @@ func TestPreImportSnapshotCreatesFile(t *testing.T) {
 		t.Errorf("snapshot path = %s, want a pre-import-* name", path)
 	}
 }
+
+// M6: a legacy plaintext api key is hashed on export — the file carries a
+// verifier + lookup index, never the usable secret.
+func TestExportHashesLegacyPlaintextApiKey(t *testing.T) {
+	repo, cleanup := setupSettingsTestDB(t)
+	defer cleanup()
+	h := NewDashboardHandler(repo)
+	const secret = "sk-legacy-export-key-0002"
+	if err := repo.CreateApiKey("k1", secret, "one", "m1"); err != nil {
+		t.Fatalf("CreateApiKey: %v", err)
+	}
+	exp, err := h.exportDatabase(context.Background())
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	if len(exp.APIKeys) != 1 {
+		t.Fatalf("exported keys = %d, want 1", len(exp.APIKeys))
+	}
+	row := exp.APIKeys[0]
+	if row["key"] == secret || strings.Contains(row["key"].(string), secret) {
+		t.Fatalf("export carries plaintext key: %v", row["key"])
+	}
+	if hash, _ := row["keyHash"].(string); !strings.HasPrefix(hash, "$argon2id$") {
+		t.Errorf("export keyHash = %q, want argon2id verifier", hash)
+	}
+	if lookup, _ := row["lookupHash"].(string); lookup == "" {
+		t.Error("export lookupHash empty; restore could not authenticate the key")
+	}
+	// The live row is untouched by exporting.
+	live, err := repo.GetApiKeyByKey(secret)
+	if err != nil || live == nil {
+		t.Fatalf("export mutated the live row: %v", err)
+	}
+}
+
+// CodeRabbit minor: a mixed row — plaintext key AND a keyHash — must not
+// export the plaintext just because a verifier is present.
+func TestExportHashesMixedPlaintextAndKeyHashRow(t *testing.T) {
+	repo, cleanup := setupSettingsTestDB(t)
+	defer cleanup()
+	h := NewDashboardHandler(repo)
+	const secret = "sk-mixed-plaintext-secret-0123456789"
+	if err := repo.CreateApiKey("k-mixed", secret, "mixed", "m1"); err != nil {
+		t.Fatalf("CreateApiKey: %v", err)
+	}
+	if _, err := repo.RawDB().Exec(
+		`UPDATE apiKeys SET keyHash = '$argon2id$stale-verifier', lookupHash = 'stale' WHERE id = 'k-mixed'`); err != nil {
+		t.Fatalf("seed mixed row: %v", err)
+	}
+	exp, err := h.exportDatabase(context.Background())
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	if len(exp.APIKeys) != 1 {
+		t.Fatalf("exported keys = %d, want 1", len(exp.APIKeys))
+	}
+	row := exp.APIKeys[0]
+	if key, _ := row["key"].(string); strings.Contains(key, secret) || key == secret {
+		t.Fatalf("mixed row exported plaintext key: %v", key)
+	}
+	if hash, _ := row["keyHash"].(string); !strings.HasPrefix(hash, "$argon2id$") || hash == "$argon2id$stale-verifier" {
+		t.Errorf("export keyHash = %q, want a fresh argon2id verifier for the plaintext", hash)
+	}
+	if lookup, _ := row["lookupHash"].(string); lookup == "" || lookup == "stale" {
+		t.Errorf("export lookupHash = %q, want recomputed lookup", lookup)
+	}
+}
