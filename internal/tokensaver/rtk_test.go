@@ -112,7 +112,7 @@ func TestRTK_CompressContainerOutput(t *testing.T) {
 func TestRTK_CompressTextDetailed(t *testing.T) {
 	cfg := DefaultRTKConfig()
 	input := "On branch dev\n  (use \"git add <file>...\" to include in what will be committed)\n  modified: internal/db/settings.go\n" + strings.Repeat("repeated log line\n", 10)
-	res := CompressTextDetailed(input, cfg)
+	res := CompressTextDetailedWithCommand(input, "git status", cfg)
 	if res.DetectedCategory != "git" {
 		t.Errorf("expected category 'git', got: %s", res.DetectedCategory)
 	}
@@ -129,12 +129,26 @@ func TestRTK_CompressTextDetailed(t *testing.T) {
 
 func TestRTK_CompressMessagesWithConfig(t *testing.T) {
 	cfg := DefaultRTKConfig()
-	input := strings.Repeat("some build log line with lots of information\n", 50)
+	var b strings.Builder
+	for i := range 400 {
+		b.WriteString("service heartbeat line with lots of information ")
+		b.WriteString(strconv.Itoa(i))
+		b.WriteString("\n")
+	}
+	input := b.String()
 	req := map[string]any{
 		"messages": []any{
 			map[string]any{
-				"role":    "tool",
-				"content": input,
+				"role": "assistant",
+				"tool_calls": []any{
+					map[string]any{"id": "c1", "type": "function", "function": map[string]any{
+						"name": "bash", "arguments": `{"command":"journalctl -u gateway -n 400"}`}},
+				},
+			},
+			map[string]any{
+				"role":         "tool",
+				"tool_call_id": "c1",
+				"content":      input,
 			},
 		},
 	}

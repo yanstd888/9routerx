@@ -13,6 +13,7 @@
     "stripAnsi": true,
     "includePatterns": [
       "^--- FAIL:",
+      "^--- SKIP:",
       "^FAIL",
       "^ok\\s+",
       "^panic:",

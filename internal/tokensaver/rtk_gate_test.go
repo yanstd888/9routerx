@@ -13,14 +13,16 @@ func TestRTKGateMatchesEveryCompressibleShape(t *testing.T) {
 	diff := longGitDiff()
 	bodies := map[string][]byte{
 		"openai tool role": mustMarshalBody(t, map[string]any{
-			"messages": []any{map[string]any{"role": "tool", "content": diff}},
+			"messages": []any{bashGitDiffCall("c1"),
+				map[string]any{"role": "tool", "tool_call_id": "c1", "content": diff}},
 		}),
 		"responses function_call_output": mustMarshalBody(t, map[string]any{
-			"messages": []any{map[string]any{"type": "function_call_output", "output": diff}},
+			"messages": []any{responsesGitDiffCall("fc1"),
+				map[string]any{"type": "function_call_output", "call_id": "fc1", "output": diff}},
 		}),
 		"claude tool_result": mustMarshalBody(t, map[string]any{
-			"messages": []any{map[string]any{
-				"content": []any{map[string]any{"type": "tool_result", "text": diff}},
+			"messages": []any{claudeGitDiffCall("tu1"), map[string]any{
+				"content": []any{map[string]any{"type": "tool_result", "tool_use_id": "tu1", "text": diff}},
 			}},
 		}),
 	}
@@ -62,7 +64,7 @@ func TestRTKGateSkipsPlainChatBody(t *testing.T) {
 // skip this body.
 func TestRTKGateSkipsEscapeSpelling(t *testing.T) {
 	diff := longGitDiff()
-	body := []byte(fmt.Sprintf(`{"messages":[{"role":"\u0074ool","content":%q}]}`, diff))
+	body := []byte(fmt.Sprintf(`{"messages":[{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"bash","arguments":"{\"command\":\"git diff\"}"}}]},{"role":"\u0074ool","tool_call_id":"c1","content":%q}]}`, diff))
 	if !bodyMentionsToolOutput(body) {
 		t.Fatal("escaped-spelling body gated false — the backslash rule did not fire")
 	}

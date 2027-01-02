@@ -19,6 +19,27 @@ func assertContains(t *testing.T, s, substr string) {
 
 // ----- test data generators -----
 
+// Tool results are only compressed when the originating tool call identifies
+// the command, so fixtures carry the call that produced the diff.
+func bashGitDiffCall(id string) map[string]any {
+	return map[string]any{"role": "assistant", "tool_calls": []any{
+		map[string]any{"id": id, "type": "function", "function": map[string]any{
+			"name": "bash", "arguments": `{"command":"git diff"}`}},
+	}}
+}
+
+func responsesGitDiffCall(id string) map[string]any {
+	return map[string]any{"type": "function_call", "call_id": id, "name": "bash",
+		"arguments": `{"command":"git diff"}`}
+}
+
+func claudeGitDiffCall(id string) map[string]any {
+	return map[string]any{"role": "assistant", "content": []any{
+		map[string]any{"type": "tool_use", "id": id, "name": "bash",
+			"input": map[string]any{"command": "git diff"}},
+	}}
+}
+
 func longGitDiff() string {
 	var b strings.Builder
 	b.WriteString("diff --git a/file.go b/file.go\n")
@@ -133,7 +154,7 @@ func TestCompressMessages_FunctionCallOutputShort(t *testing.T) {
 
 func TestCompressMessages_FunctionCallOutputLong(t *testing.T) {
 	diff := longGitDiff()
-	msg := map[string]any{"messages": []any{map[string]any{"type": "function_call_output", "output": diff}}}
+	msg := map[string]any{"messages": []any{responsesGitDiffCall("fc1"), map[string]any{"type": "function_call_output", "call_id": "fc1", "output": diff}}}
 	in, _ := json.Marshal(msg)
 	out, ok := CompressMessages(in)
 	if !ok {
@@ -143,7 +164,7 @@ func TestCompressMessages_FunctionCallOutputLong(t *testing.T) {
 	if err := json.Unmarshal(out, &res); err != nil {
 		t.Fatal("invalid JSON output:", err)
 	}
-	val := res["messages"].([]any)[0].(map[string]any)["output"].(string)
+	val := res["messages"].([]any)[1].(map[string]any)["output"].(string)
 	assertContains(t, val, "... (")
 }
 
@@ -160,7 +181,7 @@ func TestCompressMessages_ToolRoleShort(t *testing.T) {
 
 func TestCompressMessages_ToolRoleLong(t *testing.T) {
 	diff := longGitDiff()
-	msg := map[string]any{"messages": []any{map[string]any{"role": "tool", "content": diff}}}
+	msg := map[string]any{"messages": []any{bashGitDiffCall("c1"), map[string]any{"role": "tool", "tool_call_id": "c1", "content": diff}}}
 	in, _ := json.Marshal(msg)
 	out, ok := CompressMessages(in)
 	if !ok {
@@ -168,7 +189,7 @@ func TestCompressMessages_ToolRoleLong(t *testing.T) {
 	}
 	var res map[string]any
 	json.Unmarshal(out, &res)
-	val := res["messages"].([]any)[0].(map[string]any)["content"].(string)
+	val := res["messages"].([]any)[1].(map[string]any)["content"].(string)
 	assertContains(t, val, "... (")
 }
 
@@ -187,9 +208,10 @@ func TestCompressMessages_ToolResultLong(t *testing.T) {
 	diff := longGitDiff()
 	msg := map[string]any{
 		"messages": []any{
+			claudeGitDiffCall("tu1"),
 			map[string]any{
 				"content": []any{
-					map[string]any{"type": "tool_result", "text": diff},
+					map[string]any{"type": "tool_result", "tool_use_id": "tu1", "text": diff},
 				},
 			},
 		},
@@ -201,7 +223,7 @@ func TestCompressMessages_ToolResultLong(t *testing.T) {
 	}
 	var res map[string]any
 	json.Unmarshal(out, &res)
-	arr := res["messages"].([]any)[0].(map[string]any)["content"].([]any)
+	arr := res["messages"].([]any)[1].(map[string]any)["content"].([]any)
 	val := arr[0].(map[string]any)["text"].(string)
 	assertContains(t, val, "... (")
 }
@@ -229,7 +251,7 @@ func TestCompressMessages_TextBlockIsNotCompressed(t *testing.T) {
 
 func TestCompressMessages_InputKey(t *testing.T) {
 	diff := longGitDiff()
-	msg := map[string]any{"input": []any{map[string]any{"type": "function_call_output", "output": diff}}}
+	msg := map[string]any{"input": []any{responsesGitDiffCall("fc1"), map[string]any{"type": "function_call_output", "call_id": "fc1", "output": diff}}}
 	in, _ := json.Marshal(msg)
 	out, ok := CompressMessages(in)
 	if !ok {
@@ -240,7 +262,7 @@ func TestCompressMessages_InputKey(t *testing.T) {
 	if _, has := res["messages"]; has {
 		t.Error("unexpected messages key in output")
 	}
-	val := res["input"].([]any)[0].(map[string]any)["output"].(string)
+	val := res["input"].([]any)[1].(map[string]any)["output"].(string)
 	assertContains(t, val, "... (")
 }
 
@@ -248,7 +270,8 @@ func TestCompressMessages_MessagesPrecedenceOverInput(t *testing.T) {
 	diff := longGitDiff()
 	msg := map[string]any{
 		"messages": []any{
-			map[string]any{"type": "function_call_output", "output": diff},
+			responsesGitDiffCall("fc1"),
+			map[string]any{"type": "function_call_output", "call_id": "fc1", "output": diff},
 		},
 		"input": []any{
 			map[string]any{"type": "function_call_output", "output": "uncached"},
@@ -262,7 +285,7 @@ func TestCompressMessages_MessagesPrecedenceOverInput(t *testing.T) {
 	var res map[string]any
 	json.Unmarshal(out, &res)
 	// messages key was processed
-	val := res["messages"].([]any)[0].(map[string]any)["output"].(string)
+	val := res["messages"].([]any)[1].(map[string]any)["output"].(string)
 	assertContains(t, val, "... (")
 }
 
@@ -270,8 +293,10 @@ func TestCompressMessages_MultipleMessagesAllCompressed(t *testing.T) {
 	diff := longGitDiff()
 	msg := map[string]any{
 		"messages": []any{
-			map[string]any{"type": "function_call_output", "output": diff},
-			map[string]any{"type": "function_call_output", "output": diff},
+			responsesGitDiffCall("fc1"),
+			map[string]any{"type": "function_call_output", "call_id": "fc1", "output": diff},
+			responsesGitDiffCall("fc2"),
+			map[string]any{"type": "function_call_output", "call_id": "fc2", "output": diff},
 		},
 	}
 	in, _ := json.Marshal(msg)
@@ -282,8 +307,8 @@ func TestCompressMessages_MultipleMessagesAllCompressed(t *testing.T) {
 	var res map[string]any
 	json.Unmarshal(out, &res)
 	arr := res["messages"].([]any)
-	for _, item := range arr {
-		val := item.(map[string]any)["output"].(string)
+	for _, idx := range []int{1, 3} {
+		val := arr[idx].(map[string]any)["output"].(string)
 		assertContains(t, val, "... (")
 	}
 }
@@ -304,9 +329,10 @@ func TestCompressMessages_InputOnlyMessagesFallback(t *testing.T) {
 	// messages key missing, input key used
 	msg := map[string]any{
 		"input": []any{
+			claudeGitDiffCall("tu1"),
 			map[string]any{
 				"content": []any{
-					map[string]any{"type": "tool_result", "text": diff},
+					map[string]any{"type": "tool_result", "tool_use_id": "tu1", "text": diff},
 				},
 			},
 		},
@@ -318,7 +344,7 @@ func TestCompressMessages_InputOnlyMessagesFallback(t *testing.T) {
 	}
 	var res map[string]any
 	json.Unmarshal(out, &res)
-	arr := res["input"].([]any)[0].(map[string]any)["content"].([]any)
+	arr := res["input"].([]any)[1].(map[string]any)["content"].([]any)
 	val := arr[0].(map[string]any)["text"].(string)
 	assertContains(t, val, "... (")
 }
@@ -1080,6 +1106,11 @@ func TestCompressMessagesWithConfig_PerBlockPreservation(t *testing.T) {
 	t.Run("OpenAI Chat role tool", func(t *testing.T) {
 		chatPayload := map[string]any{
 			"messages": []any{
+				map[string]any{"role": "assistant", "tool_calls": []any{
+					map[string]any{"id": "c1", "type": "function", "function": map[string]any{"name": "bash", "arguments": `{"command":"git diff"}`}},
+					map[string]any{"id": "c2", "type": "function", "function": map[string]any{"name": "Read", "arguments": `{"path":"x"}`}},
+					map[string]any{"id": "c3", "type": "function", "function": map[string]any{"name": "bash", "arguments": `{"command":"git diff"}`}},
+				}},
 				map[string]any{"role": "tool", "tool_call_id": "c1", "is_error": true, "content": diff},
 				map[string]any{"role": "tool", "tool_call_id": "c2", "name": "Read", "content": diff},
 				map[string]any{"role": "tool", "tool_call_id": "c3", "name": "bash", "content": diff},
@@ -1098,27 +1129,34 @@ func TestCompressMessagesWithConfig_PerBlockPreservation(t *testing.T) {
 			t.Fatalf("unmarshal error: %v", err)
 		}
 		msgs := res["messages"].([]any)
-		if len(msgs) != 3 {
-			t.Fatalf("expected 3 messages, got %d", len(msgs))
+		if len(msgs) != 4 {
+			t.Fatalf("expected 4 messages, got %d", len(msgs))
 		}
 		// c1: is_error -> must remain untouched
-		m1 := msgs[0].(map[string]any)
+		m1 := msgs[1].(map[string]any)
 		if m1["content"].(string) != diff {
 			t.Errorf("expected c1 (is_error) to remain uncompressed")
 		}
 		// c2: Read -> protected tool -> must remain untouched
-		m2 := msgs[1].(map[string]any)
+		m2 := msgs[2].(map[string]any)
 		if m2["content"].(string) != diff {
 			t.Errorf("expected c2 (Read) to remain uncompressed")
 		}
 		// c3: bash -> compressed
-		m3 := msgs[2].(map[string]any)
+		m3 := msgs[3].(map[string]any)
 		assertContains(t, m3["content"].(string), "... (")
 	})
 
 	t.Run("Claude Messages tool_result", func(t *testing.T) {
 		claudePayload := map[string]any{
 			"messages": []any{
+				map[string]any{"role": "assistant", "content": []any{
+					map[string]any{"type": "tool_use", "id": "tu1", "name": "bash", "input": map[string]any{"command": "git diff"}},
+					map[string]any{"type": "tool_use", "id": "tu2", "name": "Grep", "input": map[string]any{"pattern": "x"}},
+					map[string]any{"type": "tool_use", "id": "tu3", "name": "shell", "input": map[string]any{"command": "git diff"}},
+					map[string]any{"type": "tool_use", "id": "tu4", "name": "bash", "input": map[string]any{"command": "git diff"}},
+					map[string]any{"type": "tool_use", "id": "tu5", "name": "bash", "input": map[string]any{"command": "git diff"}},
+				}},
 				map[string]any{
 					"role": "user",
 					"content": []any{
@@ -1143,7 +1181,7 @@ func TestCompressMessagesWithConfig_PerBlockPreservation(t *testing.T) {
 		if err := json.Unmarshal(out, &res); err != nil {
 			t.Fatalf("unmarshal error: %v", err)
 		}
-		blocks := res["messages"].([]any)[0].(map[string]any)["content"].([]any)
+		blocks := res["messages"].([]any)[1].(map[string]any)["content"].([]any)
 		if len(blocks) != 5 {
 			t.Fatalf("expected 5 blocks, got %d", len(blocks))
 		}
@@ -1170,19 +1208,25 @@ func TestCompressMessagesWithConfig_PerBlockPreservation(t *testing.T) {
 	t.Run("Claude Messages nested blocks array", func(t *testing.T) {
 		nestedPayload := map[string]any{
 			"messages": []any{
+				map[string]any{"role": "assistant", "content": []any{
+					map[string]any{"type": "tool_use", "id": "tu1", "name": "Edit", "input": map[string]any{"path": "x"}},
+					map[string]any{"type": "tool_use", "id": "tu2", "name": "terminal", "input": map[string]any{"command": "git diff"}},
+				}},
 				map[string]any{
 					"role": "user",
 					"content": []any{
 						map[string]any{
-							"type": "tool_result",
-							"name": "Edit",
+							"type":        "tool_result",
+							"tool_use_id": "tu1",
+							"name":        "Edit",
 							"content": []any{
 								map[string]any{"type": "text", "text": diff},
 							},
 						},
 						map[string]any{
-							"type": "tool_result",
-							"name": "terminal",
+							"type":        "tool_result",
+							"tool_use_id": "tu2",
+							"name":        "terminal",
 							"content": []any{
 								map[string]any{"type": "text", "text": diff},
 							},
@@ -1198,7 +1242,7 @@ func TestCompressMessagesWithConfig_PerBlockPreservation(t *testing.T) {
 		}
 		var res map[string]any
 		json.Unmarshal(out, &res)
-		blocks := res["messages"].([]any)[0].(map[string]any)["content"].([]any)
+		blocks := res["messages"].([]any)[1].(map[string]any)["content"].([]any)
 		// Edit: protected
 		b1Text := blocks[0].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
 		if b1Text != diff {
@@ -1212,6 +1256,9 @@ func TestCompressMessagesWithConfig_PerBlockPreservation(t *testing.T) {
 	t.Run("OpenAI Responses function_call_output", func(t *testing.T) {
 		responsesPayload := map[string]any{
 			"input": []any{
+				map[string]any{"type": "function_call", "call_id": "fc1", "name": "bash", "arguments": `{"command":"git diff"}`},
+				map[string]any{"type": "function_call", "call_id": "fc2", "name": "Write", "arguments": `{"path":"x"}`},
+				map[string]any{"type": "function_call", "call_id": "fc3", "name": "command_runner", "arguments": `{"command":"git diff"}`},
 				map[string]any{"type": "function_call_output", "call_id": "fc1", "status": "error", "output": diff},
 				map[string]any{"type": "function_call_output", "call_id": "fc2", "name": "Write", "output": diff},
 				map[string]any{"type": "function_call_output", "call_id": "fc3", "name": "command_runner", "output": diff},
@@ -1230,19 +1277,19 @@ func TestCompressMessagesWithConfig_PerBlockPreservation(t *testing.T) {
 			t.Fatalf("unmarshal error: %v", err)
 		}
 		items := res["input"].([]any)
-		if len(items) != 3 {
-			t.Fatalf("expected 3 items, got %d", len(items))
+		if len(items) != 6 {
+			t.Fatalf("expected 6 items, got %d", len(items))
 		}
 		// fc1: status error
-		if items[0].(map[string]any)["output"].(string) != diff {
+		if items[3].(map[string]any)["output"].(string) != diff {
 			t.Errorf("expected fc1 (status error) to remain uncompressed")
 		}
 		// fc2: Write
-		if items[1].(map[string]any)["output"].(string) != diff {
+		if items[4].(map[string]any)["output"].(string) != diff {
 			t.Errorf("expected fc2 (Write) to remain uncompressed")
 		}
 		// fc3: command_runner -> compressed
-		assertContains(t, items[2].(map[string]any)["output"].(string), "... (")
+		assertContains(t, items[5].(map[string]any)["output"].(string), "... (")
 	})
 
 	t.Run("Historical tool calls resolution", func(t *testing.T) {
@@ -1252,7 +1299,7 @@ func TestCompressMessagesWithConfig_PerBlockPreservation(t *testing.T) {
 					"role": "assistant",
 					"tool_calls": []any{
 						map[string]any{"id": "tc_read", "type": "function", "function": map[string]any{"name": "patch"}},
-						map[string]any{"id": "tc_cmd", "type": "function", "function": map[string]any{"name": "cmd"}},
+						map[string]any{"id": "tc_cmd", "type": "function", "function": map[string]any{"name": "cmd", "arguments": `{"command":"git diff"}`}},
 					},
 				},
 				map[string]any{"role": "tool", "tool_call_id": "tc_read", "content": diff},

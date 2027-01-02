@@ -11,7 +11,7 @@ import (
 // byte offset in multibyte text leaves invalid UTF-8, which JSON marshaling
 // then replaces with U+FFFD in the model context.
 func TestRTKCharTruncationKeepsValidUTF8(t *testing.T) {
-	out := CompressTextWithConfig(strings.Repeat("é", 60000), RTKConfig{MaxChars: 99999, MaxLines: 100000})
+	out := CompressTextWithCommand(strings.Repeat("é", 60000), "journalctl -u gateway", RTKConfig{MaxChars: 99999, MaxLines: 100000})
 	if !strings.Contains(out, "output truncated") {
 		t.Fatalf("expected char truncation to trigger, got %d bytes", len(out))
 	}

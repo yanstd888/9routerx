@@ -9,7 +9,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -48,25 +47,15 @@ func TestApplyTokenSavers_RTKOnly(t *testing.T) {
 	defer cleanup()
 	h.TokenSaver.SetRTK(true)
 
-	// RTK compresses tool messages with large content. Build via json.Marshal
-	// so newlines are properly escaped (raw newlines are invalid JSON).
-	var sb strings.Builder
-	for i := 0; i < 300; i++ {
-		sb.WriteString("unique log line number ")
-		sb.WriteString(strconv.Itoa(i))
-		sb.WriteString("\n")
-	}
-	body, err := json.Marshal(map[string]any{
-		"messages": []any{
-			map[string]any{"role": "tool", "content": sb.String()},
-		},
-	})
-	if err != nil {
-		t.Fatalf("marshal body: %v", err)
-	}
+	// RTK only rewrites command-identified tool output, so the fixture
+	// carries the originating tool call (see rtkCommandBody).
+	body := rtkCommandBody(t, nil)
 	got, origTokens, savedTokens, savedPct := h.applyTokenSavers(context.Background(), body, false)
 	if string(got) == string(body) {
 		t.Errorf("expected RTK to modify body")
+	}
+	if !strings.Contains(string(got), "--- FAIL: TestNeedle") {
+		t.Errorf("FAIL needle dropped by compression")
 	}
 	if origTokens <= 0 {
 		t.Errorf("expected origTokens > 0, got %d", origTokens)

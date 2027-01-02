@@ -203,11 +203,9 @@ func TestCommandlessToolCallResolvesNoCommand(t *testing.T) {
 	}
 }
 
-// A banner line ahead of the output does not hide what the output is. Upstream
-// anchors every autodetect regex with /m (open-sse/rtk/autodetect.js:18-26)
-// precisely so a leading "Here is the diff:" or a blank line does not defeat
-// detection; Go compiled the same patterns without it, so `^diff --git ` only
-// ever matched at offset zero.
+// A banner line ahead of the output does not hide what the output is when
+// the command identifies it. Without a command no filter matches at all:
+// content alone cannot tell a diff from a document quoting one.
 func TestAnchoredPatternsMatchAfterALeadingBanner(t *testing.T) {
 	cfg := DefaultRTKConfig()
 
@@ -228,12 +226,15 @@ func TestAnchoredPatternsMatchAfterALeadingBanner(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			f := MatchFilter(tc.text, "", cfg)
+			f := MatchFilter(tc.text, "git diff", cfg)
 			if f == nil {
 				t.Fatal("no filter matched")
 			}
 			if f.ID != "git-diff" {
 				t.Errorf("filter = %q, want git-diff", f.ID)
+			}
+			if f := MatchFilter(tc.text, "", cfg); f != nil {
+				t.Errorf("commandless body matched %q by content alone", f.ID)
 			}
 		})
 	}

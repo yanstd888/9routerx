@@ -37,15 +37,20 @@ const (
 // exact-case map protected only the clients that happened to use the
 // capitalised spelling, which is the opposite of what the list is for.
 var protectedTools = map[string]bool{
-	"read":     true,
-	"grep":     true,
-	"edit":     true,
-	"write":    true,
-	"patch":    true,
-	"anchor":   true,
-	"glob":     true,
-	"view":     true,
-	"list_dir": true,
+	"read":         true,
+	"read_file":    true,
+	"view_file":    true,
+	"grep":         true,
+	"search_files": true,
+	"edit":         true,
+	"edit_file":    true,
+	"write":        true,
+	"write_file":   true,
+	"patch":        true,
+	"anchor":       true,
+	"glob":         true,
+	"view":         true,
+	"list_dir":     true,
 }
 
 func isProtectedTool(name string) bool {
@@ -441,6 +446,11 @@ func CompressMessagesWithConfig(body []byte, cfg RTKConfig) ([]byte, bool) {
 }
 
 // CompressText applies content-aware compression.
+//
+// Deprecated: it identifies output by content alone, which is how documents
+// lost most of their lines to filters written for other commands. Tool
+// results must go through CompressTextWithCommand, which requires the
+// originating command and leaves unidentifiable bodies untouched.
 func CompressText(text string) string {
 	if len(text) < MinCompressSize {
 		return text

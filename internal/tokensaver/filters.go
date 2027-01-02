@@ -103,7 +103,7 @@ var (
 	reAnsi            = regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]`)
 	severityWordsList = []string{
 		"error", "failed", "failure", "exception", "traceback", "fail",
-		"ts\\d{4}", "✖", "fatal", "panic", "critical",
+		"ts\\d{4}", "✖", "fatal", "panic", "critical", "warn", "warning",
 	}
 	reSeverity = regexp.MustCompile(`(?i)` + strings.Join(severityWordsList, "|"))
 )
@@ -342,10 +342,65 @@ func normalizeCommand(cmd string) string {
 	return "git " + strings.Join(fields[i:], " ")
 }
 
-func MatchFilter(text string, command string, cfg RTKConfig) *RTKFilter {
-	filters := LoadFilters()
-	trimmedCmd := normalizeCommand(strings.TrimSpace(command))
+// readLikeCommands print a document the agent asked to see. Their output is
+// the substance itself, not noise around it, so it is never rewritten —
+// truncating `cat file.go` to fit a line budget deletes the code the agent
+// requested, and a marker does not give it back.
+var readLikeCommands = map[string]bool{
+	"cat": true, "head": true, "tail": true, "less": true, "more": true,
+	"bat": true, "sed": true, "awk": true, "nl": true, "tac": true,
+	"xxd": true, "hexdump": true, "strings": true, "jq": true,
+}
 
+var (
+	reCdPrefix   = regexp.MustCompile(`^cd\s+(?:"[^"]*"|'[^']*'|\S+)\s*(?:&&|;)\s*`)
+	reEnvAssign  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=\S+\s+`)
+	reSudoPrefix = regexp.MustCompile(`^(?:sudo|command)\s+`)
+	reTimeout    = regexp.MustCompile(`^timeout\s+(?:-\S+\s+)*\d+(?:\.\d+)?[smhd]?\s+`)
+)
+
+// resolveCommand reduces a shell command line to the single command whose
+// output the body is, or reports that it cannot.
+//
+// Wrappers that do not change what the output is — a leading `cd … &&`,
+// environment assignments, sudo/timeout, git's global options — are folded
+// away. What remains must be one command: a compound (`df -h; du -sh`,
+// `a && b`) produces two outputs in one body, and a filter written for the
+// first silently deletes the second, so a compound resolves to nothing and
+// the body passes through untouched. The same holds for an unresolved
+// (empty) command and for output already compressed by the RTK CLI
+// (`rtk …`): compressing a second time, or guessing from content, is how
+// documents lost 90-99% of their lines in the 1 Jan 2027 A/B shadow.
+func resolveCommand(command string) (string, bool) {
+	cmd := strings.TrimSpace(command)
+	for {
+		switch {
+		case reCdPrefix.MatchString(cmd):
+			cmd = reCdPrefix.ReplaceAllString(cmd, "")
+		case reEnvAssign.MatchString(cmd):
+			cmd = reEnvAssign.ReplaceAllString(cmd, "")
+		case reSudoPrefix.MatchString(cmd):
+			cmd = reSudoPrefix.ReplaceAllString(cmd, "")
+		case reTimeout.MatchString(cmd):
+			cmd = reTimeout.ReplaceAllString(cmd, "")
+		default:
+			goto folded
+		}
+		cmd = strings.TrimSpace(cmd)
+	}
+folded:
+	if cmd == "" || strings.Contains(cmd, "&&") || strings.Contains(cmd, "||") ||
+		strings.Contains(cmd, ";") || strings.Contains(cmd, "\n") {
+		return "", false
+	}
+	first := strings.Fields(cmd)[0]
+	if first == "rtk" || readLikeCommands[first] {
+		return "", false
+	}
+	return normalizeCommand(cmd), true
+}
+
+func MatchFilter(text string, command string, cfg RTKConfig) *RTKFilter {
 	// The guard runs before every selection path, so a command that names a
 	// filter does not make the body prose. json-output is the case that
 	// matters: it is the one filter whose command list names commands that
@@ -356,56 +411,26 @@ func MatchFilter(text string, command string, cfg RTKConfig) *RTKFilter {
 		return nil
 	}
 
-	// Phase 1: Try command matching if command is provided
-	if trimmedCmd != "" {
-		for _, f := range filters {
-			if !IsFilterEnabled(f, cfg) {
-				continue
-			}
-			for _, cmdRe := range f.Commands {
-				if cmdRe.MatchString(trimmedCmd) {
-					return f
-				}
-			}
-		}
+	// The command is the only thing that may choose a filter. Content
+	// matching was removed after the A/B shadow measured it deleting
+	// documents whose command could not be resolved: a markdown report
+	// matched docker-logs on the words ERROR/WARN and lost 93.5% of its
+	// lines, source code matched test-pytest and lost 90%. A body whose
+	// command no filter claims is not any filter's output.
+	resolved, ok := resolveCommand(command)
+	if !ok {
+		return nil
 	}
-
-	// Phase 2: Try pattern matching against the content.
-	//
-	// A filter that names commands was written for that command's output. When
-	// the command is known and no filter claims it, the output is not any
-	// filter's output, so matching one on content alone would rewrite text the
-	// agent asked for: a file that merely mentions "Already on" was rewritten
-	// to "git: already on branch", and the model had no way to tell. The
-	// command identifies the output; the content alone does not.
-	//
-	// When the command could not be resolved, content matching is all there is,
-	// so it stays available.
-	for _, f := range filters {
+	for _, f := range LoadFilters() {
 		if !IsFilterEnabled(f, cfg) {
 			continue
 		}
-		// Skip generic-output in first pass so specific filters match first
-		if f.ID == "generic-output" {
-			continue
-		}
-		if trimmedCmd != "" && len(f.Commands) > 0 {
-			continue
-		}
-		for _, patRe := range f.Patterns {
-			if patRe.MatchString(text) {
+		for _, cmdRe := range f.Commands {
+			if cmdRe.MatchString(resolved) {
 				return f
 			}
 		}
 	}
-
-	// Fall back to generic-output if enabled
-	for _, f := range filters {
-		if f.ID == "generic-output" && IsFilterEnabled(f, cfg) {
-			return f
-		}
-	}
-
 	return nil
 }
 
@@ -419,22 +444,52 @@ func ApplyRTKFilter(f *RTKFilter, text string, maxLinesLimit int) (string, []str
 		curr = reAnsi.ReplaceAllString(curr, "")
 	}
 
-	// matchOutput check
+	// matchOutput replaces the whole body with a one-line summary, so it may
+	// only fire when the body carries nothing beyond the matched line, blank
+	// lines, and lines the filter would drop anyway. Unguarded, a Vite build
+	// lost every bundle size to "vite: build ok" and `git checkout` lost the
+	// "behind by 17 commits" line to "git: switched branch".
 	if len(f.MatchOutputs) > 0 {
 		for _, mo := range f.MatchOutputs {
-			if mo.Pattern.MatchString(curr) {
-				if mo.Unless != nil && mo.Unless.MatchString(curr) {
+			if !mo.Pattern.MatchString(curr) {
+				continue
+			}
+			if mo.Unless != nil && mo.Unless.MatchString(curr) {
+				continue
+			}
+			substance := false
+			for _, line := range strings.Split(curr, "\n") {
+				if strings.TrimSpace(line) == "" || mo.Pattern.MatchString(line) {
 					continue
 				}
-				techniques = append(techniques, f.ID+":match-output")
-				return mo.Message, techniques
+				droppable := false
+				for _, dp := range f.DropPatterns {
+					if dp.MatchString(line) {
+						droppable = true
+						break
+					}
+				}
+				if !droppable {
+					substance = true
+					break
+				}
 			}
+			if substance {
+				continue
+			}
+			techniques = append(techniques, f.ID+":match-output")
+			return mo.Message, techniques
 		}
 	}
 
 	rawLines := strings.Split(curr, "\n")
 	origLineCount := len(rawLines)
 	lines := rawLines
+	// Non-blank lines the drop/include stages delete. The deletion is
+	// reported with a marker below: an include filter that silently keeps
+	// only severity lines makes a `git log` look like every commit was
+	// about a failure, and the model has no way to know lines are missing.
+	omitted := 0
 
 	// 1. Drop patterns
 	if len(f.DropPatterns) > 0 {
@@ -447,9 +502,13 @@ func ApplyRTKFilter(f *RTKFilter, text string, maxLinesLimit int) (string, []str
 					break
 				}
 			}
-			if !drop {
-				filtered = append(filtered, line)
+			if drop {
+				if strings.TrimSpace(line) != "" {
+					omitted++
+				}
+				continue
 			}
+			filtered = append(filtered, line)
 		}
 		lines = filtered
 	}
@@ -457,6 +516,7 @@ func ApplyRTKFilter(f *RTKFilter, text string, maxLinesLimit int) (string, []str
 	// 2. Include patterns (severity lines bypass drop if includePatterns specified)
 	if len(f.IncludePatterns) > 0 {
 		kept := make([]string, 0, len(lines))
+		includeOmitted := 0
 		for _, line := range lines {
 			keep := false
 			for _, ip := range f.IncludePatterns {
@@ -470,12 +530,19 @@ func ApplyRTKFilter(f *RTKFilter, text string, maxLinesLimit int) (string, []str
 			}
 			if keep {
 				kept = append(kept, line)
+			} else if strings.TrimSpace(line) != "" {
+				includeOmitted++
 			}
 		}
 		if len(kept) > 0 {
 			lines = kept
+			omitted += includeOmitted
 			techniques = append(techniques, f.ID+":include")
 		}
+	}
+	if omitted > 0 {
+		lines = append(lines, fmt.Sprintf("... (%d lines omitted by %s filter)", omitted, f.ID))
+		techniques = append(techniques, f.ID+":omission-marker")
 	}
 
 	// 3. Collapse patterns (collapse duplicates matching collapse patterns)

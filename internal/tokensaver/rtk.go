@@ -414,8 +414,8 @@ func CompressTextDetailed(text string, cfg RTKConfig) RTKCompressResult {
 }
 
 // CompressTextDetailedWithCommand is CompressTextDetailed for text whose
-// originating command is known. An empty command means the command could not
-// be resolved, and only the content-scoped filters apply in that case.
+// originating command is known. An empty or unresolvable command means the
+// body cannot be identified, and it is returned untouched.
 func CompressTextDetailedWithCommand(text string, command string, cfg RTKConfig) RTKCompressResult {
 	origLen := len(text)
 	origTokens := (origLen + 3) / 4
@@ -434,132 +434,71 @@ func CompressTextDetailedWithCommand(text string, command string, cfg RTKConfig)
 	maxLines, maxChars := resolveLimits(cfg)
 	techniques := make([]string, 0, 4)
 	curr := text
-
-	// 1. Line deduplication
-	if cfg.Deduplicate {
-		if deduped, did := DeduplicateLines(curr); did {
-			curr = deduped
-			techniques = append(techniques, "line-deduplication")
-		}
-	}
-
 	trimmed := strings.TrimSpace(curr)
 	cat := DetectCategory(trimmed)
 
-	// 2. Filter matching (OmniRoute 55 RTK Filters & category filtering)
-	matchedFilter := MatchFilter(trimmed, command, cfg)
-	if matchedFilter != nil {
-		cat = matchedFilter.Category
-		filtered, filterTechs := ApplyRTKFilter(matchedFilter, trimmed, maxLines)
-		if filtered != trimmed {
-			curr = filtered
-			techniques = append(techniques, filterTechs...)
+	// A body is rewritten only when its command identifies it. A valid JSON
+	// document is never rewritten (line filters and smart truncation both
+	// leave it unparseable), and neither is a body whose command could not
+	// be resolved to a single non-read-like command: the A/B shadow measured
+	// content-matched filters deleting 90-99% of such documents.
+	_, commandOK := resolveCommand(command)
+	if commandOK && !isStructuredOutput(trimmed) {
+		matchedFilter := MatchFilter(trimmed, command, cfg)
+		if matchedFilter != nil {
+			cat = matchedFilter.Category
+			body := trimmed
+			// Deduplication only inside a claimed filter's output: applied
+			// to an arbitrary document it rewrites literal repeated lines
+			// (raw strings, markdown tables) and can grow short output.
+			if cfg.Deduplicate {
+				if deduped, did := DeduplicateLines(body); did {
+					body = deduped
+					techniques = append(techniques, "line-deduplication")
+				}
+			}
+			filtered, filterTechs := ApplyRTKFilter(matchedFilter, body, maxLines)
+			if filtered != trimmed {
+				curr = filtered
+				techniques = append(techniques, filterTechs...)
+			}
 		}
-	} else if isCatEnabled(cfg, cat) {
-		switch cat {
-		case "git":
-			if isGitDiff(trimmed) {
-				c := compressGitDiff(trimmed)
-				if c != trimmed {
-					curr = c
-					techniques = append(techniques, "git-diff-filter")
-				}
-			} else if isGitLog(trimmed) {
-				c := compressGitLog(trimmed)
-				if c != trimmed {
-					curr = c
-					techniques = append(techniques, "git-log-filter")
-				}
-			} else if strings.Contains(trimmed, "On branch ") || strings.Contains(trimmed, "Changes to be committed:") {
-				c := CompressGitStatus(trimmed)
-				if c != trimmed {
-					curr = c
-					techniques = append(techniques, "git-status-filter")
-				}
+
+		// Smart line truncation if still over maxLines. This is the only
+		// reduction an unclaimed command's output may get: head and tail
+		// kept, diagnostic lines recovered from the middle, and the cut
+		// marked with the count of lines actually dropped.
+		lines := strings.Split(curr, "\n")
+		minLinesThreshold := SmartTruncMin
+		if matchedFilter != nil && maxLines < minLinesThreshold {
+			minLinesThreshold = maxLines
+		}
+		if len(lines) >= minLinesThreshold && len(lines) > maxLines && len(curr) >= MinCompressSize {
+			curr = smartTruncateLines(lines, maxLines, matchedFilter)
+			techniques = append(techniques, "smart-truncation")
+		}
+
+		// Character truncation if still over maxChars
+		if len(curr) > maxChars {
+			cutIdx := maxChars
+			if idx := strings.LastIndex(curr[:maxChars], "\n"); idx > maxChars/2 {
+				cutIdx = idx
 			}
-		case "build":
-			c := CompressBuildOutput(trimmed, maxLines)
-			if c != trimmed {
-				curr = c
-				techniques = append(techniques, "build-filter")
+			// Snap back to a rune boundary so multibyte text is not cut
+			// mid-rune, which would leave invalid UTF-8 behind.
+			for cutIdx > 0 && cutIdx < len(curr) && !utf8.RuneStart(curr[cutIdx]) {
+				cutIdx--
 			}
-		case "test":
-			c := CompressTestOutput(trimmed, maxLines)
-			if c != trimmed {
-				curr = c
-				techniques = append(techniques, "test-filter")
-			}
-		case "package":
-			c := CompressPackageOutput(trimmed, maxLines)
-			if c != trimmed {
-				curr = c
-				techniques = append(techniques, "package-filter")
-			}
-		case "docker", "system":
-			if isTreeOutput(trimmed) {
-				c := compressTree(trimmed)
-				if c != trimmed {
-					curr = c
-					techniques = append(techniques, "tree-filter")
-				}
-			} else if isGrepOutput(trimmed) {
-				c := compressGrep(trimmed)
-				if c != trimmed {
-					curr = c
-					techniques = append(techniques, "grep-filter")
-				}
-			} else if reDockerPsHeader.MatchString(trimmed) || reKubectlGetHeader.MatchString(trimmed) || rePsAuxHeader.MatchString(trimmed) || reLsLine.MatchString(trimmed) {
-				c := CompressContainerOutput(trimmed, maxLines)
-				if c != trimmed {
-					curr = c
-					techniques = append(techniques, "system-table-filter")
-				}
-			}
-		default:
-			// General fallback
-			if len(trimmed) >= MinCompressSize {
-				if isGitDiff(trimmed) {
-					curr = compressGitDiff(trimmed)
-					techniques = append(techniques, "git-diff-filter")
-				} else if isGitLog(trimmed) {
-					curr = compressGitLog(trimmed)
-					techniques = append(techniques, "git-log-filter")
-				} else if isGrepOutput(trimmed) {
-					curr = compressGrep(trimmed)
-					techniques = append(techniques, "grep-filter")
-				} else if isTreeOutput(trimmed) {
-					curr = compressTree(trimmed)
-					techniques = append(techniques, "tree-filter")
-				}
-			}
+			curr = curr[:cutIdx] + fmt.Sprintf("\n... (output truncated at %d chars)", maxChars)
+			techniques = append(techniques, "char-truncation")
 		}
 	}
 
-	// 3. Smart line truncation if still over maxLines (requires at least SmartTruncMin lines for fallback)
-	lines := strings.Split(curr, "\n")
-	minLinesThreshold := SmartTruncMin
-	if matchedFilter != nil && maxLines < minLinesThreshold {
-		minLinesThreshold = maxLines
-	}
-	if len(lines) >= minLinesThreshold && len(lines) > maxLines && len(curr) >= MinCompressSize {
-		curr = smartTruncateLines(lines, maxLines, matchedFilter)
-		techniques = append(techniques, "smart-truncation")
-	}
-
-	// 4. Character truncation if still over maxChars
-	if len(curr) > maxChars {
-		// Cut at newline boundary near maxChars if possible
-		cutIdx := maxChars
-		if idx := strings.LastIndex(curr[:maxChars], "\n"); idx > maxChars/2 {
-			cutIdx = idx
-		}
-		// Snap back to a rune boundary so multibyte text is not cut
-		// mid-rune, which would leave invalid UTF-8 behind.
-		for cutIdx > 0 && cutIdx < len(curr) && !utf8.RuneStart(curr[cutIdx]) {
-			cutIdx--
-		}
-		curr = curr[:cutIdx] + fmt.Sprintf("\n... (output truncated at %d chars)", maxChars)
-		techniques = append(techniques, "char-truncation")
+	// Compression must never grow the body: omission markers and dedup
+	// counts can exceed what a small output saved.
+	if len(curr) >= origLen {
+		curr = text
+		techniques = techniques[:0]
 	}
 
 	if len(techniques) == 0 {

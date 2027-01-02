@@ -16,7 +16,15 @@
       "^Changes ",
       "^Untracked files:",
       "^\\s*(modified|new file|deleted|renamed|both modified):",
-      "^\\s*[MADRCU?!]{1,2}\\s+"
+      "^\\s*[MADRCU?!]{1,2}\\s+",
+      "^\\t\\S",
+      "^nothing added to commit",
+      "^no changes added to commit",
+      "^Unmerged paths:",
+      "^You have unmerged paths",
+      "^All conflicts fixed",
+      "^HEAD detached",
+      "^Initial commit"
     ],
     "dropPatterns": ["^\\s*$", "^\\s*\\(use .*\\)$"],
     "collapsePatterns": [],
