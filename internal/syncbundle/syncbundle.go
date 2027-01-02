@@ -62,9 +62,14 @@ var secretSettingKeys = []string{
 	"tunnelToken",
 	"tunnelCfApiToken",
 	"tailscaleAuthKey",
-	// Tunnel activation is a host-local runtime switch: importing a bundle
-	// must not enable or disable the target's tunnel.
+	// Tunnel/Tailscale activation and hostnames are host-local runtime state:
+	// importing a bundle must not enable, disable, or re-point the target's
+	// tunnel or funnel.
 	"tunnelEnabled",
+	"tunnelUrl",
+	"tunnelCustomDomain",
+	"tailscaleEnabled",
+	"tailscaleUrl",
 }
 
 // Bundle is one exported configuration snapshot. Sections a gateway does not
