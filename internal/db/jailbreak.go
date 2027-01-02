@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/yanstd888/9routerx/internal/log"
 )
 
 // JailbreakDoc is the agents.md-style injection document: one system prompt
@@ -506,7 +508,9 @@ func (r *Repo) ListJailbreakModelConfigs() (map[string]JailbreakModelConfig, err
 		return nil, fmt.Errorf("list jailbreak model configs: %w", err)
 	}
 	for _, k := range orphaned {
-		_, _ = r.db.ExecContext(context.Background(), `DELETE FROM kv WHERE scope = ? AND key = ?`, jailbreakScope, k)
+		if _, err := r.db.ExecContext(context.Background(), `DELETE FROM kv WHERE scope = ? AND key = ?`, jailbreakScope, k); err != nil {
+			log.Warn("jailbreak", "delete orphaned model config failed", "key", k, "error", err)
+		}
 	}
 	if len(orphaned) > 0 {
 		r.invalidateJailbreakRuleset()
