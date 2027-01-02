@@ -396,7 +396,13 @@ func antigravityQuotaCheckModels(model string) []string {
 	}
 	switch {
 	case strings.Contains(model, "argon"):
-		models = append(models, "argon_weekly", "argon_session", "gemini-4-argon-high", "gemini-4-argon-medium")
+		// Family buckets park every Argon tier; the high/medium model keys
+		// only park the bare ID, so an exhausted high tier does not block
+		// explicit medium/low requests (upstream parity).
+		models = append(models, "argon_weekly", "argon_session")
+		if model == "gemini-4-argon" {
+			models = append(models, "gemini-4-argon-high", "gemini-4-argon-medium")
+		}
 	case strings.HasPrefix(model, "gemini-"):
 		models = append(models, "gemini_weekly", "gemini_session")
 	case strings.HasPrefix(model, "claude-"), strings.HasPrefix(model, "gpt-"):

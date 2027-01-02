@@ -436,6 +436,43 @@ func TestAntigravityQuota_ArgonIsolation(t *testing.T) {
 	}
 }
 
+// TestAntigravityQuota_ArgonTierIsolation pins tier-specific blocks: an
+// exhausted gemini-4-argon-high parks the bare ID (which may resolve to
+// high) but must not park explicit medium/low requests.
+func TestAntigravityQuota_ArgonTierIsolation(t *testing.T) {
+	connID := "test-conn-argon-tier"
+	ClearAntigravityQuotaCache()
+	defer ClearAntigravityQuotaCache()
+
+	agQuotaMu.Lock()
+	agQuotaCache[connID] = map[string]AntigravityModelQuota{
+		"gemini-4-argon-high": {
+			RemainingPercentage: 0,
+			ResetAt:             time.Now().UTC().Add(time.Hour),
+		},
+	}
+	agQuotaMu.Unlock()
+
+	// Both verdict paths must agree: the boolean gate and the
+	// reason/recovery variant selection logs from.
+	for _, model := range []string{"gemini-4-argon", "gemini-4-argon-high"} {
+		if !IsAntigravityModelBlocked(connID, model) {
+			t.Errorf("%s should be blocked by exhausted high tier", model)
+		}
+		if _, _, blocked := AntigravityModelBlockedUntil(connID, model); !blocked {
+			t.Errorf("%s BlockedUntil should report blocked", model)
+		}
+	}
+	for _, model := range []string{"gemini-4-argon-medium", "gemini-4-argon-low"} {
+		if IsAntigravityModelBlocked(connID, model) {
+			t.Errorf("%s should NOT be blocked by exhausted high tier", model)
+		}
+		if _, _, blocked := AntigravityModelBlockedUntil(connID, model); blocked {
+			t.Errorf("%s BlockedUntil should NOT report blocked", model)
+		}
+	}
+}
+
 // TestAntigravityQuota_StaleLockLifts is the other half of the exhaustion
 // predicate: a cached entry only blocks until its reset time. The nine tests
 // that came before all used a reset in the future, so the `ResetAt.After(now)`
