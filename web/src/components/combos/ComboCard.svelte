@@ -33,6 +33,15 @@
     smartRuleCount,
     type ComboStrategyInfo
   } from './types'
+  import {
+    formatHealthUntil,
+    memberHealthByMember,
+    memberHealthPresentation,
+    memberHealthSummary,
+    memberHealthTitle,
+    truncateHealthError,
+    unhealthyMembers
+  } from './memberHealth'
 
   interface Props {
     combo: Combo
@@ -86,6 +95,27 @@
   let modelsList = $derived(getComboModels(combo))
   let visibleModels = $derived(expandedModels ? modelsList : modelsList.slice(0, 3))
   let ruleCount = $derived(smartRuleCount(combo))
+  // Per-member health from GET /api/combos: a status dot on each model pill,
+  // plus a detail row per member the gateway would skip. The detail rows
+  // follow the same expand toggle as the pills so a long ladder of dead
+  // members cannot stretch every card on the page.
+  let healthByMember = $derived(memberHealthByMember(combo))
+  let unhealthy = $derived(unhealthyMembers(combo))
+  let visibleUnhealthy = $derived(expandedModels ? unhealthy : unhealthy.slice(0, 6))
+  let healthSummary = $derived(memberHealthSummary(combo))
+
+  const HEALTH_DOT: Record<string, string> = {
+    ok: 'bg-emerald-500',
+    warn: 'bg-amber-500',
+    bad: 'bg-rose-500',
+    muted: 'bg-text-subtle'
+  }
+  const HEALTH_BADGE: Record<string, string> = {
+    ok: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
+    warn: 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400',
+    bad: 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-400',
+    muted: 'border-border bg-surface-3 text-text-muted'
+  }
 
   function handleToggleSelect(e: Event) {
     e.stopPropagation()
@@ -151,11 +181,19 @@
           {:else}
             {#each visibleModels as model}
               {@const res = testData?.results?.[model]}
+              {@const health = healthByMember.get(model)}
               {@const isModelActive = isTesting && (testData?.activeModel ? testData.activeModel === model : !res)}
               <code
                 class="inline-flex min-w-0 max-w-full items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-xs transition-colors {res?.skipped ? 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400' : res ? (res.ok ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-medium' : 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-400 font-medium') : 'border-transparent bg-black/5 dark:bg-white/5 text-text-muted'}"
-                title={res?.skipped ? 'Skipped · ' + (res.note || res.error || 'Unverified') : res ? (res.ok ? `Alive · ${res.latencyMs}ms` : `Dead · ${res.error || 'Failed'}`) : isModelActive ? 'Testing...' : undefined}
+                title={[health ? memberHealthTitle(health) : '', res?.skipped ? 'Skipped · ' + (res.note || res.error || 'Unverified') : res ? (res.ok ? `Alive · ${res.latencyMs}ms` : `Dead · ${res.error || 'Failed'}`) : isModelActive ? 'Testing...' : ''].filter(Boolean).join(' · ') || undefined}
               >
+                {#if health}
+                  <span
+                    class="size-1.5 shrink-0 rounded-full {HEALTH_DOT[memberHealthPresentation(health.status).tone]}"
+                    role="img"
+                    aria-label={t(memberHealthPresentation(health.status).label)}
+                  ></span>
+                {/if}
                 {#if isModelActive}
                   <span class="material-symbols-outlined animate-spin text-[12px] text-brand-500">progress_activity</span>
                 {:else if res}
@@ -206,6 +244,45 @@
             {/if}
           {/if}
         </div>
+
+        <!-- Member health: members the gateway would skip, spelled out so a
+             dead/cooldown rung is visible before traffic falls through. -->
+        {#if unhealthy.length > 0}
+          <div class="mt-1.5 flex min-w-0 flex-col gap-1">
+            <span class="text-[11px] font-medium text-amber-600 dark:text-amber-400">{healthSummary}</span>
+            {#each visibleUnhealthy as health, i (health.member + i)}
+              {@const presentation = memberHealthPresentation(health.status)}
+              <div
+                class="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]"
+                title={memberHealthTitle(health)}
+              >
+                <span class="size-1.5 shrink-0 rounded-full {HEALTH_DOT[presentation.tone]}"></span>
+                <code class="min-w-0 max-w-[28rem] truncate font-mono text-text-muted">{health.member}</code>
+                <span class="inline-flex shrink-0 items-center rounded border px-1 py-px text-[10px] font-medium {HEALTH_BADGE[presentation.tone]}">
+                  {t(presentation.label)}
+                </span>
+                {#if health.until}
+                  <span class="shrink-0 text-text-muted">{formatHealthUntil(health.until)}</span>
+                {/if}
+                {#if health.lastError}
+                  <span class="min-w-0 truncate text-text-subtle">{truncateHealthError(health.lastError)}</span>
+                {/if}
+              </div>
+            {/each}
+            {#if unhealthy.length > visibleUnhealthy.length}
+              <button
+                type="button"
+                onclick={(e) => {
+                  e.stopPropagation()
+                  expandedModels = true
+                }}
+                class="self-start text-[11px] font-medium text-brand-500 hover:underline cursor-pointer"
+              >
+                +{unhealthy.length - visibleUnhealthy.length} more unhealthy
+              </button>
+            {/if}
+          </div>
+        {/if}
 
         <!-- Fusion: judge picker (Auto = first model) -->
         {#if isFusion}
