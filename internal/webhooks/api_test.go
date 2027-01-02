@@ -322,3 +322,14 @@ func TestWebhookAPIListMasksURLForUnprivilegedCaller(t *testing.T) {
 		t.Errorf("privileged caller got %+v, want the clear URL", got)
 	}
 }
+
+func TestDecodeTargetRequestRejectsOversizedBody(t *testing.T) {
+	r, _ := newAPITestHandler(t)
+	body := strings.NewReader(`{"type":"generic","url":"https://example.com/` + strings.Repeat("a", 11*1024*1024) + `"}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/webhooks", body)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, want 413", rec.Code)
+	}
+}

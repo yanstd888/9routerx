@@ -1094,7 +1094,15 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 				}
 				if streamPeeker != nil {
 					if finishErr := streamPeeker.Finish(); finishErr != nil {
-						if fwdErr == nil || errors.Is(finishErr, internalproxy.ErrStreamingInbandError) {
+						if errors.Is(finishErr, internalproxy.ErrStreamingInbandError) && !streamPeeker.Committed() {
+							// Nothing reached the client yet: the in-band
+							// error is a reversible upstream failure, so keep
+							// the upstream error (or synthesise one) and let
+							// the loop retry the next key / combo member.
+							if fwdErr == nil {
+								fwdErr = &upstreamError{StatusCode: http.StatusBadGateway, Body: upstreamErrorBody(finishErr.Error())}
+							}
+						} else if fwdErr == nil || errors.Is(finishErr, internalproxy.ErrStreamingInbandError) {
 							fwdErr = finishErr
 						}
 					}
@@ -1148,10 +1156,11 @@ func (h *ChatHandler) handleComboFallbackWithVisited(ctx context.Context, cw *co
 						break
 					}
 					if errors.Is(fwdErr, internalproxy.ErrStreamingInbandError) {
-						// A provider-injected in-band error is an explicit
-						// failure signal. The peeker already committed the
-						// error frame to the client, so stop the chain and
-						// do not fail over to the next combo member.
+						// A provider-injected in-band error
+						// after content was committed is
+						// irreversible: stop the chain and
+						// do not fail over to the next
+						// combo member.
 						log.Warn("combo", "in-band upstream error, stopping chain, no failover", "provider", modelInfo.Provider, "model", modelInfo.Model, "conn", connID)
 						var ue *upstreamError
 						if !errors.As(fwdErr, &ue) {
@@ -1582,7 +1591,15 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 				}
 				if streamPeeker != nil {
 					if finishErr := streamPeeker.Finish(); finishErr != nil {
-						if fwdErr == nil || errors.Is(finishErr, internalproxy.ErrStreamingInbandError) {
+						if errors.Is(finishErr, internalproxy.ErrStreamingInbandError) && !streamPeeker.Committed() {
+							// Nothing reached the client yet: the in-band
+							// error is a reversible upstream failure, so keep
+							// the upstream error (or synthesise one) and let
+							// the loop retry the next key / combo member.
+							if fwdErr == nil {
+								fwdErr = &upstreamError{StatusCode: http.StatusBadGateway, Body: upstreamErrorBody(finishErr.Error())}
+							}
+						} else if fwdErr == nil || errors.Is(finishErr, internalproxy.ErrStreamingInbandError) {
 							fwdErr = finishErr
 						}
 					}
@@ -1636,10 +1653,11 @@ func (h *ChatHandler) handleMessagesComboFallbackWithVisited(ctx context.Context
 						break
 					}
 					if errors.Is(fwdErr, internalproxy.ErrStreamingInbandError) {
-						// A provider-injected in-band error is an explicit
-						// failure signal. The peeker already committed the
-						// error frame to the client, so stop the chain and
-						// do not fail over to the next combo member.
+						// A provider-injected in-band error
+						// after content was committed is
+						// irreversible: stop the chain and
+						// do not fail over to the next
+						// combo member.
 						log.Warn("combo", "in-band upstream error, stopping chain, no failover", "provider", modelInfo.Provider, "model", modelInfo.Model, "conn", connID)
 						var ue *upstreamError
 						if !errors.As(fwdErr, &ue) {

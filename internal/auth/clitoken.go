@@ -19,8 +19,11 @@ import (
 )
 
 // cliAuthSalt mirrors upstream's CLI_TOKEN_SALT ("9r-cli-auth") in
-// src/shared/utils/machineId.js: the dashboard CLI token is
-// sha256(rawMachineID + salt + cliSecret).hex[:16].
+// src/shared/utils/machineId.js. Upstream truncates the derived token to
+// 16 hex chars (64-bit); 9RouterX uses 32 hex chars (128-bit). The only
+// in-repo producer is the daemon, which derives through CLIToken, so the
+// longer form is self-consistent. An external upstream CLI still deriving
+// the 16-char form is accepted only with 9ROUTERX_CLI_TOKEN_LEGACY=1.
 const cliAuthSalt = "9r-cli-auth"
 
 // CLIToken returns the local CLI token, deriving it exactly like upstream
@@ -50,7 +53,7 @@ func CLITokenE() (string, error) {
 		return "", err
 	}
 	sum := sha256.Sum256([]byte(raw + cliAuthSalt + secret))
-	return hex.EncodeToString(sum[:])[:16], nil
+	return hex.EncodeToString(sum[:])[:32], nil
 }
 
 // ValidCLIToken reports whether the presented CLI token matches this
@@ -65,10 +68,15 @@ func ValidCLIToken(provided string) bool {
 	if err != nil || expected == "" {
 		return false
 	}
-	if len(provided) != len(expected) {
-		return false
+	if len(provided) == len(expected) {
+		return subtle.ConstantTimeCompare([]byte(expected), []byte(provided)) == 1
 	}
-	return subtle.ConstantTimeCompare([]byte(expected), []byte(provided)) == 1
+	// Legacy upstream 16-hex form, only when the operator opts in: while
+	// accepted, the effective strength stays 64-bit.
+	if os.Getenv("9ROUTERX_CLI_TOKEN_LEGACY") == "1" && len(provided) == 16 {
+		return subtle.ConstantTimeCompare([]byte(expected[:16]), []byte(provided)) == 1
+	}
+	return false
 }
 
 // readOrCreateHexFile loads a hex secret file, generating and persisting
