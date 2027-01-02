@@ -82,11 +82,14 @@
   import ModelFilterChips from './ModelFilterChips.svelte'
   import ModelBatchBar from './ModelBatchBar.svelte'
   import {
+    hasRowProbing,
     badgeFor,
     canProbeRow,
     probeOutcomeFrom,
     probeOutcomeFromError,
     testingStatus,
+    supportsChatProbe,
+    chatProbeLabel,
     type ProbeStatus
   } from './connectionProbe'
   import EditConnectionModal, { type ConnectionUpdate } from './EditConnectionModal.svelte'
@@ -488,6 +491,10 @@
   // Written by both the sweep and the per-row refresh (PR #196); the shared
   // ProbeStatus keeps those two writers from drifting apart.
   let oneByOneStatuses = $state<Record<string, ProbeStatus>>({})
+  // A per-row probe (refresh / chat probe) writes the same map without
+  // setting isTestingOneByOne; the sweep derives its guard from the map
+  // so it can never start over a row probe already in flight.
+  let anyRowProbing = $derived(hasRowProbing(oneByOneStatuses))
 
   // Row UI state
   let activeProxyDropdownId = $state<string | null>(null)
@@ -1163,7 +1170,7 @@
   // One-by-One Health Test (upstream handleRunOneByOneTest): sequential probes
   // with a pause between them, a live summary, and a cooperative stop.
   async function runOneByOneTest() {
-    if (isTestingOneByOne || providerConnections.length === 0) return
+    if (isTestingOneByOne || anyRowProbing || providerConnections.length === 0) return
 
     const queued: Record<string, { state: 'queued' | 'testing' | 'success' | 'failed'; error?: string | null }> = {}
     for (const c of providerConnections) {
@@ -1254,6 +1261,25 @@
       oneByOneStatuses = { ...oneByOneStatuses, [conn.id]: probeOutcomeFrom(res) }
     } catch (err) {
       oneByOneStatuses = { ...oneByOneStatuses, [conn.id]: probeOutcomeFromError(err) }
+    } finally {
+      onRefresh()
+    }
+  }
+
+  // Opt-in chat probe: one real 1-token generation on the chat lane.
+  // Explicit per-row action only — never part of the one-by-one sweep,
+  // so quota is spent only when the operator asks for this verdict.
+  async function probeChatConnection(conn: ProviderConnection) {
+    if (!canProbeRow(isTestingOneByOne, oneByOneStatuses[conn.id])) return
+    oneByOneStatuses = { ...oneByOneStatuses, [conn.id]: testingStatus() }
+    try {
+      const res = await api.testConnection(conn.id, { probeChat: true })
+      oneByOneStatuses = { ...oneByOneStatuses, [conn.id]: probeOutcomeFrom(res) }
+      if (res?.valid && res?.chatTested) notifications.success(chatProbeLabel(res))
+      else notifications.error(chatProbeLabel(res))
+    } catch (err) {
+      oneByOneStatuses = { ...oneByOneStatuses, [conn.id]: probeOutcomeFromError(err) }
+      notifications.error(`Chat probe failed: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       onRefresh()
     }
@@ -3580,7 +3606,7 @@
         <button
           type="button"
           onclick={runOneByOneTest}
-          disabled={isTestingOneByOne || providerConnections.length === 0}
+          disabled={isTestingOneByOne || anyRowProbing || providerConnections.length === 0}
           class="inline-flex items-center justify-center gap-2 font-semibold transition-[color,background-color,border-color,transform] duration-150 ease-out cursor-pointer active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed bg-surface-2 hover:bg-surface-3 text-text-main border border-border h-7 px-3 text-xs rounded-[8px]"
         >
           <span class="material-symbols-outlined text-[18px] {isTestingOneByOne ? 'animate-spin text-primary' : ''}">sync</span>
@@ -4103,6 +4129,14 @@
                         disabled={isTestingOneByOne || status?.state === 'testing'}
                         onSelect={() => refreshOneConnection(conn)}
                       />
+                      {#if supportsChatProbe(providerId)}
+                        <MenuItem
+                          label={t('Test chat (uses ~1 token)')}
+                          icon="forum"
+                          disabled={isTestingOneByOne || status?.state === 'testing'}
+                          onSelect={() => probeChatConnection(conn)}
+                        />
+                      {/if}
                       {#if isDeepSeekWeb}
                         <MenuItem
                           label={t('Renew credential')}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/yanstd888/9routerx/internal/db"
+	"github.com/yanstd888/9routerx/internal/models"
 	"github.com/yanstd888/9routerx/internal/providers"
 	"github.com/yanstd888/9routerx/internal/proxy/oauth"
 )
@@ -398,8 +399,13 @@ func TestTestConnection_GrokCLISoftFailKeepsConnectionActive(t *testing.T) {
 	if body["valid"] != true {
 		t.Fatalf("402 must stay a soft success, got %v", body)
 	}
-	if body["error"] != oauthProbeConfigs["grok-cli"].softFailMessage[http.StatusPaymentRequired] {
-		t.Errorf("warning text = %v", body["error"])
+	// Fork: a soft-fail warning on a valid probe rides in "note", not
+	// "error" (error is reserved for invalid probes).
+	if body["note"] != oauthProbeConfigs["grok-cli"].softFailMessage[http.StatusPaymentRequired] {
+		t.Errorf("warning text = %v", body["note"])
+	}
+	if body["error"] != nil {
+		t.Errorf("soft success must not carry error, got %v", body["error"])
 	}
 	data := readConnectionData(t, repo, "conn-grok")
 	if data["testStatus"] != "active" {
@@ -717,5 +723,58 @@ func TestProbeHTTPClientRefusesBoundPoolWithoutUsableURL(t *testing.T) {
 	client, proxyURL, err := h.probeHTTPClient(data, nil)
 	if err == nil {
 		t.Fatalf("probe fell through to %q (client %v), want a refusal", proxyURL, client)
+	}
+}
+
+// CodeRabbit minors: the chat probe resolves projectId stored-top-level
+// first, then the loadCodeAssist discovery, never the nested
+// providerSpecificData copy, with no invented default; and a persisted
+// probe verdict never leaves a previous probe's errorCode attached to a
+// new outcome.
+func TestChatProbeProjectIDMatchesChatLaneOrder(t *testing.T) {
+	data := connectionProbeData{
+		ProjectID:            "stored-top",
+		ProviderSpecificData: map[string]any{"projectId": "stored-psd"},
+	}
+	if got := chatProbeProjectID(oauthProbeAttempt{projectID: "proved"}, data); got != "stored-top" {
+		t.Errorf("stored project = %q, want stored-top (stored beats discovered)", got)
+	}
+	data.ProjectID = ""
+	if got := chatProbeProjectID(oauthProbeAttempt{projectID: "proved"}, data); got != "proved" {
+		t.Errorf("discovered project = %q, want proved", got)
+	}
+	if got := chatProbeProjectID(oauthProbeAttempt{}, data); got != "" {
+		t.Errorf("psd-only project = %q, want empty (psd copy is not consulted)", got)
+	}
+	if got := chatProbeProjectID(oauthProbeAttempt{}, connectionProbeData{}); got != "" {
+		t.Errorf("unknown project = %q, want empty (no invented default)", got)
+	}
+}
+
+func TestPersistProbeResultClearsStaleErrorCode(t *testing.T) {
+	repo, cleanup := setupProbeTestDB(t)
+	defer cleanup()
+	const id = "probe-errorcode"
+	data := `{"apiKey":"sk-x","testStatus":"error","lastError":"old","errorCode":429}`
+	if err := repo.CreateProviderConnectionFull(id, "openai", "apikey", "X", nil, data); err != nil {
+		t.Fatalf("create connection: %v", err)
+	}
+	h := &DashboardHandler{Repo: repo}
+	conn := &models.ProviderConnection{ID: id, Provider: "openai"}
+
+	// A later success clears the stale code with the stale error.
+	raw := map[string]any{"testStatus": "error", "lastError": "old", "errorCode": float64(429)}
+	h.persistProbeResult(conn, raw, probeOutcome{valid: true})
+	if raw["errorCode"] != nil || raw["lastError"] != nil {
+		t.Errorf("success left stale error fields: %v", raw)
+	}
+	// A later failure without an HTTP status must not inherit the old code.
+	raw = map[string]any{"testStatus": "error", "lastError": "old", "errorCode": float64(429)}
+	h.persistProbeResult(conn, raw, probeOutcome{message: "dial timeout"})
+	if raw["errorCode"] != nil {
+		t.Errorf("status-less failure kept stale errorCode: %v", raw)
+	}
+	if raw["lastError"] != "dial timeout" {
+		t.Errorf("lastError = %v, want the new error", raw["lastError"])
 	}
 }

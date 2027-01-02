@@ -1813,9 +1813,22 @@ export const api = {
     request<{ success: boolean }>(`/api/connections/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
-  testConnection: (id: string) =>
-    request<{ valid: boolean; error?: string }>(`/api/providers/${encodeURIComponent(id)}/test`, {
+  // Default is the auth-only probe (no quota spent). probeChat opts into
+  // one real 1-token generation on the chat lane (antigravity/gemini-cli);
+  // the answer then carries chatTested plus who served it.
+  testConnection: (id: string, opts?: { probeChat?: boolean }) =>
+    request<{
+      valid: boolean
+      error?: string
+      note?: string
+      probeKind?: string
+      chatTested?: boolean
+      servingProvider?: string
+      probeModel?: string
+      probeHost?: string
+    }>(`/api/providers/${encodeURIComponent(id)}/test`, {
       method: 'POST',
+      ...(opts?.probeChat ? { body: JSON.stringify({ probeChat: true }) } : {}),
     }).then(normalizeProbeError),
 
   // Provider Nodes (Custom Endpoints)

@@ -36,6 +36,9 @@ type usageResult struct {
 	quotas  map[string]any
 	message string
 	extra   map[string]any
+	// source names where the numbers came from (which RPC/host), so a
+	// healthy-looking tracker is never mistaken for a chat-health verdict.
+	source string
 	// bare mirrors upstream handlers (e.g. qoder) that return {message}
 	// with NO quotas key on error. Most handlers include quotas:{}.
 	bare bool
@@ -46,6 +49,9 @@ func (r usageResult) toResponse() map[string]any {
 	// is set, so only attach a message when there are no quota rows.
 	if len(r.quotas) > 0 {
 		out := map[string]any{"plan": r.plan, "quotas": r.quotas}
+		if r.source != "" {
+			out["source"] = r.source
+		}
 		for k, v := range r.extra {
 			out[k] = v
 		}
@@ -1994,7 +2000,7 @@ func fetchAntigravityDashboardUsage(ctx context.Context, accessToken, projectID 
 			}
 		}
 	}
-	return usageResult{plan: plan, quotas: quotas}
+	return usageResult{plan: plan, quotas: quotas, source: "daily-cloudcode-pa fetchAvailableModels+retrieveUserQuotaSummary (usage RPC, not chat)"}
 }
 
 // fetchAntigravityDashboardWeekly mirrors antigravity-weekly.js: DAILY

@@ -18,6 +18,7 @@ import (
 	"github.com/yanstd888/9routerx/internal/proxy"
 	"github.com/yanstd888/9routerx/internal/proxy/executor"
 	"github.com/yanstd888/9routerx/internal/proxy/oauth"
+	"github.com/yanstd888/9routerx/internal/translator"
 )
 
 // Port of upstream src/app/api/providers/[id]/test/testUtils.js: a real probe
@@ -47,6 +48,13 @@ const (
 	codexProbeURL            = "https://chatgpt.com/backend-api/codex/responses"
 	cloudCodeAssistProbeURL  = "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist"
 	cloudCodeAssistProbeBody = `{"metadata":{"ideType":"IDE_UNSPECIFIED","platform":"PLATFORM_UNSPECIFIED","pluginType":"GEMINI"}}`
+	// Opt-in chat probe (probeChat:true, default OFF): one generateContent
+	// on the endpoint the chat lane actually dials for this connection
+	// (chatProbeTarget derives it; the host is never fixed here), cheapest
+	// entitled flash tier per provider, output capped at a single token.
+	// Auth (loadCodeAssist) stayed green through the 2026-12-31 host-429
+	// incident while every chat request failed; only a real generation
+	// exercises host + project + model entitlement + quota bucket together.
 	// Meta's Model API lists its own catalogue for the credential that is
 	// being tested, which is the same call the dashboard's live-model import
 	// makes — a 401/403 is the only invalid answer. This is the Muse Code
@@ -85,6 +93,8 @@ type connectionProbeData struct {
 	RefreshToken           string         `json:"refreshToken"`
 	ExpiresAt              string         `json:"expiresAt"`
 	DefaultModel           string         `json:"defaultModel"`
+	BaseURL                string         `json:"baseUrl"`
+	ProjectID              string         `json:"projectId"`
 	ProviderSpecificData   map[string]any `json:"providerSpecificData"`
 	ConnectionProxyEnabled bool           `json:"connectionProxyEnabled"`
 	ConnectionProxyURL     string         `json:"connectionProxyUrl"`
@@ -102,6 +112,22 @@ type probeOutcome struct {
 	// persistProbeResult distinguish a quota 429 from an auth failure without
 	// parsing provider-specific error prose.
 	status int
+	// kind names what the probe actually exercised ("auth-loadCodeAssist",
+	// "chat", ...); chatTested is true only when a real chat/generation
+	// request ran. An auth probe must never read as "chat works": the
+	// Antigravity loadCodeAssist probe stayed green while chat 429'd.
+	kind       string
+	chatTested bool
+	// servingProvider/probeModel/probeHost name what actually served a
+	// chat probe, so a flash-tier success is never read as proof for
+	// every model on the connection. Empty unless chat ran.
+	servingProvider string
+	probeModel      string
+	probeHost       string
+	probeUsage      map[string]any
+	// noteOnly keeps a success message out of lastError: a chat probe
+	// that served is not a warning.
+	noteOnly bool
 }
 
 // connectionProbeDo performs the outbound request of a connection test.
@@ -319,20 +345,51 @@ func (h *DashboardHandler) HandleTestConnection(w http.ResponseWriter, r *http.R
 	// A probe started from the gateway's own machine may target a service on
 	// it (a local ollama or LM Studio behind a custom node); the guarded
 	// probe client otherwise refuses loopback. Remote callers get no marker.
+	// Opt-in chat probe: absent/empty body (every existing caller) keeps
+	// the historical auth-only probe byte-identical and spends no quota.
+	probeChat := false
+	if r.Body != nil {
+		if body, err := io.ReadAll(io.LimitReader(r.Body, 4096)); err == nil && len(bytes.TrimSpace(body)) > 0 {
+			var opts struct {
+				ProbeChat bool `json:"probeChat"`
+			}
+			if err := json.Unmarshal(body, &opts); err != nil {
+				handlerutil.WriteJSON(w, http.StatusBadRequest, map[string]any{
+					"valid": false,
+					"error": "invalid probe options",
+				})
+				return
+			}
+			probeChat = opts.ProbeChat
+		}
+	}
 	probeCtx := r.Context()
 	if nodeRequestIsLocal(r) {
 		probeCtx = proxy.WithAllowLoopback(probeCtx)
 	}
-	out := h.testSingleConnection(probeCtx, conn, data, raw)
+	out := h.testSingleConnection(probeCtx, conn, data, raw, probeChat)
 	h.persistProbeResult(conn, raw, out)
 
 	payload := map[string]any{
-		"valid":     out.valid,
-		"error":     nil,
-		"refreshed": out.refreshed,
+		"valid":      out.valid,
+		"error":      nil,
+		"refreshed":  out.refreshed,
+		"probeKind":  out.kind,
+		"chatTested": out.chatTested,
 	}
-	if out.message != "" {
+	if out.message != "" && !out.valid {
 		payload["error"] = out.message
+	}
+	if out.message != "" && out.valid {
+		payload["note"] = out.message
+	}
+	if out.servingProvider != "" {
+		payload["servingProvider"] = out.servingProvider
+		payload["probeModel"] = out.probeModel
+		payload["probeHost"] = out.probeHost
+	}
+	if len(out.probeUsage) > 0 {
+		payload["probeUsage"] = out.probeUsage
 	}
 	handlerutil.WriteJSON(w, http.StatusOK, payload)
 }
@@ -349,12 +406,15 @@ func parseConnectionProbeData(raw map[string]any) connectionProbeData {
 			data.ProviderSpecificData = psd
 		}
 	}
+	if data.BaseURL == "" {
+		data.BaseURL = psdStr(raw, "baseURL")
+	}
 	return data
 }
 
 // testSingleConnection mirrors testSingleConnection(id): resolve the proxy,
 // pre-check it, then run the api-key or OAuth probe.
-func (h *DashboardHandler) testSingleConnection(ctx context.Context, conn *models.ProviderConnection, data connectionProbeData, raw map[string]any) probeOutcome {
+func (h *DashboardHandler) testSingleConnection(ctx context.Context, conn *models.ProviderConnection, data connectionProbeData, raw map[string]any, probeChat bool) probeOutcome {
 	if conn != nil && providers.IsLocalByDesign(conn.Provider) {
 		ctx = proxy.WithAllowLoopback(ctx)
 	}
@@ -368,10 +428,27 @@ func (h *DashboardHandler) testSingleConnection(ctx context.Context, conn *model
 		}
 	}
 
+	var out probeOutcome
 	if conn.AuthType == "apikey" || conn.AuthType == "cookie" || conn.AuthType == "compatible" || conn.AuthType == "none" || (conn != nil && providers.KnownProviders[providers.ResolveAlias(conn.Provider)].NoAuth) {
-		return h.probeAPIKeyConnection(ctx, conn, data, raw, client)
+		out = h.probeAPIKeyConnection(ctx, conn, data, raw, client)
+	} else {
+		out = h.probeOAuthConnectionOpts(ctx, conn, data, client, probeChat)
 	}
-	return h.probeOAuthConnection(ctx, conn, data, client)
+	// A chat probe was asked for but this provider has no chat lane to
+	// exercise: say so instead of letting an auth pass read as chat.
+	if probeChat && out.valid && !out.chatTested {
+		note := "chat probe not supported for provider " + providers.ResolveAlias(conn.Provider) + "; auth only, chat not tested"
+		if out.message == "" {
+			out.message = note
+			out.noteOnly = true
+		} else if !strings.Contains(out.message, note) {
+			// A soft-success warning (e.g. grok-cli 402) must not swallow
+			// the note, and stays a warning: noteOnly is left as-is so
+			// persistProbeResult still records it in lastError.
+			out.message += "; " + note
+		}
+	}
+	return out
 }
 
 // probeHTTPClient resolves the connection's proxy the way the chat pipeline
@@ -645,6 +722,10 @@ func anthropicProbeMessagesURL(base string) string {
 // probeOAuthConnection ports testOAuthConnection, including the gemini-cli /
 // antigravity cloud-code probe and cline's users/me probe.
 func (h *DashboardHandler) probeOAuthConnection(ctx context.Context, conn *models.ProviderConnection, data connectionProbeData, client *http.Client) probeOutcome {
+	return h.probeOAuthConnectionOpts(ctx, conn, data, client, false)
+}
+
+func (h *DashboardHandler) probeOAuthConnectionOpts(ctx context.Context, conn *models.ProviderConnection, data connectionProbeData, client *http.Client, probeChat bool) probeOutcome {
 	provider := providers.ResolveAlias(conn.Provider)
 	cfg, ok := oauthProbeConfigs[provider]
 	if !ok {
@@ -707,9 +788,24 @@ func (h *DashboardHandler) probeOAuthConnection(ctx context.Context, conn *model
 
 	switch provider {
 	case "gemini-cli", "antigravity":
+		// finish turns a passed auth probe into the final verdict: the
+		// historical auth-only pass, or — only when the operator opted
+		// in — one real chat generation on the resolved chat endpoint.
+		finish := func(attempt oauthProbeAttempt, token string, wasRefreshed bool, toks *oauth.TokenResult) probeOutcome {
+			if !probeChat {
+				return probeOutcome{valid: true, refreshed: wasRefreshed, tokens: toks, kind: "auth-loadCodeAssist", noteOnly: true, message: "Auth OK via loadCodeAssist; chat not tested"}
+			}
+			projectID := chatProbeProjectID(attempt, data)
+			if projectID == "" {
+				// The chat lane bails without a project ID; probing a
+				// made-up default would test a lane chat never sends.
+				return probeOutcome{message: "Auth OK via loadCodeAssist but no projectId is known; the chat lane cannot serve without one (chat not tested)", refreshed: wasRefreshed, tokens: toks, kind: "auth-loadCodeAssist-no-project"}
+			}
+			return probeCloudCodeChat(ctx, client, provider, token, projectID, data, wasRefreshed, toks)
+		}
 		attempt := probeCloudCodeAssist(ctx, client, provider, accessToken)
 		if attempt.valid {
-			return probeOutcome{valid: true, refreshed: refreshed, tokens: tokens}
+			return finish(attempt, accessToken, refreshed, tokens)
 		}
 		if attempt.status == http.StatusUnauthorized && cfg.refreshable && !refreshed && data.RefreshToken != "" {
 			retryTokens := h.refreshConnectionToken(ctx, conn.ID, provider, data, client)
@@ -718,11 +814,11 @@ func (h *DashboardHandler) probeOAuthConnection(ctx context.Context, conn *model
 			}
 			retry := probeCloudCodeAssist(ctx, client, provider, retryTokens.AccessToken)
 			if retry.valid {
-				return probeOutcome{valid: true, refreshed: true, tokens: retryTokens}
+				return finish(retry, retryTokens.AccessToken, true, retryTokens)
 			}
-			return probeOutcome{message: retry.message, refreshed: true, tokens: retryTokens}
+			return probeOutcome{message: retry.message, refreshed: true, tokens: retryTokens, kind: "auth-loadCodeAssist"}
 		}
-		return probeOutcome{message: attempt.message, refreshed: refreshed, tokens: tokens}
+		return probeOutcome{message: attempt.message, refreshed: refreshed, tokens: tokens, kind: "auth-loadCodeAssist"}
 	case "cline", "clinepass":
 		return h.probeCline(ctx, conn.ID, data, client, accessToken, refreshed, tokens)
 	case "zed":
@@ -887,6 +983,9 @@ type oauthProbeAttempt struct {
 	valid   bool
 	status  int
 	message string
+	// projectID is the cloudaicompanionProject loadCodeAssist returned,
+	// when it returned one; the chat probe needs it for its envelope.
+	projectID string
 }
 
 // runOAuthProbe performs the configured request and classifies the answer the
@@ -983,9 +1082,147 @@ func probeCloudCodeAssist(ctx context.Context, client *http.Client, provider, ac
 		return oauthProbeAttempt{message: err.Error()}
 	}
 	if status >= 200 && status < 300 {
-		return oauthProbeAttempt{valid: true, status: status}
+		attempt := oauthProbeAttempt{valid: true, status: status}
+		var parsed map[string]any
+		if err := json.Unmarshal(body, &parsed); err == nil {
+			attempt.projectID = antigravityProjectID(parsed["cloudaicompanionProject"])
+		}
+		return attempt
 	}
 	return oauthProbeAttempt{status: status, message: probeProviderErrorMessage(body, fmt.Sprintf("API returned %d", status))}
+}
+
+// chatProbeProjectID resolves the project the chat envelope carries: the
+// stored top-level projectId first — that is the copy the chat lane sends
+// and the copy a refresh persists — else the one loadCodeAssist just
+// discovered. providerSpecificData.projectId is not consulted: a nested
+// copy must not send the probe to a project the stored connection does
+// not name. There is no default: chat bails without a project ID, so
+// inventing one would probe a lane that never serves. The probe never
+// onboards — provisioning is a side effect a test button must not have.
+func chatProbeProjectID(attempt oauthProbeAttempt, data connectionProbeData) string {
+	if data.ProjectID != "" {
+		return data.ProjectID
+	}
+	return attempt.projectID
+}
+
+// chatProbeModels is the cheapest entitled flash tier per Cloud Code
+// provider. The tiers are not interchangeable: gemini-3.7-flash-low is an
+// Antigravity catalogue row, gemini-cli's catalogue carries
+// gemini-3-flash-preview instead.
+var chatProbeModels = map[string]string{
+	"antigravity": "gemini-3.7-flash-low",
+	"gemini-cli":  "gemini-3-flash-preview",
+}
+
+// chatProbeTarget derives the generation endpoint for one connection the
+// way the chat lane does (proxy.ForwardGemini): the connection's baseUrl
+// override (top-level, else providerSpecificData.baseUrl) wins, else the
+// provider registry BaseURL; any version segment from "/v1" on is cut
+// because the probe appends its own "/v1internal:generateContent" — so
+// gemini-cli's ".../v1internal" registry base and an operator's ".../v1"
+// override both land on the same shape. The returned host is the label
+// for the resolved endpoint, never a fixed daily host.
+func chatProbeTarget(provider string, data connectionProbeData) (model, targetURL, host string) {
+	model = chatProbeModels[provider]
+	base := strings.TrimSpace(data.BaseURL)
+	if base == "" {
+		base = strings.TrimSpace(psdStr(data.ProviderSpecificData, "baseUrl"))
+	}
+	if base == "" {
+		base = providers.KnownProviders[provider].BaseURL
+	}
+	base = strings.TrimRight(base, "/")
+	if idx := strings.Index(base, "/v1"); idx != -1 {
+		base = base[:idx]
+	}
+	targetURL = base + "/v1internal:generateContent"
+	host = base
+	if parsed, err := url.Parse(targetURL); err == nil && parsed.Host != "" {
+		host = parsed.Host
+	}
+	return model, targetURL, host
+}
+
+// chatProbeClient resolves the client the generation runs on and marks it
+// no-direct-replay: a generation is not idempotent and carries the stored
+// credential, so a proxy refusal must surface instead of replaying the
+// request from the host's own IP (connectionProbeDo's ambient fallback).
+// A nil client resolves to the guarded default probe client, and a nil
+// Transport (http.Client's "use DefaultTransport" spelling) is resolved
+// before wrapping — ForbidDirectReplay would otherwise wrap a nil
+// RoundTripper and panic on the first dial.
+func chatProbeClient(client *http.Client) *http.Client {
+	if client == nil {
+		client = defaultProbeClient
+	}
+	if client.Transport == nil {
+		transport := http.DefaultTransport
+		if defaultProbeClient != nil && defaultProbeClient.Transport != nil {
+			transport = defaultProbeClient.Transport
+		}
+		clone := *client
+		clone.Transport = transport
+		client = &clone
+	}
+	return proxy.ForbidDirectReplay(client)
+}
+
+// probeCloudCodeChat runs the opt-in chat probe: exactly one
+// generateContent on the connection's resolved chat endpoint, cheapest
+// flash tier for the provider, "Hi" in and maxOutputTokens=1 out,
+// wrapped in the same Antigravity envelope the chat lane sends
+// (translator.WrapForAntigravity). The verdict is scoped to that
+// model/host in every message — a pass proves the lane serves chat, not
+// that every model's quota bucket is healthy.
+func probeCloudCodeChat(ctx context.Context, client *http.Client, provider, accessToken, projectID string, data connectionProbeData, refreshed bool, tokens *oauth.TokenResult) probeOutcome {
+	model, targetURL, host := chatProbeTarget(provider, data)
+	base := probeOutcome{
+		refreshed: refreshed, tokens: tokens, kind: "chat", chatTested: true,
+		servingProvider: provider, probeModel: model, probeHost: host,
+	}
+	geminiBody, _ := json.Marshal(map[string]any{
+		"contents": []map[string]any{
+			{"role": "user", "parts": []map[string]string{{"text": "Hi"}}},
+		},
+		"generationConfig": map[string]any{"maxOutputTokens": 1, "temperature": 0},
+	})
+	wrapped, err := translator.WrapForAntigravity(geminiBody, projectID, model)
+	if err != nil {
+		base.message = fmt.Sprintf("Chat probe could not build request for %s %s: %s", provider, model, err.Error())
+		return base
+	}
+	status, body, err := connectionProbeDo(ctx, chatProbeClient(client), http.MethodPost, targetURL, map[string]string{
+		"Authorization": "Bearer " + accessToken,
+		"Content-Type":  "application/json",
+		"User-Agent":    providers.AntigravityCLIUserAgent,
+	}, wrapped)
+	if err != nil {
+		base.message = fmt.Sprintf("Chat probe failed for %s %s on %s: %s", provider, model, host, err.Error())
+		return base
+	}
+	base.status = status
+	if status < 200 || status >= 300 {
+		detail := probeProviderErrorMessage(body, fmt.Sprintf("API returned %d", status))
+		if len(detail) > 300 {
+			detail = detail[:300]
+		}
+		base.message = fmt.Sprintf("Chat probe failed for %s %s on %s: HTTP %d %s (auth OK via loadCodeAssist)", provider, model, host, status, detail)
+		return base
+	}
+	base.valid = true
+	base.noteOnly = true
+	base.message = fmt.Sprintf("Chat OK via %s %s on %s (1-token probe; other models not tested)", provider, model, host)
+	var envelope struct {
+		Response struct {
+			UsageMetadata map[string]any `json:"usageMetadata"`
+		} `json:"response"`
+	}
+	if err := json.Unmarshal(body, &envelope); err == nil && len(envelope.Response.UsageMetadata) > 0 {
+		base.probeUsage = envelope.Response.UsageMetadata
+	}
+	return base
 }
 
 // probeProviderErrorMessage ports parseProviderErrorMessage.
@@ -1055,7 +1292,8 @@ func connectionTokenExpired(provider string, data connectionProbeData) bool {
 func (h *DashboardHandler) persistProbeResult(conn *models.ProviderConnection, raw map[string]any, out probeOutcome) {
 	if out.valid {
 		raw["testStatus"] = "active"
-		if out.message != "" {
+		raw["errorCode"] = nil
+		if out.message != "" && !out.noteOnly {
 			// Soft success (e.g. grok-cli 402): keep the connection active and
 			// surface the message as a warning, like upstream.
 			raw["lastError"] = out.message
@@ -1072,6 +1310,7 @@ func (h *DashboardHandler) persistProbeResult(conn *models.ProviderConnection, r
 		if curErr, _ := raw["lastError"].(string); curErr == "Provider test not supported" {
 			raw["lastError"] = nil
 			raw["lastErrorAt"] = nil
+			raw["errorCode"] = nil
 		}
 	} else {
 		raw["testStatus"] = "error"
@@ -1079,6 +1318,10 @@ func (h *DashboardHandler) persistProbeResult(conn *models.ProviderConnection, r
 		raw["lastErrorAt"] = time.Now().UTC().Format(time.RFC3339)
 		if out.status > 0 {
 			raw["errorCode"] = out.status
+		} else {
+			// No HTTP status this time: a previous probe's code must
+			// not stay attached to the new error.
+			raw["errorCode"] = nil
 		}
 	}
 

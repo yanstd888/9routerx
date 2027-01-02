@@ -1,11 +1,14 @@
 // 9RouterX — derived from the work of https://github.com/yanstd888/ — port and modifications by the maintainers — https://t.me/aiclub_id
 import { describe, expect, test } from 'bun:test'
 import {
+  hasRowProbing,
   badgeFor,
   canProbeRow,
   probeOutcomeFrom,
   probeOutcomeFromError,
   reconcileProbeStatuses,
+  supportsChatProbe,
+  chatProbeLabel,
   testingStatus,
   UNSUPPORTED_MESSAGE,
   type ProbeStatus
@@ -164,5 +167,68 @@ describe('reconcileProbeStatuses', () => {
 
   test('an empty map stays empty', () => {
     expect(reconcileProbeStatuses({}, conns)).toEqual({})
+  })
+})
+
+describe('chat probe opt-in', () => {
+  test('only the Cloud Code lane offers it', () => {
+    expect(supportsChatProbe('antigravity')).toBe(true)
+    expect(supportsChatProbe('gemini-cli')).toBe(true)
+    expect(supportsChatProbe('github')).toBe(false)
+    expect(supportsChatProbe('claude')).toBe(false)
+  })
+
+  test('label names the serving provider, model and host', () => {
+    const label = chatProbeLabel({
+      valid: true,
+      chatTested: true,
+      servingProvider: 'antigravity',
+      probeModel: 'gemini-3.7-flash-low',
+      probeHost: 'daily-cloudcode-pa.googleapis.com'
+    })
+    expect(label).toContain('antigravity')
+    expect(label).toContain('gemini-3.7-flash-low')
+    expect(label).toContain('other models not tested')
+  })
+
+  test('an auth-only answer never reads as a chat pass', () => {
+    expect(chatProbeLabel({ valid: true, chatTested: false })).toBe('Chat not tested')
+    expect(
+      chatProbeLabel({ valid: false, chatTested: true, servingProvider: 'antigravity', error: 'HTTP 429' })
+    ).toContain('Chat failed')
+    // An auth failure is labelled as one, not hidden as "Chat not tested".
+    const authLabel = chatProbeLabel({
+      valid: false,
+      chatTested: false,
+      probeKind: 'auth-loadCodeAssist',
+      error: 'Token invalid or revoked'
+    })
+    expect(authLabel).toContain('Auth failed')
+    expect(authLabel).toContain('Token invalid or revoked')
+  })
+
+  // Auth passed, no projectId known: a probe failure, never "Auth failed".
+  test('a no-project answer labels as Probe failed', () => {
+    const label = chatProbeLabel({
+      valid: false,
+      chatTested: false,
+      probeKind: 'auth-loadCodeAssist-no-project',
+      error: 'Auth OK via loadCodeAssist but no projectId is known'
+    })
+    expect(label).toContain('Probe failed')
+    expect(label).not.toContain('Auth failed')
+    expect(label).toContain('no projectId is known')
+  })
+})
+
+describe('hasRowProbing', () => {
+  test('true only while a row probe is in flight', () => {
+    expect(hasRowProbing({})).toBe(false)
+    expect(hasRowProbing({ a: { state: 'success', error: null } })).toBe(false)
+    expect(hasRowProbing({ a: { state: 'queued', error: null } })).toBe(false)
+    expect(hasRowProbing({ a: testingStatus() })).toBe(true)
+    expect(
+      hasRowProbing({ a: { state: 'failed', error: 'x' }, b: testingStatus() })
+    ).toBe(true)
   })
 })
