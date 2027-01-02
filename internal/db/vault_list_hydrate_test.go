@@ -199,3 +199,36 @@ func TestVaultHydrateContextPropagatesCancellation(t *testing.T) {
 		t.Fatalf("hydrateContext error = %v, want context.Canceled", err)
 	}
 }
+
+// CodeRabbit nitpick audit: missingVaultColumns must classify full,
+// partial, absent, and look-alike schemas exactly — a partial schema
+// retries unsealed, a full schema never does, and a column whose name
+// merely contains a sealed name does not count as present.
+func TestMissingVaultColumnsClassification(t *testing.T) {
+	cases := []struct {
+		name    string
+		columns string
+		want    bool
+	}{
+		{"absent", "id TEXT", true},
+		{"partial", "id TEXT, secretWrappedDEK TEXT, secretCiphertext TEXT", true},
+		{"look-alike names only", "id TEXT, secretCiphertextOld TEXT, tokenCiphertext2 TEXT", true},
+		{"full", "id TEXT, " + sealedColumns, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			database, cleanup := setupTestDBAt(t, filepath.Join(t.TempDir(), "data.sqlite"))
+			defer cleanup()
+			if _, err := database.Exec(`DROP TABLE providerConnections`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := database.Exec(`CREATE TABLE providerConnections (` + tc.columns + `)`); err != nil {
+				t.Fatal(err)
+			}
+			repo := NewRepo(database)
+			if got := repo.missingVaultColumns(context.Background()); got != tc.want {
+				t.Errorf("missingVaultColumns(%s) = %v, want %v", tc.name, got, tc.want)
+			}
+		})
+	}
+}
