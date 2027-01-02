@@ -605,7 +605,13 @@ func (h *ChatHandler) getBestConnectionWithContext(ctx context.Context, provider
 func (h *ChatHandler) availableConnections(conns []*models.ProviderConnection, provider, model string, now time.Time) (eligible, cooling []*models.ProviderConnection, earliest time.Time) {
 	eligible = conns[:0]
 	for _, c := range conns {
-		if h.connectionModelBlocked(c, provider, model) {
+		if reason, until, blocked := connectionModelBlockedReason(c, provider, model); blocked {
+			// A locked member must never vanish silently: the combo then
+			// falls to its tail and the operator cannot tell a roster/
+			// quota lock from a dead lane. Log the skip with recovery.
+			log.Warn("connections", "member skipped: model lock/quota cache",
+				"provider", provider, "model", model, "conn", c.ID,
+				"reason", reason, "until", until.UTC().Format(time.RFC3339))
 			continue
 		}
 		if until, ok := db.ConnectionBlockedUntil(c.Data); ok && until.After(now) {
@@ -625,17 +631,35 @@ func (h *ChatHandler) availableConnections(conns []*models.ProviderConnection, p
 // empty model means nothing model-scoped applies (upstream parity: the lock
 // filter only runs for a model-bearing request).
 func (h *ChatHandler) connectionModelBlocked(c *models.ProviderConnection, provider, model string) bool {
-	if model == "" {
-		return false
+	_, _, blocked := connectionModelBlockedReason(c, provider, model)
+	return blocked
+}
+
+// connectionModelBlockedReason is connectionModelBlocked with the evidence:
+// which lock parked the member and when it lifts. Selection logs this so a
+// roster/quota lock is an explicit signal, not a silent fallback to the tail.
+func connectionModelBlockedReason(c *models.ProviderConnection, provider, model string) (string, time.Time, bool) {
+	if model == "" || c == nil {
+		return "", time.Time{}, false
 	}
 	lockKey := canonicalLockModel(provider, model)
-	if db.ConnectionModelLocked(c.Data, lockKey) {
-		return true
+	if until, locked := db.ConnectionModelLockedUntil(c.Data, lockKey); locked {
+		return "model lock " + lockKey, until, true
 	}
-	if lockKey != model && db.ConnectionModelLocked(c.Data, model) {
-		return true
+	if lockKey != model {
+		if until, locked := db.ConnectionModelLockedUntil(c.Data, model); locked {
+			return "model lock " + model, until, true
+		}
 	}
-	return quotaCacheBlocked(provider, c.ID, model)
+	switch provider {
+	case "antigravity":
+		return AntigravityModelBlockedUntil(c.ID, model)
+	case "codex":
+		if until, exhausted := CodexConnectionExhaustedUntil(c.ID); exhausted {
+			return "codex quota cache exhausted", until, true
+		}
+	}
+	return "", time.Time{}, false
 }
 
 // applyProviderProxyPool binds a provider-level pool to the connection.

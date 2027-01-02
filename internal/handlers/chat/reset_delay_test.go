@@ -71,7 +71,7 @@ func TestExtractResetDuration_CodeBuddyDate(t *testing.T) {
 }
 
 func TestExtractResetDuration_ClampingSafety(t *testing.T) {
-	// Case 1: Extremely long duration (> 2 hours) is clamped to maxResetCooldown (2 hours) to avoid deadlocks.
+	// Case 1: Extremely long duration is clamped to maxResetCooldown to avoid deadlocks.
 	bodyLong := []byte(`{"error":{"message":"Resets in 720h."}}`)
 	durLong, ok := extractResetDuration(bodyLong)
 	if !ok {

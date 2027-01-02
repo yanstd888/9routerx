@@ -135,6 +135,10 @@ func TestClassifyPermanent(t *testing.T) {
 		{403, `rate limit exceeded`, false},
 		{403, ``, false},
 		{429, `rate limit`, false},
+		{429, `insufficient_quota`, false},
+		{429, `RESOURCE_EXHAUSTED insufficient_quota`, false},
+		{408, `insufficient_quota`, false},
+		{503, `insufficient_quota`, false},
 		{500, `internal error`, false},
 		{400, `insufficient_quota`, true},
 	}
