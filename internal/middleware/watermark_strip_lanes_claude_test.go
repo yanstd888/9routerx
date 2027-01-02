@@ -196,3 +196,31 @@ func TestWatermarkClaudeStreamPlainContentUnchanged(t *testing.T) {
 		t.Fatalf("plain Claude stream differs with strip on/off:\non:  %q\noff: %q", bodyOn, bodyOff)
 	}
 }
+
+// Configured strip text in the middle of a Claude answer survives; only the
+// final delta can lose a footer.
+func TestWatermarkClaudeStreamKeepsConfiguredTextMidAnswer(t *testing.T) {
+	defer resetSource()
+	cfg := config{Enabled: true, Text: "9RX Footer", StripProviders: true, StripTexts: []string{"Powered by Acme"}}
+	stream := claudeStreamWithDeltas(`"Intro\nPowered by Acme\n"`, `"More answer."`)
+	body, frames := runClaudeStream(t, cfg, stream)
+	if !strings.Contains(body, "Powered by Acme") {
+		t.Fatalf("configured text in the middle of the Claude answer was stripped:\n%s", body)
+	}
+	if !strings.Contains(body, "More answer.") {
+		t.Fatalf("answer text lost:\n%s", body)
+	}
+	footerText, _ := claudeFooterDeltaText(t, frames)
+	if footerText != footerPrefix+"9RX Footer" {
+		t.Fatalf("footer delta text = %q, want %q", footerText, footerPrefix+"9RX Footer")
+	}
+
+	final := claudeStreamWithDeltas(`"Answer."`, `"Powered by Acme"`)
+	finalBody, _ := runClaudeStream(t, cfg, final)
+	if strings.Contains(finalBody, "Powered by Acme") {
+		t.Fatalf("configured text at the end of the Claude answer was not stripped:\n%s", finalBody)
+	}
+	if !strings.Contains(finalBody, "Answer.") {
+		t.Fatalf("answer text lost:\n%s", finalBody)
+	}
+}

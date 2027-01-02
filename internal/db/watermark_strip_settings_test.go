@@ -1,6 +1,9 @@
 package db
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // The strip toggle follows the watermark toggle unless the operator set the
 // key explicitly: never set + watermark on means stripping.
@@ -89,5 +92,27 @@ func TestGetWatermarkConfig_WatermarkStripDefaultsAndExplicit(t *testing.T) {
 				t.Fatalf("GetWatermarkConfig = (enabled=%v, strip=%v), want (%v, %v)", enabled, strip, tc.wantEnabled, tc.wantStrip)
 			}
 		})
+	}
+}
+
+func TestSettingsStringList_SkipsOversizedAndEmpty(t *testing.T) {
+	oversized := strings.Repeat("x", maxWatermarkStripTextEntry+1)
+	got := settingsStringList([]any{" keep ", "", oversized, "keep", "second"})
+	if len(got) != 2 || got[0] != "keep" || got[1] != "second" {
+		t.Fatalf("settingsStringList = %q, want [keep second]", got)
+	}
+}
+
+func TestUpdateDashboardSettings_NormalizesWatermarkStripTexts(t *testing.T) {
+	r := openEphemeralSchemaDB(t)
+	oversized := strings.Repeat("x", maxWatermarkStripTextEntry+1)
+	if err := r.UpdateDashboardSettings(map[string]any{
+		"watermarkStripTexts": []any{" keep ", "", oversized, "keep"},
+	}, false); err != nil {
+		t.Fatalf("UpdateDashboardSettings: %v", err)
+	}
+	got := r.GetWatermarkStripTexts()
+	if len(got) != 1 || got[0] != "keep" {
+		t.Fatalf("GetWatermarkStripTexts = %q, want [keep]", got)
 	}
 }

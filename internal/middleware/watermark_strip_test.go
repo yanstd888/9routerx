@@ -95,6 +95,20 @@ func TestStripProviderFooter_ConfiguredTexts(t *testing.T) {
 	}
 }
 
+// A literal configured text must occupy a complete trailing line; matching a
+// suffix of ordinary prose would trim real answer text.
+func TestStripProviderFooter_LiteralRequiresWholeLine(t *testing.T) {
+	extra := []string{"AI"}
+	midLine := "Answer.\nUse OpenAI"
+	if got, ok := stripProviderFooter(midLine, extra); ok || got != midLine {
+		t.Errorf("mid-line literal stripped: got (%q, %v), want unchanged", got, ok)
+	}
+	footerLine := "Answer.\nAI"
+	if got, ok := stripProviderFooter(footerLine, extra); !ok || got != "Answer." {
+		t.Errorf("whole-line literal: got (%q, %v), want (%q, true)", got, ok, "Answer.")
+	}
+}
+
 // A configured text that matches our own footer line is ignored so the
 // 9RouterX footer is never partially removed.
 func TestStripTextsExcludingOwn(t *testing.T) {

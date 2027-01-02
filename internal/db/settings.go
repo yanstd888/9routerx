@@ -527,11 +527,8 @@ func settingsStringList(v any) []string {
 	seen := make(map[string]bool, len(entries))
 	for _, s := range entries {
 		s = strings.TrimSpace(s)
-		if s == "" || seen[s] {
+		if s == "" || seen[s] || len(s) > maxWatermarkStripTextEntry {
 			continue
-		}
-		if len(s) > maxWatermarkStripTextEntry {
-			s = s[:maxWatermarkStripTextEntry]
 		}
 		seen[s] = true
 		out = append(out, s)

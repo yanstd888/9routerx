@@ -191,15 +191,28 @@ func stripProviderFooter(content string, extra ...[]string) (string, bool) {
 	for _, pattern := range patterns {
 		prefix, suffix, hasPlaceholder := splitFooterPattern(pattern)
 		if !hasPlaceholder {
-			if strings.HasSuffix(trimmed, pattern) {
-				rest := strings.TrimSuffix(trimmed, pattern)
-				return strings.TrimRight(rest, " \t\r\n"), true
+			if rest, ok := stripLiteralFooterLine(trimmed, pattern); ok {
+				return strings.TrimRight(rest, " 	\r\n"), true
 			}
 			continue
 		}
 		if rest, ok := matchFooterSignature(trimmed, "", prefix, suffix); ok {
-			return strings.TrimRight(rest, " \t\r\n"), true
+			return strings.TrimRight(rest, " 	\r\n"), true
 		}
 	}
 	return content, false
+}
+
+// stripLiteralFooterLine removes a literal footer only when it occupies a
+// complete trailing line. Without the line boundary a short configured string
+// such as "AI" would trim the end of ordinary prose ("Use OpenAI").
+func stripLiteralFooterLine(content, pattern string) (string, bool) {
+	if !strings.HasSuffix(content, pattern) {
+		return "", false
+	}
+	rest := content[:len(content)-len(pattern)]
+	if rest != "" && !strings.HasSuffix(rest, "\n") {
+		return "", false
+	}
+	return rest, true
 }

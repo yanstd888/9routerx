@@ -105,31 +105,112 @@ func (w *writer) writeLaneStream(p []byte) (int, error) {
 		}
 		w.held = append([]byte(nil), rest...)
 		w.scan.note(frame)
-		if err := w.emitLaneFrame(frame, delim); err != nil {
+		if w.strip {
+			f := parseSSEFrame(frame)
+			typ := f.event
+			if typ == "" && len(f.data) > 0 {
+				typ, _ = jsonStringField(f.data, "type")
+			}
+			raw := append(append([]byte(nil), frame...), delim...)
+			if w.laneFrameIsContent(typ, f) {
+				if err := w.flushLaneStripPending(false); err != nil {
+					return 0, err
+				}
+				w.stripPending = raw
+				continue
+			}
+			if len(w.stripPending) > 0 {
+				w.stripQueued = append(w.stripQueued, raw...)
+				if w.laneFrameIsEnd(typ) {
+					if err := w.flushLaneStripPending(true); err != nil {
+						return 0, err
+					}
+				}
+				continue
+			}
+		}
+		if err := w.emitLaneFrame(frame, delim, w.strip); err != nil {
 			return 0, err
 		}
 	}
 	return len(p), nil
 }
 
+// laneFrameIsContent reports whether the frame carries answer text that
+// might end with a provider footer.
+func (w *writer) laneFrameIsContent(typ string, f sseFrame) bool {
+	switch w.lane {
+	case laneClaude:
+		return typ == "content_block_delta" && bytes.Contains(f.data, []byte(`"text_delta"`)) &&
+			bytes.Contains(f.data, []byte(`"text"`))
+	case laneResponses:
+		if typ != "response.output_text.delta" {
+			return false
+		}
+		delta, _ := jsonStringField(f.data, "delta")
+		return delta != ""
+	}
+	return false
+}
+
+// laneFrameIsEnd reports whether the frame closes the lane's answer, so any
+// held content frame is known to be the final one.
+func (w *writer) laneFrameIsEnd(typ string) bool {
+	switch w.lane {
+	case laneClaude:
+		return typ == "message_delta" || typ == "message_stop"
+	case laneResponses:
+		return typ == "response.completed" || typ == "response.incomplete" || typ == "response.failed"
+	}
+	return false
+}
+
+// flushLaneStripPending writes the held content frame and every frame queued
+// after it. Only the final group (stripFlag=true) is stripped.
+func (w *writer) flushLaneStripPending(stripFlag bool) error {
+	if len(w.stripPending) == 0 {
+		return nil
+	}
+	group := w.stripPending
+	w.stripPending = nil
+	if len(w.stripQueued) > 0 {
+		group = append(group, w.stripQueued...)
+		w.stripQueued = nil
+	}
+	for {
+		frame, delim, rest, ok := splitSSEFrame(group)
+		if !ok {
+			break
+		}
+		group = rest
+		if err := w.emitLaneFrame(frame, delim, stripFlag); err != nil {
+			return err
+		}
+	}
+	if len(group) > 0 {
+		return w.writeOut(group)
+	}
+	return nil
+}
+
 // emitLaneFrame dispatches one complete frame to the lane's transformer.
-func (w *writer) emitLaneFrame(raw, delim []byte) error {
+func (w *writer) emitLaneFrame(raw, delim []byte, strip bool) error {
 	f := parseSSEFrame(raw)
 	typ := f.event
 	if typ == "" && len(f.data) > 0 {
 		typ, _ = jsonStringField(f.data, "type")
 	}
 	if w.lane == laneClaude {
-		return w.emitClaudeFrame(f, raw, delim, typ)
+		return w.emitClaudeFrame(f, raw, delim, typ, strip)
 	}
-	return w.emitResponsesFrame(f, raw, delim, typ)
+	return w.emitResponsesFrame(f, raw, delim, typ, strip)
 }
 
 // emitClaudeFrame relays one Anthropic SSE event, injecting the footer as a
 // fresh text content block right before the turn closes (message_delta or
 // message_stop). A turn that streamed no text delta (tool use only) is left
 // untouched, mirroring the non-streaming rule.
-func (w *writer) emitClaudeFrame(f sseFrame, raw, delim []byte, typ string) error {
+func (w *writer) emitClaudeFrame(f sseFrame, raw, delim []byte, typ string, strip bool) error {
 	switch typ {
 	case "content_block_start", "content_block_delta":
 		if idx, ok := jsonIntField(f.data, "index"); ok && idx > w.sse.lastBlockIndex {
@@ -155,7 +236,7 @@ func (w *writer) emitClaudeFrame(f sseFrame, raw, delim []byte, typ string) erro
 	// footer split across two deltas is not recognised (fail-open, same as the
 	// chat stream lane).
 	data := f.data
-	if w.strip && typ == "content_block_delta" {
+	if strip && typ == "content_block_delta" {
 		if patched, ok := stripClaudeDeltaText(f.data, w.stripTexts); ok {
 			data = patched
 		}
@@ -248,14 +329,14 @@ func claudeFooterFrames(index int, footer string) []byte {
 // patched to the same final text so a client that reads deltas and a client
 // that reads the finished response agree. A turn with no output text is left
 // untouched.
-func (w *writer) emitResponsesFrame(f sseFrame, raw, delim []byte, typ string) error {
+func (w *writer) emitResponsesFrame(f sseFrame, raw, delim []byte, typ string, strip bool) error {
 	shift := w.sse.seqShift
 
 	switch typ {
 	case "response.output_text.delta":
 		w.sse.sawText = true
 		data := f.data
-		if w.strip {
+		if strip {
 			if patched, ok := stripResponsesDeltaText(f.data, w.stripTexts); ok {
 				data = patched
 			}
@@ -311,7 +392,7 @@ func (w *writer) emitResponsesFrame(f sseFrame, raw, delim []byte, typ string) e
 				return err
 			}
 		}
-		patched, _ := patchResponsesDone(f.data, w.footer, w.strip, w.stripTexts)
+		patched, _ := patchResponsesDone(f.data, w.footer, strip, w.stripTexts)
 		return w.writeFrame(raw, delim, f.data, patched, shift)
 
 	case "response.content_part.done":
@@ -324,7 +405,7 @@ func (w *writer) emitResponsesFrame(f sseFrame, raw, delim []byte, typ string) e
 		if part, ok := jsonIntField(f.data, "content_index"); !ok || part != w.sse.targetPart {
 			return w.writeFrame(raw, delim, f.data, nil, shift)
 		}
-		patched, _ := patchResponsesContentPart(f.data, w.footer, w.strip, w.stripTexts)
+		patched, _ := patchResponsesContentPart(f.data, w.footer, strip, w.stripTexts)
 		return w.writeFrame(raw, delim, f.data, patched, shift)
 
 	case "response.output_item.done":
@@ -334,14 +415,14 @@ func (w *writer) emitResponsesFrame(f sseFrame, raw, delim []byte, typ string) e
 		if outIdx, ok := jsonIntField(f.data, "output_index"); !ok || outIdx != w.sse.targetOut {
 			return w.writeFrame(raw, delim, f.data, nil, shift)
 		}
-		patched, _ := patchResponsesOutputItem(f.data, w.footer, w.sse.targetPart, w.strip, w.stripTexts)
+		patched, _ := patchResponsesOutputItem(f.data, w.footer, w.sse.targetPart, strip, w.stripTexts)
 		return w.writeFrame(raw, delim, f.data, patched, shift)
 
 	case "response.completed", "response.incomplete":
 		if !w.footerDone || !w.sse.haveTarget {
 			return w.writeFrame(raw, delim, f.data, nil, shift)
 		}
-		patched, _ := patchResponsesCompleted(f.data, w.footer, w.sse.targetOut, w.sse.targetPart, w.strip, w.stripTexts)
+		patched, _ := patchResponsesCompleted(f.data, w.footer, w.sse.targetOut, w.sse.targetPart, strip, w.stripTexts)
 		return w.writeFrame(raw, delim, f.data, patched, shift)
 
 	default:

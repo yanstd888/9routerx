@@ -184,39 +184,28 @@ func (t *poolDispatchTransport) RoundTrip(req *http.Request) (*http.Response, er
 	start := int(t.counter.Add(1) - 1) //#nosec G115 -- monotonic per-request counter, far below MaxInt64; only used modulo len(ids)
 	var lastErr, strictErr error
 	attempts := 0
-outer:
-	for i := 0; i < len(ids) && attempts < maxPoolFailoverAttempts; i++ {
-		pool := t.usablePool(req.Context(), ids[(start+i)%len(ids)])
-		if pool == nil {
-			continue
-		}
+	tryPool := func(pool *db.ProxyPool) (*http.Response, bool) {
 		usable := pool.UsableURLs()
-		if len(ids) > 1 && allPoolURLsRecentlyFailed(pool.ID, usable) {
-			// With other pools to try, do not spend the attempt budget on a
-			// member set that just failed; a single-pool binding still gets
-			// its last-resort retry below.
-			continue
-		}
 		// Claim the member only for a pool this request actually reaches, so
 		// pools skipped by rotation keep their own cursor.
 		first := pool.NextUsableURL()
 		if first == "" {
-			continue
+			return nil, false
 		}
 		for _, u := range orderPoolCandidates(pool.ID, first, usable) {
 			if attempts >= maxPoolFailoverAttempts {
-				break
+				return nil, true
 			}
 			if ctxErr := req.Context().Err(); ctxErr != nil {
 				lastErr = ctxErr
-				break outer
+				return nil, true
 			}
 			attempt := req
 			if attempts > 0 {
 				var ok bool
 				attempt, ok = replayRequest(req)
 				if !ok {
-					break outer
+					return nil, true
 				}
 			}
 			attempts++
@@ -225,11 +214,11 @@ outer:
 			resp, err := t.transportFor(pool, u).RoundTrip(attempt)
 			if err == nil {
 				notePoolURLSuccess(pool.ID, u)
-				return resp, nil
+				return resp, false
 			}
 			if ctxErr := req.Context().Err(); ctxErr != nil {
 				lastErr = ctxErr
-				break outer
+				return nil, true
 			}
 			markPoolURLFailed(pool.ID, u)
 			lastErr = err
@@ -241,6 +230,51 @@ outer:
 				strictErr = fmt.Errorf("%w: proxy pool %q failed: %w", internalproxy.ErrStrictProxyRequired, pool.ID, err)
 			}
 		}
+		return nil, false
+	}
+	var deferred []*db.ProxyPool
+	for i := 0; i < len(ids) && attempts < maxPoolFailoverAttempts; i++ {
+		pool := t.usablePool(req.Context(), ids[(start+i)%len(ids)])
+		if pool == nil {
+			if ctxErr := req.Context().Err(); ctxErr != nil {
+				return nil, ctxErr
+			}
+			continue
+		}
+		// Advance past skipped entries so inactive pools do not skew which
+		// live pool is selected on later requests.
+		if i > 0 {
+			t.counter.Add(uint64(i)) //#nosec G115 -- indexes bounded by the pool list
+		}
+		if len(ids) > 1 && allPoolURLsRecentlyFailed(pool.ID, pool.UsableURLs()) {
+			// Try fresh pools first, but keep a recently failed pool as the
+			// last resort: if every pool is cooling down, one of them must
+			// still be attempted instead of failing without any request.
+			deferred = append(deferred, pool)
+			continue
+		}
+		resp, stop := tryPool(pool)
+		if resp != nil {
+			return resp, nil
+		}
+		if stop {
+			break
+		}
+	}
+	for _, pool := range deferred {
+		if attempts >= maxPoolFailoverAttempts {
+			break
+		}
+		resp, stop := tryPool(pool)
+		if resp != nil {
+			return resp, nil
+		}
+		if stop {
+			break
+		}
+	}
+	if ctxErr := req.Context().Err(); ctxErr != nil {
+		return nil, ctxErr
 	}
 	if strictErr != nil {
 		return nil, strictErr
