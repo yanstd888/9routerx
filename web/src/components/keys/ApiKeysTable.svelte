@@ -252,6 +252,14 @@
   // `sk-4ff…` against `sk-fa5…` is enough to recognise the row they want.
   function maskSecret(value: string): string {
     if (!value) return ''
+    // The API may send an already-masked value, including the 4+2 short mask
+    // (nine characters). Normalize those known server shapes to the dashboard
+    // bullet style instead of returning the short mask verbatim.
+    if (value === '***' ||
+        /^[^*]{4}\*\*\*[^*]{2}$/.test(value) ||
+        /^[^*]{8}\*\*\*[^*]{4}$/.test(value)) {
+      return value.replace(/\*\*\*/, '•••')
+    }
     if (value.length <= 10) return value
     const head = value.slice(0, 6)
     const tail = value.slice(-4)

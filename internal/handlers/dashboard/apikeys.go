@@ -173,7 +173,9 @@ func apiKeySecretFor(k *models.APIKey, privileged bool) string {
 // the plaintext on the fly for a row that never recorded one.
 func apiKeyDisplay(k *models.APIKey) string {
 	if k.KeyDisplay != nil && *k.KeyDisplay != "" {
-		return *k.KeyDisplay
+		// A hash-only row has no plaintext left to re-derive a safe mask
+		// from, and its stored mask may predate the short-key tiers.
+		return handlerutil.RedactStoredMask(*k.KeyDisplay)
 	}
 	return maskClientKey(k.Key)
 }
