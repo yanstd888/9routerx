@@ -1,4 +1,4 @@
-# Mask API keys without revealing short keys whole (PR 888)
+# Mask API keys without revealing short keys whole (PR 908)
 
 ## Fixed
 - `internal/handlerutil.MaskAPIKey` is idempotent and length-tiered: keys of
@@ -12,7 +12,12 @@
   disclosed every character. Stored values and ledger identity are left
   untouched because usage rows are keyed by that mask; rotating the key is the
   only way to remove a legacy mask already on disk.
+- Dashboard API-key cells normalize the server's asterisk masks (including the
+  4+2 short-key shape) to the dashboard bullet style, so hash-only rows stay
+  masked instead of rendering `sk-5***33` verbatim.
 
 ## Verification
-- `go test -count=1 ./internal/handlerutil/ ./internal/handlers/dashboard/`
+- `go test -count=1 ./internal/handlerutil ./internal/handlers/dashboard`
+- `bun test src` and `bun run build` in `web/`
+- `bun test e2e/apiKeys.test.ts` (8 pass)
 - `gofmt -l internal/handlerutil internal/handlers/dashboard` (empty)
