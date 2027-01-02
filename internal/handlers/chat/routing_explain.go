@@ -85,7 +85,7 @@ func RoutingExplainFromRecorder(rec *FallbackAttemptRecorder) {
 // fallback machinery already computes.
 func attemptReason(a FallbackAttempt) string {
 	switch {
-	case a.StatusCode == 0 && a.Error == "":
+	case a.Error == "" && (a.StatusCode == 0 || (a.StatusCode >= 200 && a.StatusCode < 300)):
 		return "selected (rotation order)"
 	case a.StatusCode == 429:
 		return "rate limited; moved to the next candidate"
