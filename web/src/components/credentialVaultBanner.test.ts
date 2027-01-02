@@ -35,9 +35,11 @@ describe('credential encryption banner contract', () => {
     expect(component).toContain('status = null')
   })
 
-  it('does not gate rendering on sealed-credential counts', () => {
+  it('does not gate rendering on sealed-credential counts, but shows the plaintext count', () => {
     expect(component).not.toContain('sealedCount')
-    expect(component).not.toContain('plaintextCount')
+    expect(component).toContain('{#if status && !status.enabled}')
+    expect(component).toContain('status.plaintextCount')
+    expect(component).toContain('cannot be dismissed while encryption is off')
   })
 
   it('links "How to set it" to the README credential-encryption anchor', () => {

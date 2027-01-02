@@ -15,7 +15,7 @@
    * Renders nothing while the status is unknown — a failed read must not become
    * a fake warning, the same rule the TLS-stealth banner follows.
    */
-  let status = $state<{ enabled: boolean } | null>(null)
+  let status = $state<{ enabled: boolean; plaintextCount?: number } | null>(null)
 
   onMount(async () => {
     try {
@@ -38,6 +38,10 @@
         {t(
           'Provider credentials and browser sessions are stored in the database unencrypted. Set ROUTER_MASTER_KEY and restart the gateway to seal them.'
         )}
+        {#if status.plaintextCount}
+          <span class="font-semibold">{status.plaintextCount} {t('credential(s) currently plaintext.')}</span>
+        {/if}
+        {t('This warning cannot be dismissed while encryption is off.')}
       </p>
       <a
         href="https://9routerx.yanstd.dev/readme.html#credential-encryption"
