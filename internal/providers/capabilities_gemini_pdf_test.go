@@ -24,4 +24,22 @@ func TestGeminiHeliumHydrogenPDFCapabilities(t *testing.T) {
 	if !hydrogen.Vision || !hydrogen.PDF || !hydrogen.AudioInput || !hydrogen.VideoInput {
 		t.Errorf("gemini-4-hydrogen-medium caps = %+v, want Vision+PDF+AudioInput+VideoInput", hydrogen)
 	}
+
+	// The gemini-4-helium alias must hit the helium row, not the generic
+	// gemini-4 row: PDF is probed for helium, audio/video are not claimed.
+	alias := GetCapabilitiesForModel("ag", "gemini-4-helium")
+	if !alias.Vision || !alias.PDF {
+		t.Errorf("gemini-4-helium caps = %+v, want Vision+PDF", alias)
+	}
+	if alias.AudioInput || alias.VideoInput {
+		t.Errorf("gemini-4-helium caps = %+v, want no AudioInput/VideoInput claim", alias)
+	}
+
+	// Only hydrogen was probed live for PDF in the gemini-4 family; the
+	// unprobed siblings must not inherit the claim.
+	for _, model := range []string{"gemini-4", "gemini-4-carbon", "gemini-4-neon"} {
+		if caps := GetCapabilitiesForModel("ag", model); caps.PDF {
+			t.Errorf("%s caps = %+v, want no PDF claim (unprobed)", model, caps)
+		}
+	}
 }
