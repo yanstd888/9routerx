@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/yanstd888/9routerx/internal/log"
 	"github.com/yanstd888/9routerx/internal/models"
@@ -526,8 +527,17 @@ func decodeObject(raw string) (map[string]any, bool) {
 // plaintext install reads exactly as before. The sealed columns may be absent
 // on a database built by an older fixture, which is why a failed query
 // degrades to "no sealed credentials" instead of failing the read.
-func (r *Repo) hydrate(conn *models.ProviderConnection) {
-	_ = r.hydrateContext(context.Background(), conn)
+// hydrate is hydrateContext for callers without a deadline. The error is
+// returned, never swallowed: dispatching a lane without its credential
+// because the sealed read failed must surface to the caller, exactly like
+// the single-row reader. It is also logged with the connection id so the
+// root cause survives even if a caller only reports a generic failure.
+func (r *Repo) hydrate(conn *models.ProviderConnection) error {
+	if err := r.hydrateContext(context.Background(), conn); err != nil {
+		log.Warn("vault", "hydrate sealed credentials failed", "conn", conn.ID, "provider", conn.Provider, "error", err)
+		return err
+	}
+	return nil
 }
 
 // hydrateContext is hydrate with the caller's deadline: a cancelled request
@@ -552,7 +562,10 @@ func (r *Repo) sealedPairFor(id string) (sealed [6]string) {
 // readSealedPair reads the sealed column pairs through a caller-chosen target,
 // so a transaction sees its own uncommitted seal writes.
 func readSealedPair(q rowQuerier, id string) (sealed [6]string) {
-	sealed, _ = readSealedPairContext(context.Background(), q, id)
+	sealed, err := readSealedPairContext(context.Background(), q, id)
+	if err != nil {
+		log.Warn("vault", "read sealed credentials failed", "conn", id, "error", err)
+	}
 	return sealed
 }
 
@@ -560,13 +573,32 @@ func readSealedPair(q rowQuerier, id string) (sealed [6]string) {
 // read still degrades to "no sealed credentials" (older fixtures may not have
 // the columns), but cancellation is returned instead of being swallowed.
 func readSealedPairContext(ctx context.Context, q rowQuerier, id string) ([6]string, error) {
-	var sealed [6]string
+	var raw [6]sql.NullString
 	row := q.QueryRowContext(ctx, `SELECT `+sealedColumns+` FROM providerConnections WHERE id = ? LIMIT 1`, id)
-	if err := row.Scan(&sealed[0], &sealed[1], &sealed[2], &sealed[3], &sealed[4], &sealed[5]); err != nil {
+	if err := row.Scan(&raw[0], &raw[1], &raw[2], &raw[3], &raw[4], &raw[5]); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return [6]string{}, ctxErr
 		}
-		return [6]string{}, nil
+		if errors.Is(err, sql.ErrNoRows) {
+			return [6]string{}, nil
+		}
+		if strings.Contains(err.Error(), "no such column") {
+			// Legacy fixture without sealed columns: degrade, but say so.
+			log.Warn("vault", "sealed columns absent; row read as plaintext", "conn", id, "error", err)
+			return [6]string{}, nil
+		}
+		// A real read failure must surface, not degrade to "no sealed
+		// credentials" and dispatch the lane without its token.
+		return [6]string{}, fmt.Errorf("read sealed credentials for %s: %w", id, err)
+	}
+	// Match the list reader: a NULL anywhere makes the tuple unusable.
+	var sealed [6]string
+	for i, v := range raw {
+		if !v.Valid {
+			log.Warn("vault", "sealed slot NULL; row read as plaintext", "conn", id)
+			return [6]string{}, nil
+		}
+		sealed[i] = v.String
 	}
 	return sealed, nil
 }
