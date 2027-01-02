@@ -16,8 +16,8 @@ import "strings"
 // revealed head+tail must never cover the whole key: at 9–12 runes the
 // old 8+4 reveal overlapped and disclosed every character, and below 24
 // runes a shorter 4+2 reveal keeps less than half the key visible. Real
-// minted keys are far longer and keep the historical 8+4 shape, so
-// existing usage buckets do not split.
+// minted keys are far longer and keep the historical 8+4 shape; stored
+// masks from older rows pass through unchanged (see isMaskedAPIKey).
 func MaskAPIKey(key string) string {
 	trimmed := strings.TrimSpace(key)
 	// Idempotent: a value already in mask shape (the stored display mask of a
@@ -35,6 +35,25 @@ func MaskAPIKey(key string) string {
 	default:
 		return RunePrefix(trimmed, 8) + "***" + RuneSuffix(trimmed, 4)
 	}
+}
+
+// RedactStoredMask narrows a stored display mask before it is rendered.
+//
+// The historical 8+4 mask is indistinguishable from the current long-key
+// mask, and on a 9–12 rune key it covered every character. Since the mask
+// alone cannot say which key length produced it, any 8+4 mask is reduced to
+// the 4+2 shape at display time. Ledger identity keeps the stored mask: usage
+// rows are keyed by it, so rewriting it would orphan them; rotating the key is
+// the only way to remove an already-persisted legacy mask.
+func RedactStoredMask(mask string) string {
+	head, tail, ok := strings.Cut(mask, "***")
+	if !ok || strings.Contains(head, "*") || strings.Contains(tail, "*") {
+		return mask
+	}
+	if RuneCount(head) != 8 || RuneCount(tail) != 4 {
+		return mask
+	}
+	return RunePrefix(head, 4) + "***" + RuneSuffix(tail, 2)
 }
 
 // isMaskedAPIKey reports whether s is exactly a shape MaskAPIKey produces:

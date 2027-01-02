@@ -16,12 +16,12 @@ func TestMaskAPIKeyNeverRevealsWholeKey(t *testing.T) {
 			t.Errorf("MaskAPIKey(%q) = %q, want ***", key, got)
 		}
 	}
-	short := "sk-shortkey1234" // 15 runes
-	if got, want := MaskAPIKey(short), "sk-s***34"; got != want {
+	short := "sk-1234567890ab" // 15 runes: 13–23 tier reveals 4 head + 2 tail
+	if got, want := MaskAPIKey(short), "sk-1***ab"; got != want {
 		t.Errorf("MaskAPIKey(%q) = %q, want %q", short, got, want)
 	}
-	long := "sk-0123456789abcdef0123456789abcdef"
-	if got, want := MaskAPIKey(long), "sk-01234***cdef"; got != want {
+	long := "sk-" + strings.Repeat("0123456789", 3) + "cdef" // 37 runes
+	if got, want := MaskAPIKey(long), long[:8]+"***"+long[len(long)-4:]; got != want {
 		t.Errorf("MaskAPIKey(long) = %q, want historical %q", got, want)
 	}
 	// Idempotent: re-masking a mask returns it unchanged, at every shape.
@@ -40,6 +40,21 @@ func TestMaskAPIKeyNeverRevealsWholeKey(t *testing.T) {
 		revealed := len(strings.ReplaceAll(masked, "*", ""))
 		if n > 3 && revealed >= n {
 			t.Errorf("MaskAPIKey(len=%d) = %q reveals %d chars", n, masked, revealed)
+		}
+	}
+}
+
+// A stored 8+4 mask cannot be told apart from the historical short-key mask,
+// which covered whole 9–12 rune keys; display narrows it to 4+2 while the
+// stored value (and so ledger identity) stays untouched.
+func TestRedactStoredMask(t *testing.T) {
+	longMask := strings.Repeat("h", 8) + "***" + strings.Repeat("t", 4)
+	if got, want := RedactStoredMask(longMask), "hhhh***tt"; got != want {
+		t.Errorf("RedactStoredMask(%q) = %q, want %q", longMask, got, want)
+	}
+	for _, mask := range []string{"***", "abcd***ef", "short"} {
+		if got := RedactStoredMask(mask); got != mask {
+			t.Errorf("RedactStoredMask(%q) = %q, want unchanged", mask, got)
 		}
 	}
 }
