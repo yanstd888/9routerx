@@ -130,7 +130,10 @@ func DedupRefresh(ctx context.Context, provider, oldToken string, force bool, fn
 		defer cancel()
 		result, err := fn(flightCtx)
 		if err != nil {
-			return nil, err
+			// A failed write-back still carries the rotated token: the
+			// exchange already spent the refresh token, so the caller must be
+			// able to use (and report) it instead of discarding it.
+			return result, err
 		}
 		if result != nil {
 			storeRefresh(key, result)
@@ -151,6 +154,9 @@ func DedupRefresh(ctx context.Context, provider, oldToken string, force bool, fn
 	}
 
 	if err != nil {
+		if result, ok := res.(*TokenResult); ok {
+			return CopyTokenResult(result), err
+		}
 		return nil, err
 	}
 	result, ok := res.(*TokenResult)

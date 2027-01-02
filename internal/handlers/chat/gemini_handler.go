@@ -392,6 +392,35 @@ func (h *ChatHandler) persistRefreshedConnection(connectionID, provider string, 
 	return nil
 }
 
+// mergeRefreshedConnection folds one rotated token result into the stored
+// connection payload and writes it back. It runs from the request path and from
+// oauth.Params.Persist, so the detached refresh flight applies the same fields
+// even when the caller is gone.
+func (h *ChatHandler) mergeRefreshedConnection(connectionID, provider, rawData string, result *oauth.TokenResult) error {
+	var existing map[string]any
+	if err := json.Unmarshal([]byte(rawData), &existing); err != nil {
+		log.Error("oauth", "unmarshal connection data failed", "conn", connectionID, "error", err)
+		existing = make(map[string]any)
+	}
+	prevAccess, _ := existing["accessToken"].(string)
+	oauth.SyncMirroredAPIKey(existing, provider, prevAccess, result.AccessToken)
+	for k, v := range oauth.BuildConnectionUpdate(result) {
+		existing[k] = v
+	}
+	oauth.MergeProviderSpecificData(existing, result.ProviderSpecificData)
+	if result.ProjectID != "" {
+		existing["projectId"] = result.ProjectID
+	}
+	return h.persistRefreshedConnection(connectionID, provider, existing)
+}
+
+func projectIDAfterRefresh(current string, result *oauth.TokenResult) string {
+	if result != nil && result.ProjectID != "" {
+		return result.ProjectID
+	}
+	return current
+}
+
 // refreshOAuthLocked performs the exchange and persists the result. The caller
 // must hold the connection's refresh lock.
 func (h *ChatHandler) refreshOAuthLocked(ctx context.Context, connectionID, currentToken string) (oauthTokenResult, error) {
@@ -423,8 +452,19 @@ func (h *ChatHandler) refreshOAuthLocked(ctx context.Context, connectionID, curr
 		RefreshToken:         oauthData.RefreshToken,
 		AccessToken:          currentToken,
 		ProviderSpecificData: oauth.StringMap(connPSD),
+		Persist: func(ctx context.Context, result *oauth.TokenResult) error {
+			return h.mergeRefreshedConnection(connectionID, provider, rawData, result)
+		},
 	})
 	if err != nil {
+		if refreshResult != nil {
+			// The exchange rotated the credential but the write-back failed;
+			// keep the rotated token usable for this request.
+			return oauthTokenResult{token: refreshResult.AccessToken, projectID: projectIDAfterRefresh(projectID, refreshResult)}, err
+		}
+		if ctx.Err() != nil {
+			return oauthTokenResult{token: currentToken, projectID: projectID, passthrough: true}, ctx.Err()
+		}
 		h.parkRejectedOAuthAccount(connectionID, err)
 		return oauthTokenResult{token: currentToken, projectID: projectID, passthrough: true},
 			fmt.Errorf("OAuth refresh for %s: %w", provider, err)
@@ -434,31 +474,7 @@ func (h *ChatHandler) refreshOAuthLocked(ctx context.Context, connectionID, curr
 		return oauthTokenResult{token: currentToken, projectID: projectID, passthrough: true},
 			fmt.Errorf("OAuth refresh for %s: refresher returned no token", provider)
 	}
-	update := oauth.BuildConnectionUpdate(refreshResult)
-	var existing map[string]any
-	if err := json.Unmarshal([]byte(rawData), &existing); err != nil {
-		log.Error("oauth", "unmarshal connection data failed", "conn", connectionID, "error", err)
-		existing = make(map[string]any)
-	}
-	prevAccess, _ := existing["accessToken"].(string)
-	oauth.SyncMirroredAPIKey(existing, provider, prevAccess, refreshResult.AccessToken)
-	for k, v := range update {
-		existing[k] = v
-	}
-	oauth.MergeProviderSpecificData(existing, refreshResult.ProviderSpecificData)
-	if refreshResult.ProjectID != "" {
-		existing["projectId"] = refreshResult.ProjectID
-	}
-	newPID := projectID
-	if refreshResult.ProjectID != "" {
-		newPID = refreshResult.ProjectID
-	}
-	if err := h.persistRefreshedConnection(connectionID, provider, existing); err != nil {
-		// The exchange already spent the single-use refresh token. Keep the
-		// rotated access token usable for this request while still reporting
-		// the failed write-back to the caller.
-		return oauthTokenResult{token: refreshResult.AccessToken, projectID: newPID}, err
-	}
+	newPID := projectIDAfterRefresh(projectID, refreshResult)
 	log.Info("oauth", "token refreshed", "provider", provider, "project", newPID)
 	h.clearOAuthAccountPark(connectionID)
 	return oauthTokenResult{token: refreshResult.AccessToken, projectID: newPID}, nil
@@ -523,29 +539,15 @@ func (h *ChatHandler) forceRefreshLocked(ctx context.Context, connectionID strin
 		RefreshToken:         oauthData.RefreshToken,
 		Force:                true,
 		ProviderSpecificData: oauth.StringMap(forcePSD),
+		Persist: func(ctx context.Context, result *oauth.TokenResult) error {
+			return h.mergeRefreshedConnection(connectionID, provider, rawData, result)
+		},
 	})
-	if err == nil && result != nil {
-		var existing map[string]any
-		if err := json.Unmarshal([]byte(rawData), &existing); err != nil {
-			log.Error("oauth", "unmarshal conn data failed", "conn", connectionID, "error", err)
-			existing = make(map[string]any)
-		}
-		prevAccess, _ := existing["accessToken"].(string)
-		oauth.SyncMirroredAPIKey(existing, provider, prevAccess, result.AccessToken)
-		existing["accessToken"] = result.AccessToken
-		if result.RefreshToken != "" {
-			existing["refreshToken"] = result.RefreshToken
-		}
-		if result.ProjectID != "" {
-			existing["projectId"] = result.ProjectID
-		}
-		oauth.MergeProviderSpecificData(existing, result.ProviderSpecificData)
-		existing["expiresAt"] = time.Now().Add(time.Duration(result.ExpiresIn) * time.Second).Format(time.RFC3339)
-		newPID := oauthData.ProjectID
-		if result.ProjectID != "" {
-			newPID = result.ProjectID
-		}
-		if err := h.persistRefreshedConnection(connectionID, provider, existing); err != nil {
+	if result != nil {
+		newPID := projectIDAfterRefresh(oauthData.ProjectID, result)
+		if err != nil {
+			// Persist failed after a successful exchange; do not fall back
+			// to a second exchange with the same spent refresh token.
 			return oauthTokenResult{token: result.AccessToken, projectID: newPID}, err
 		}
 		h.clearOAuthAccountPark(connectionID)
@@ -556,6 +558,9 @@ func (h *ChatHandler) forceRefreshLocked(ctx context.Context, connectionID strin
 			return oauthTokenResult{}, fmt.Errorf("OAuth refresh for %s: %w", provider, err)
 		}
 		log.Warn("oauth", "custom refresh failed, trying standard", "provider", provider, "conn", connectionID, "error", err)
+	}
+	if ctx.Err() != nil {
+		return oauthTokenResult{}, ctx.Err()
 	}
 
 	// Fall back to standard OAuth2

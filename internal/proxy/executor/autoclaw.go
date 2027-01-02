@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"context"
 	"crypto/md5"
 	"encoding/hex"
 	"encoding/json"
@@ -83,6 +84,12 @@ func ForwardAutoclaw(w http.ResponseWriter, req *Request) error {
 		RefreshToken:         refreshToken,
 		AccessToken:          "",
 		ProviderSpecificData: map[string]string{"device_id": deviceID, "base_url": autoclawBase(req)},
+		Persist: func(ctx context.Context, result *oauth.TokenResult) error {
+			if result.RefreshToken == "" || req.ConnectionID == "" || req.Connections == nil {
+				return nil
+			}
+			return persistAutoclawRefresh(req, result.RefreshToken, deviceID, appKey)
+		},
 	})
 	if err != nil {
 		return fmt.Errorf("autoclaw: rotate access token: %w", err)
@@ -126,6 +133,12 @@ func ForwardAutoclaw(w http.ResponseWriter, req *Request) error {
 			AccessToken:          accessToken,
 			Force:                true,
 			ProviderSpecificData: map[string]string{"device_id": deviceID, "base_url": autoclawBase(req)},
+			Persist: func(ctx context.Context, result *oauth.TokenResult) error {
+				if result.RefreshToken == "" || req.ConnectionID == "" || req.Connections == nil {
+					return nil
+				}
+				return persistAutoclawRefresh(req, result.RefreshToken, deviceID, appKey)
+			},
 		})
 		if err != nil {
 			return fmt.Errorf("autoclaw: force refresh after 401: %w", err)

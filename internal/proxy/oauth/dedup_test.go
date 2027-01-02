@@ -245,16 +245,26 @@ func TestDedupRefresh_AliasSharesCache(t *testing.T) {
 }
 
 func TestDedupRefreshWaiterAbandonsOnContextCancel(t *testing.T) {
+	ResetRefreshCache()
 	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
 	started := make(chan struct{})
+	leaderDone := make(chan struct{})
 	fn := func(ctx context.Context) (*TokenResult, error) {
 		close(started)
 		<-release
 		return &TokenResult{AccessToken: "fresh"}, nil
 	}
 	go func() {
+		defer close(leaderDone)
 		_, _ = DedupRefresh(context.Background(), "test-waiter", "old-token", false, fn)
 	}()
+	t.Cleanup(func() {
+		unblock()
+		<-leaderDone
+		ResetRefreshCache()
+	})
 	<-started
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -271,7 +281,54 @@ func TestDedupRefreshWaiterAbandonsOnContextCancel(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("waiter did not abandon flight after context cancel")
 	}
+}
+
+func TestRefreshPersistsRotatedTokenAfterCallerCancel(t *testing.T) {
+	ResetRefreshCache()
+	defer ResetRefreshCache()
+	const provider = "test-persist-cancel"
+	started := make(chan struct{})
+	release := make(chan struct{})
+	Register(provider, func(ctx context.Context, p *Params) (*TokenResult, error) {
+		close(started)
+		<-release
+		return &TokenResult{AccessToken: "rotated", RefreshToken: "rotated-refresh"}, nil
+	})
+	defer Unregister(provider)
+
+	persisted := make(chan *TokenResult, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := Refresh(ctx, &Params{
+			Provider:     provider,
+			RefreshToken: "old-token",
+			Persist: func(ctx context.Context, result *TokenResult) error {
+				persisted <- result
+				return nil
+			},
+		})
+		done <- err
+	}()
+	<-started
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("caller error = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("caller did not abandon flight after cancel")
+	}
 	close(release)
+	select {
+	case result := <-persisted:
+		if result.AccessToken != "rotated" || result.RefreshToken != "rotated-refresh" {
+			t.Fatalf("persisted %+v, want rotated credentials", result)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("rotated credential was not persisted after caller cancel")
+	}
 }
 
 func TestDedupRefreshRecoversPanic(t *testing.T) {
