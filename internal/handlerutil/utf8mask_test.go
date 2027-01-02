@@ -16,10 +16,10 @@ func TestMaskAPIKeyStaysValidUTF8(t *testing.T) {
 		key  string
 		want string
 	}{
-		{name: "ascii key unchanged shape", key: "sk-machineid-abcdef", want: "sk-machi***cdef"},
+		{name: "short ascii key reduced reveal", key: "sk-machineid-abcdef", want: "sk-m***ef"},
 		{name: "too short collapses", key: "short", want: "***"},
-		{name: "rune straddling the tail cut", key: "sk-machineid-abcdef😀z", want: "sk-machi***ef😀z"},
-		{name: "rune straddling the head cut", key: "日本語の接続名abcdefghijklmnop", want: "日本語の接続名a***mnop"},
+		{name: "rune straddling the tail cut", key: "sk-machineid-abcdef😀z", want: "sk-m***😀z"},
+		{name: "rune straddling the head cut", key: "日本語の接続名abcdefghijklmnop", want: "日本語の***op"},
 	}
 
 	for _, tt := range tests {
