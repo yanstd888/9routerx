@@ -267,3 +267,28 @@ func TestGetThinkingLevels_ClaudeAdaptiveXHigh(t *testing.T) {
 		})
 	}
 }
+
+// SubQ is served through custom OpenAI-compatible nodes, so the provider id a
+// request carries is a UUID, not "subq". A provider-keyed capability block is
+// unreachable from that id and the combo aggregator then publishes the model as
+// text-only, which is exactly what kept images out of HCNSEC. The canonical
+// table must answer for both spellings.
+func TestGetCapabilitiesForModel_SubqSavantReachableFromCustomNodeID(t *testing.T) {
+	const customNodeID = "openai-compatible-chat-f5ab3d52-8ae1-43c6-aef4-18e01d2dd053"
+	for _, model := range []string{"subq-savant-1.4", "subq-savant-1.5", "subq-savant-latest"} {
+		for _, provider := range []string{"subq", customNodeID} {
+			t.Run(provider+"/"+model, func(t *testing.T) {
+				caps := capabilitiesOf(t, provider, model)
+				if !caps.Vision {
+					t.Error("Vision = false, want true")
+				}
+				if !caps.PDF || !caps.Tools || !caps.Reasoning {
+					t.Errorf("want pdf+tools+reasoning, got %+v", caps)
+				}
+				if caps.ContextWindow != 4194304 || caps.MaxOutput != 4194304 {
+					t.Errorf("window = %d/%d, want 4194304/4194304", caps.ContextWindow, caps.MaxOutput)
+				}
+			})
+		}
+	}
+}

@@ -5503,9 +5503,9 @@ var ProviderRegistry = map[string]ProviderMeta{
 		Icon:              "workspace_premium",
 		ServiceKinds:      []string{"llm"},
 		PassthroughModels: true,
-		Website:           "https://std.ai.id",
-		AuthHint:          "Paste the API key from your std.ai.id dashboard.",
-		Notice:            &Notice{Text: "OpenAI-compatible gateway from SuperToken. Get a key at std.ai.id.", APIKeyURL: "https://std.ai.id"},
+		Website:           "https://supertoken.id",
+		AuthHint:          "Paste the API key from your supertoken.id dashboard.",
+		Notice:            &Notice{Text: "OpenAI-compatible gateway from SuperToken. Get a key at supertoken.id.", APIKeyURL: "https://supertoken.id"},
 	},
 	"sponsor-slot-2": {
 		ID:       "sponsor-slot-2",

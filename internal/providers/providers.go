@@ -187,7 +187,7 @@ var modelsListURL = map[string]string{
 	"tokenharbor": "https://tokenharbor.ai/v1/models",
 	// SuperToken is an OpenAI-compatible gateway; its catalogue is the
 	// standard /v1/models shape (the endpoint the chat lane already posts to).
-	"supertoken": "https://std.ai.id/v1/models",
+	"supertoken": "https://api.supertoken.id/v1/models",
 	"dahl":       "https://inference.dahl.global/v1/models",
 	"atria":      "https://api.atria-asi.ai/v1/models",
 	"agnes":      "https://apihub.agnes-ai.com/v1/models",
@@ -2116,10 +2116,10 @@ var KnownProviders = map[string]ProviderConfig{
 		BaseURL: "https://outerface.venice.ai/api/inference/chat",
 		NoAuth:  true,
 	},
-	// SuperToken (std.ai.id) is the first Sponsorship-category provider. The
+	// SuperToken (supertoken.id) is the first Sponsorship-category provider. The
 	// base URL comes from the owner; the gateway is OpenAI-compatible.
 	"supertoken": {
-		BaseURL:    "https://std.ai.id/v1/chat/completions",
+		BaseURL:    "https://api.supertoken.id/v1/chat/completions",
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},
