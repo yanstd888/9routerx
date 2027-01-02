@@ -548,21 +548,28 @@ func (r *Repo) SetApiKeyPeriodBudget(keyID string, limitMicros, limitTokens int6
 // pre-#365 answer; see ResetApiKeyQuota for why the reset is a baseline stamp
 // rather than a counter.
 //
-// Matching is by the raw key's masked form, because that is what this gateway
-// writes into usageHistory (maskAPIKey). The stored value is not uniform across
-// a shared database: rows the upstream Next.js dashboard wrote keep the full
-// key, so both spellings are matched. A missing or empty history is 0 tokens
+// Matching is by every spelling the ledger can carry for the key — the kid
+// identity new rows are written with, the historical mask spellings, and
+// the raw key rows the upstream Next.js dashboard wrote — resolved from
+// the row when rawKey names one. A missing or empty history is 0 tokens
 // spent, not an error — a fresh key has simply spent nothing.
 func (r *Repo) GetApiKeyTokenUsage(rawKey string) (int, error) {
 	// The limiter's reader interface predates context, and this method is the
 	// one it calls, so the lookup runs on the background context rather than
 	// widening a shipped interface from under the middleware package.
 	ctx := context.Background()
-	mark, err := r.quotaResetIDForKey(ctx, rawKey)
+	sp, keyID := r.resolveLedgerSpellings(rawKey)
+	mark := 0
+	var err error
+	if keyID != "" {
+		mark, err = r.QuotaResetID(ctx, keyID)
+	} else {
+		mark, err = r.quotaResetIDForKey(ctx, rawKey)
+	}
 	if err != nil {
 		return 0, err
 	}
-	return r.tokenUsageSince(ctx, "", rawKey, mark)
+	return r.tokenUsageSince(ctx, keyID, sp, mark, rawKey)
 }
 
 // SetApiKeyExpiry sets expiresAt for an API key.

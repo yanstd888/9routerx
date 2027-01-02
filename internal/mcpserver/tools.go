@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/yanstd888/9routerx/internal/db"
 	"github.com/yanstd888/9routerx/internal/providers"
 )
 
@@ -71,7 +72,7 @@ func (s *MCPServer) toolListKeys(ctx context.Context) (any, *jsonrpcError) {
 		}
 		out = append(out, keyMeta{
 			ID: k.ID, Name: k.Name, IsActive: k.IsActive,
-			ExpiresAt: k.ExpiresAt, UsedCount: k.UsedCount, Display: k.KeyDisplay,
+			ExpiresAt: k.ExpiresAt, UsedCount: k.UsedCount, Display: db.DisplayMaskPtr(k),
 		})
 	}
 	return map[string]any{"keys": out, "total": len(out)}, nil

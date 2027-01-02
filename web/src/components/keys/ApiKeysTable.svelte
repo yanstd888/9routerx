@@ -252,7 +252,13 @@
   // `sk-4ff…` against `sk-fa5…` is enough to recognise the row they want.
   function maskSecret(value: string): string {
     if (!value) return ''
-    if (value.length <= 10) return value
+    // One mask format on screen: bullets. A server mask in the "***"
+    // spelling (or a short value that is already a mask) renders with its
+    // asterisks as bullets instead of leaking through the short-value
+    // path below, which used to return a 9-char mask verbatim.
+    if (value.includes('*')) return value.replaceAll('*', '•')
+    if (value.includes('•')) return value
+    if (value.length <= 12) return '•••'
     const head = value.slice(0, 6)
     const tail = value.slice(-4)
     const middle = value.length - head.length - tail.length

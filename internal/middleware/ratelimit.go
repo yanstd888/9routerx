@@ -1134,9 +1134,14 @@ func queueRetryAfter(limits Limits) int {
 // with a warning header rather than refused, so a client can see the budget
 // closing without being cut off mid-session.
 func budgetCheck(w http.ResponseWriter, r *http.Request, apiKey *models.APIKey, limits Limits) (func(), bool) {
-	// A hash-only key has no plaintext left; its ledger spelling is the mask
-	// stored at issuance, which the reader matches like any other secret.
-	secret := db.LedgerIdentity(apiKey)
+	// Budget attribution keys off the stable per-key ledger identity, not
+	// the display mask (which collides between short keys); the spend
+	// reader resolves it to every historical spelling. The reservation
+	// table keys on the same identity.
+	secret := db.LedgerKeyID(apiKey)
+	if secret == "" {
+		secret = db.LedgerIdentity(apiKey)
+	}
 	if !limits.Budget.Armed() || secret == "" {
 		return nil, false
 	}

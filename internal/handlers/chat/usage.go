@@ -466,7 +466,14 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	callerID := ""
 	billingTeamID := ""
 	if caller := middleware.AuthenticatedApiKeyFromContext(ctx); caller != nil {
-		clientKey = db.LedgerMask(caller)
+		// Attribute by the stable per-key identity, not the display mask:
+		// reduced masks collide between distinct short keys, and one
+		// key's spend must never exhaust another's quota/budget. Readers
+		// still match the historical mask spellings (ledgerSpellingsFor).
+		clientKey = db.LedgerKeyID(caller)
+		if clientKey == "" {
+			clientKey = db.LedgerMask(caller)
+		}
 		callerID = caller.ID
 		// N4 fair-share: the tokens this response served count toward the
 		// key's rolling share, which the account semaphore's admission reads

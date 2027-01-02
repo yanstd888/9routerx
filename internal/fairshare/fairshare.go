@@ -10,9 +10,10 @@
 // forgets the shares — fairness is a scheduling hint, not a ledger anyone
 // bills from.
 //
-// Identity is the masked client key (db.LedgerMask), the same spelling the
-// usage ledger attributes rows by, so the writer (the usage logger) and the
-// reader (the admission gate) agree on the key without sharing anything else.
+// Identity is the per-key ledger identity (db.LedgerKeyID), the same
+// spelling the usage ledger attributes rows by, so the writer (the usage
+// logger) and the reader (the admission gate) agree on the key without
+// sharing anything else.
 package fairshare
 
 import (

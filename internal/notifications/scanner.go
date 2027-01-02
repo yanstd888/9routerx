@@ -389,7 +389,7 @@ func keyLabel(k *models.APIKey) string {
 		return *k.Name
 	}
 	if k.KeyDisplay != nil && strings.TrimSpace(*k.KeyDisplay) != "" {
-		return *k.KeyDisplay
+		return db.DisplayMask(k)
 	}
 	return k.ID
 }

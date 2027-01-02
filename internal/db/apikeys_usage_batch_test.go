@@ -108,7 +108,8 @@ func TestGetApiKeyTokenUsageForKeysQueryPlan(t *testing.T) {
 	}
 
 	rows, err := r.db.Query(`EXPLAIN QUERY PLAN `+apiKeyTokenUsageBatchQuery(1),
-		"kp", "sk-plan-key-0000000000000001", handlerutil.MaskAPIKey("sk-plan-key-0000000000000001"), 0)
+		"kp", "kid:kp", "kid:kp", handlerutil.MaskAPIKey("sk-plan-key-0001"),
+		handlerutil.LegacyMaskAPIKey("sk-plan-key-0001"), "sk-plan-key-0001", 0)
 	if err != nil {
 		t.Fatalf("explain query plan: %v", err)
 	}
