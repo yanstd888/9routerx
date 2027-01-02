@@ -82,3 +82,39 @@ func TestStripProviderFooter_NoMatch_ReturnsOriginal(t *testing.T) {
 		}
 	}
 }
+
+// Configured texts extend the allowlist; unlisted footers still stay.
+func TestStripProviderFooter_ConfiguredTexts(t *testing.T) {
+	extra := []string{"  Powered by ...  ", ""}
+	if got, ok := stripProviderFooter("Answer.\n---\nPowered by ExampleTool", extra); !ok || got != "Answer." {
+		t.Errorf("configured pattern: got (%q, %v), want (%q, true)", got, ok, "Answer.")
+	}
+	unlisted := "Answer.\nMade with ExampleTool"
+	if got, ok := stripProviderFooter(unlisted, extra); ok || got != unlisted {
+		t.Errorf("unlisted footer stripped: got (%q, %v), want unchanged", got, ok)
+	}
+}
+
+// A literal configured text must occupy a complete trailing line; matching a
+// suffix of ordinary prose would trim real answer text.
+func TestStripProviderFooter_LiteralRequiresWholeLine(t *testing.T) {
+	extra := []string{"AI"}
+	midLine := "Answer.\nUse OpenAI"
+	if got, ok := stripProviderFooter(midLine, extra); ok || got != midLine {
+		t.Errorf("mid-line literal stripped: got (%q, %v), want unchanged", got, ok)
+	}
+	footerLine := "Answer.\nAI"
+	if got, ok := stripProviderFooter(footerLine, extra); !ok || got != "Answer." {
+		t.Errorf("whole-line literal: got (%q, %v), want (%q, true)", got, ok, "Answer.")
+	}
+}
+
+// A configured text that matches our own footer line is ignored so the
+// 9RouterX footer is never partially removed.
+func TestStripTextsExcludingOwn(t *testing.T) {
+	own := "\n\n---\nSupport & Join our community :\n9RouterX - https://yanstd888.github.io/9routerx/\nTelegram - https://t.me/aiclub_id"
+	got := stripTextsExcludingOwn([]string{"Telegram - https://t.me/aiclub_id", "Powered by ..."}, own)
+	if len(got) != 1 || got[0] != "Powered by ..." {
+		t.Errorf("got %q, want only %q", got, "Powered by ...")
+	}
+}

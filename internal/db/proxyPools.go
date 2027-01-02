@@ -19,6 +19,11 @@ import (
 	"github.com/yanstd888/9routerx/internal/handlerutil"
 )
 
+// ProxyPoolAllSentinel binds a connection to every active pool. The dispatcher
+// resolves the set per request, so pools added, removed or deactivated later
+// take effect without rewriting the connection.
+const ProxyPoolAllSentinel = "__all__"
+
 // ProxyPool represents a pool of proxy URLs for routing requests.
 type ProxyPool struct {
 	ID          string   `json:"id"`

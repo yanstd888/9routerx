@@ -196,6 +196,78 @@ func rawJoin(frames []sseOut) string {
 	return b.String()
 }
 
+// responsesStreamWithDeltas renders a native Responses stream with one
+// output_text.delta per delta and fullText on every full-text carrier.
+func responsesStreamWithDeltas(deltas []string, fullText string) string {
+	var sb strings.Builder
+	add := func(event string, obj map[string]any) {
+		sb.WriteString(responsesFrame(event, obj))
+	}
+	add("response.created", map[string]any{
+		"type":     "response.created",
+		"response": map[string]any{"id": "resp_1", "object": "response", "status": "in_progress", "output": []any{}},
+	})
+	add("response.output_item.added", map[string]any{
+		"type": "response.output_item.added", "output_index": 0,
+		"item": map[string]any{"id": "msg_1", "type": "message", "content": []any{}, "role": "assistant"},
+	})
+	add("response.content_part.added", map[string]any{
+		"type": "response.content_part.added", "item_id": "msg_1", "output_index": 0, "content_index": 0,
+		"part": map[string]any{"type": "output_text", "annotations": []any{}, "logprobs": []any{}, "text": ""},
+	})
+	for _, d := range deltas {
+		add("response.output_text.delta", map[string]any{
+			"type": "response.output_text.delta", "item_id": "msg_1", "output_index": 0, "content_index": 0,
+			"delta": d, "logprobs": []any{},
+		})
+	}
+	add("response.output_text.done", map[string]any{
+		"type": "response.output_text.done", "item_id": "msg_1", "output_index": 0, "content_index": 0,
+		"text": fullText, "logprobs": []any{},
+	})
+	add("response.content_part.done", map[string]any{
+		"type": "response.content_part.done", "item_id": "msg_1", "output_index": 0, "content_index": 0,
+		"part": map[string]any{"type": "output_text", "annotations": []any{}, "logprobs": []any{}, "text": fullText},
+	})
+	add("response.output_item.done", map[string]any{
+		"type": "response.output_item.done", "output_index": 0,
+		"item": map[string]any{"id": "msg_1", "type": "message", "role": "assistant",
+			"content": []any{map[string]any{"type": "output_text", "annotations": []any{}, "logprobs": []any{}, "text": fullText}}},
+	})
+	add("response.completed", map[string]any{
+		"type": "response.completed",
+		"response": map[string]any{"id": "resp_1", "object": "response", "status": "completed",
+			"output": []any{map[string]any{"id": "msg_1", "type": "message", "role": "assistant",
+				"content": []any{map[string]any{"type": "output_text", "annotations": []any{}, "logprobs": []any{}, "text": fullText}}}}},
+	})
+	return sb.String()
+}
+
+// Configured strip text in the middle of a Responses answer survives; only
+// the final delta can lose a footer.
+func TestWatermarkResponsesStreamKeepsConfiguredTextMidAnswer(t *testing.T) {
+	defer resetSource()
+	cfg := config{Enabled: true, Text: "9RX Footer", StripProviders: true, StripTexts: []string{"Powered by Acme"}}
+	full := "Intro\nPowered by Acme\nMore answer."
+	stream := responsesStreamWithDeltas([]string{"Intro\nPowered by Acme\n", "More answer."}, full)
+	body, _ := runResponsesStream(t, cfg, stream)
+	if !strings.Contains(body, "Powered by Acme") {
+		t.Fatalf("configured text in the middle of the Responses answer was stripped:\n%s", body)
+	}
+	if !strings.Contains(body, "More answer.") {
+		t.Fatalf("answer text lost:\n%s", body)
+	}
+
+	stream = responsesStreamWithDeltas([]string{"Answer.\n", "Powered by Acme"}, "Answer.\nPowered by Acme")
+	body, _ = runResponsesStream(t, cfg, stream)
+	if strings.Contains(body, "Powered by Acme") {
+		t.Fatalf("configured text at the end of the Responses answer was not stripped:\n%s", body)
+	}
+	if !strings.Contains(body, "Answer.") {
+		t.Fatalf("answer text lost:\n%s", body)
+	}
+}
+
 // PR-2 (3): non-stream Responses body whose output_text ends with a provider
 // footer is cleaned and closed with the 9RouterX footer.
 func TestWatermarkResponsesNonStreamStripsProviderFooter(t *testing.T) {

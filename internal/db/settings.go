@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 )
 
 // ComboStrategy defines routing strategy, sticky limit, and judge model for a combo.
@@ -151,8 +152,13 @@ type SettingsData struct {
 	// from the end of message.content before the 9RouterX footer is injected.
 	// Defaults to WatermarkEnabled when the key is absent.
 	WatermarkStripProviders bool `json:"watermarkStripProviders"`
-	SemanticCacheTTL        int  `json:"semanticCacheTTL,omitempty"`
-	SemanticCacheMaxEntries int  `json:"semanticCacheMaxEntries,omitempty"`
+	// WatermarkStripTexts extends the provider-footer allowlist with exact
+	// texts or patterns (the "*Generated with ...*" placeholder form). Only
+	// matching footer lines are removed; the configured 9RouterX footer is
+	// never stripped.
+	WatermarkStripTexts     []string `json:"watermarkStripTexts,omitempty"`
+	SemanticCacheTTL        int      `json:"semanticCacheTTL,omitempty"`
+	SemanticCacheMaxEntries int      `json:"semanticCacheMaxEntries,omitempty"`
 	// ComboCapabilityGrouping (A8) auto-groups the combo model picker by model
 	// capability (vision / reasoning / general) instead of by provider. Off by
 	// default: an existing install keeps the provider grouping it is used to.
@@ -490,6 +496,47 @@ func settingsInt(v any) int {
 		}
 	}
 	return 0
+}
+
+// maxWatermarkStripTexts bounds the operator-provided footer allowlist. Each
+// entry is matched against a short trailing line, so a huge list or huge entry
+// only slows every response without adding a real watermark.
+const (
+	maxWatermarkStripTexts     = 100
+	maxWatermarkStripTextEntry = 500
+)
+
+// settingsStringList coerces a decoded JSON value into a bounded list of
+// non-empty strings. The settings blob is hand-editable, so wrong types and
+// oversized entries are expected input.
+func settingsStringList(v any) []string {
+	var entries []string
+	switch t := v.(type) {
+	case []string:
+		entries = t
+	case []any:
+		for _, e := range t {
+			if s, ok := e.(string); ok {
+				entries = append(entries, s)
+			}
+		}
+	default:
+		return nil
+	}
+	out := make([]string, 0, len(entries))
+	seen := make(map[string]bool, len(entries))
+	for _, s := range entries {
+		s = strings.TrimSpace(s)
+		if s == "" || seen[s] || len(s) > maxWatermarkStripTextEntry {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+		if len(out) == maxWatermarkStripTexts {
+			break
+		}
+	}
+	return out
 }
 
 // stringMap coerces a decoded JSON value into map[string]string, skipping

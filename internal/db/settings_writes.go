@@ -240,6 +240,9 @@ func (r *Repo) UpdateSettingsRawMergingComboStrategies(updates map[string]any) e
 func (r *Repo) UpdateDashboardSettings(updates map[string]any, patchProviders bool) error {
 	return r.updateSettings(func(existing map[string]any) error {
 		for k, v := range updates {
+			if k == "watermarkStripTexts" {
+				v = settingsStringList(v)
+			}
 			fields := patchProviders && k == "providerStrategies"
 			if patch, ok := v.(map[string]any); ok && (fields || k == "comboStrategies") {
 				current, _ := existing[k].(map[string]any)
@@ -522,6 +525,16 @@ func (r *Repo) GetWatermarkConfig() (enabled bool, text string, strip bool) {
 		strip = v
 	}
 	return enabled, text, strip
+}
+
+// GetWatermarkStripTexts reads the operator's extra provider-footer allowlist.
+// A failed read returns nil: stripping then still uses the built-in patterns.
+func (r *Repo) GetWatermarkStripTexts() []string {
+	raw, err := r.GetSettingsRaw()
+	if err != nil || raw == nil {
+		return nil
+	}
+	return settingsStringList(raw["watermarkStripTexts"])
 }
 
 // DefaultProviderMaxConcurrency and DefaultProviderMaxQueue are the shipped

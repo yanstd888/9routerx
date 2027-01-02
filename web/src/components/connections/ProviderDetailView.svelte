@@ -1424,15 +1424,16 @@
   }
 
   // Round-robin (all active pools): one click binds every connection to the
-  // full ordered list of active pools; the backend rotates across them.
+  // live active set; the backend resolves it per request, so pools added or
+  // disabled later are picked up without re-applying.
+  const ALL_ACTIVE_POOLS = '__all__'
   async function handleApplyProxyRoundRobinAll() {
     if (activeProxyPools.length === 0) {
       notifications.success('No active proxy pools available.')
       return
     }
-    const ids = activeProxyPools.map((p) => p.id)
     await applyProxyAssignments(
-      providerConnections.map((c) => ({ id: c.id, poolId: null, poolIds: ids }))
+      providerConnections.map((c) => ({ id: c.id, poolId: null, poolIds: [ALL_ACTIVE_POOLS] }))
     )
   }
 

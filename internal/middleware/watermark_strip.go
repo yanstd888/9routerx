@@ -108,6 +108,60 @@ func matchFooterSignature(s, sep, prefix, suffix string) (string, bool) {
 	return "", true
 }
 
+// providerFooterPatterns returns the built-in allowlist plus the operator's
+// configured texts. Configured entries use the same literal / "..." syntax;
+// blanks are ignored so an empty settings row cannot match everything.
+func providerFooterPatterns(extra ...[]string) []string {
+	total := len(ProviderFooterPatterns)
+	for _, list := range extra {
+		total += len(list)
+	}
+	out := make([]string, 0, total)
+	out = append(out, ProviderFooterPatterns...)
+	for _, list := range extra {
+		for _, p := range list {
+			if p = strings.TrimSpace(p); p != "" {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+// stripTextsExcludingOwn drops configured strip texts that would match a line
+// of our own footer. The allowlist is operator-supplied, and removing part of
+// the 9RouterX footer before re-injecting it would duplicate the remaining
+// lines, so the own footer is never strippable.
+func stripTextsExcludingOwn(texts []string, footer string) []string {
+	if len(texts) == 0 || strings.TrimSpace(footer) == "" {
+		return texts
+	}
+	lines := strings.Split(footer, "\n")
+	out := make([]string, 0, len(texts))
+	for _, text := range texts {
+		text = strings.TrimSpace(text)
+		if text == "" {
+			continue
+		}
+		prefix, suffix, hasPlaceholder := splitFooterPattern(text)
+		clash := false
+		for _, line := range lines {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			if line == text || (hasPlaceholder && isFooterSignatureLine(line, prefix, suffix)) {
+				clash = true
+				break
+			}
+		}
+		if !clash {
+			out = append(out, text)
+		}
+	}
+	return out
+}
+
 // stripProviderFooter removes ONE recognised provider footer from the end of
 // content and reports whether it removed anything.
 //
@@ -116,10 +170,11 @@ func matchFooterSignature(s, sep, prefix, suffix string) (string, bool) {
 // is tried first so the whole block goes; a bare footer line is removed even
 // without a rule line. Content without a recognised suffix is returned
 // byte-identical.
-func stripProviderFooter(content string) (string, bool) {
-	trimmed := strings.TrimRight(content, " \t\r\n")
+func stripProviderFooter(content string, extra ...[]string) (string, bool) {
+	patterns := providerFooterPatterns(extra...)
+	trimmed := strings.TrimRight(content, " 	\r\n")
 	for _, sep := range providerFooterSeparators {
-		for _, pattern := range ProviderFooterPatterns {
+		for _, pattern := range patterns {
 			prefix, suffix, hasPlaceholder := splitFooterPattern(pattern)
 			if !hasPlaceholder {
 				if strings.HasSuffix(trimmed, sep+pattern) {
@@ -133,18 +188,31 @@ func stripProviderFooter(content string) (string, bool) {
 			}
 		}
 	}
-	for _, pattern := range ProviderFooterPatterns {
+	for _, pattern := range patterns {
 		prefix, suffix, hasPlaceholder := splitFooterPattern(pattern)
 		if !hasPlaceholder {
-			if strings.HasSuffix(trimmed, pattern) {
-				rest := strings.TrimSuffix(trimmed, pattern)
-				return strings.TrimRight(rest, " \t\r\n"), true
+			if rest, ok := stripLiteralFooterLine(trimmed, pattern); ok {
+				return strings.TrimRight(rest, " 	\r\n"), true
 			}
 			continue
 		}
 		if rest, ok := matchFooterSignature(trimmed, "", prefix, suffix); ok {
-			return strings.TrimRight(rest, " \t\r\n"), true
+			return strings.TrimRight(rest, " 	\r\n"), true
 		}
 	}
 	return content, false
+}
+
+// stripLiteralFooterLine removes a literal footer only when it occupies a
+// complete trailing line. Without the line boundary a short configured string
+// such as "AI" would trim the end of ordinary prose ("Use OpenAI").
+func stripLiteralFooterLine(content, pattern string) (string, bool) {
+	if !strings.HasSuffix(content, pattern) {
+		return "", false
+	}
+	rest := content[:len(content)-len(pattern)]
+	if rest != "" && !strings.HasSuffix(rest, "\n") {
+		return "", false
+	}
+	return rest, true
 }

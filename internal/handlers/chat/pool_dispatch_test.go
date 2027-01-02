@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -26,6 +27,18 @@ func (f fakePoolSource) GetProxyPoolContext(ctx context.Context, id string) (*db
 		return p, nil
 	}
 	return nil, fmt.Errorf("proxy pool %s: not found", id)
+}
+
+func (f fakePoolSource) ActivePoolIDsContext(ctx context.Context) []string {
+	if err := ctx.Err(); err != nil {
+		return nil
+	}
+	ids := make([]string, 0, len(f))
+	for id := range f {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
 }
 
 // countingProxy is an HTTP proxy that answers every request 200 and records
@@ -74,6 +87,59 @@ func TestPoolDispatchTransport_RoundRobinsAcrossPools(t *testing.T) {
 	}
 	if got := proxyB.hits.Load(); got != 2 {
 		t.Fatalf("pool-b hits = %d, want 2", got)
+	}
+}
+
+func TestNormalizeProxyPoolIDList_AllSentinelIsExclusive(t *testing.T) {
+	got := normalizeProxyPoolIDList([]string{"pool-a", db.ProxyPoolAllSentinel, "pool-b"})
+	if len(got) != 1 || got[0] != db.ProxyPoolAllSentinel {
+		t.Fatalf("normalizeProxyPoolIDList = %v, want [%s]", got, db.ProxyPoolAllSentinel)
+	}
+}
+
+func TestPoolDispatchTransport_AllActivePoolsResolvesLive(t *testing.T) {
+	proxyA := newCountingProxy(t)
+	proxyB := newCountingProxy(t)
+	source := fakePoolSource{
+		"pool-a": {ID: "pool-a", IsActive: true, Type: "http", URLs: []string{proxyA.server.URL}},
+		"pool-b": {ID: "pool-b", IsActive: true, Type: "http", URLs: []string{proxyB.server.URL}},
+	}
+	tr := &poolDispatchTransport{
+		ids:        []string{db.ProxyPoolAllSentinel},
+		source:     source,
+		counter:    new(atomic.Uint64),
+		all:        true,
+		base:       http.DefaultTransport,
+		transports: map[string]http.RoundTripper{},
+	}
+	client := &http.Client{Transport: tr, Timeout: 5 * time.Second}
+
+	for i := 0; i < 4; i++ {
+		resp, err := client.Get("http://upstream.test/v1/models")
+		if err != nil {
+			t.Fatalf("request %d: %v", i, err)
+		}
+		resp.Body.Close()
+	}
+	if got := proxyA.hits.Load(); got != 2 {
+		t.Fatalf("pool-a hits = %d, want 2", got)
+	}
+	if got := proxyB.hits.Load(); got != 2 {
+		t.Fatalf("pool-b hits = %d, want 2", got)
+	}
+
+	// The active set is read per request, not frozen when the client was built.
+	proxyC := newCountingProxy(t)
+	source["pool-c"] = &db.ProxyPool{ID: "pool-c", IsActive: true, Type: "http", URLs: []string{proxyC.server.URL}}
+	for i := 0; i < 3; i++ {
+		resp, err := client.Get("http://upstream.test/v1/models")
+		if err != nil {
+			t.Fatalf("request after add %d: %v", i, err)
+		}
+		resp.Body.Close()
+	}
+	if got := proxyC.hits.Load(); got != 1 {
+		t.Fatalf("pool-c hits = %d, want 1", got)
 	}
 }
 
@@ -136,6 +202,82 @@ func TestPoolDispatchTransport_InactivePoolDropsOut(t *testing.T) {
 	}
 	if proxyA.hits.Load() != 3 {
 		t.Fatalf("pool-a hits = %d, want 3", proxyA.hits.Load())
+	}
+}
+
+// Inactive entries at the start of the rotation must not skew the share of
+// the live pools on later requests.
+func TestPoolDispatchTransport_InactivePoolDoesNotSkewRoundRobin(t *testing.T) {
+	proxyA := newCountingProxy(t)
+	proxyB := newCountingProxy(t)
+	proxyC := newCountingProxy(t)
+	source := fakePoolSource{
+		"pool-a": {ID: "pool-a", IsActive: false, Type: "http", URLs: []string{proxyA.server.URL}},
+		"pool-b": {ID: "pool-b", IsActive: true, Type: "http", URLs: []string{proxyB.server.URL}},
+		"pool-c": {ID: "pool-c", IsActive: true, Type: "http", URLs: []string{proxyC.server.URL}},
+	}
+	tr := &poolDispatchTransport{
+		ids:        []string{"pool-a", "pool-b", "pool-c"},
+		source:     source,
+		counter:    new(atomic.Uint64),
+		base:       http.DefaultTransport,
+		transports: map[string]http.RoundTripper{},
+	}
+	client := &http.Client{Transport: tr, Timeout: 5 * time.Second}
+	for i := 0; i < 6; i++ {
+		resp, err := client.Get("http://upstream.test/v1/models")
+		if err != nil {
+			t.Fatalf("request %d: %v", i, err)
+		}
+		resp.Body.Close()
+	}
+	if proxyA.hits.Load() != 0 {
+		t.Fatalf("inactive pool-a hits = %d, want 0", proxyA.hits.Load())
+	}
+	if proxyB.hits.Load() != 3 || proxyC.hits.Load() != 3 {
+		t.Fatalf("hits b=%d c=%d, want 3/3", proxyB.hits.Load(), proxyC.hits.Load())
+	}
+}
+
+// A recently failed pool is a last resort, not a dead entry: when every
+// candidate is cooling down the request still tries one instead of failing
+// without any attempt.
+func TestPoolDispatchTransport_StalePoolsAreLastResort(t *testing.T) {
+	proxyA := newCountingProxy(t)
+	proxyB := newCountingProxy(t)
+	source := fakePoolSource{
+		"pool-a": {ID: "pool-a", IsActive: true, Type: "http", URLs: []string{proxyA.server.URL}},
+		"pool-b": {ID: "pool-b", IsActive: true, Type: "http", URLs: []string{proxyB.server.URL}},
+	}
+	tr := &poolDispatchTransport{
+		ids:        []string{"pool-a", "pool-b"},
+		source:     source,
+		counter:    new(atomic.Uint64),
+		base:       http.DefaultTransport,
+		transports: map[string]http.RoundTripper{},
+	}
+	client := &http.Client{Transport: tr, Timeout: 5 * time.Second}
+
+	// Fresh pool wins while another pool cools down.
+	markPoolURLFailed("pool-a", proxyA.server.URL)
+	resp, err := client.Get("http://upstream.test/v1/models")
+	if err != nil {
+		t.Fatalf("fresh-pool request: %v", err)
+	}
+	resp.Body.Close()
+	if proxyA.hits.Load() != 0 || proxyB.hits.Load() != 1 {
+		t.Fatalf("fresh preference: a=%d b=%d, want 0/1", proxyA.hits.Load(), proxyB.hits.Load())
+	}
+
+	// All candidates cooling down: still one attempt succeeds.
+	markPoolURLFailed("pool-b", proxyB.server.URL)
+	resp, err = client.Get("http://upstream.test/v1/models")
+	if err != nil {
+		t.Fatalf("last-resort request: %v", err)
+	}
+	resp.Body.Close()
+	if proxyA.hits.Load()+proxyB.hits.Load() != 2 {
+		t.Fatalf("last resort did not attempt any pool: a=%d b=%d", proxyA.hits.Load(), proxyB.hits.Load())
 	}
 }
 

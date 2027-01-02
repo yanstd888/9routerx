@@ -137,3 +137,39 @@ func TestWatermarkStreamKeepsProviderFooterWhenStripDisabled(t *testing.T) {
 		t.Fatalf("9RX footer missing or after [DONE]:\n%s", body)
 	}
 }
+
+// A configured strip text inside the answer is preserved: only the text that
+// ends the answer can be a footer. The same text as the final delta is still
+// stripped.
+func TestWatermarkStreamKeepsConfiguredTextMidAnswer(t *testing.T) {
+	defer resetSource()
+	cfg := config{Enabled: true, Text: "9RX Footer", StripProviders: true, StripTexts: []string{"Powered by Acme"}}
+	body := runStream(t, cfg,
+		contentFrame(`"Intro\nPowered by Acme\n"`),
+		contentFrame(`"More answer."`),
+		doneFrame,
+	)
+	if !strings.Contains(body, "Powered by Acme") {
+		t.Fatalf("configured text in the middle of the answer was stripped:\n%s", body)
+	}
+	if !strings.Contains(body, "More answer.") {
+		t.Fatalf("answer text lost:\n%s", body)
+	}
+	idxFooter := strings.Index(body, wireFooter(footerPrefix+"9RX Footer"))
+	idxDone := strings.Index(body, "data: [DONE]")
+	if idxFooter < 0 || idxDone < 0 || idxFooter > idxDone {
+		t.Fatalf("9RX footer missing or after [DONE]:\n%s", body)
+	}
+
+	final := runStream(t, cfg,
+		contentFrame(`"Answer."`),
+		contentFrame(`"Powered by Acme"`),
+		doneFrame,
+	)
+	if strings.Contains(final, "Powered by Acme") {
+		t.Fatalf("configured text at the end of the answer was not stripped:\n%s", final)
+	}
+	if !strings.Contains(final, "Answer.") {
+		t.Fatalf("answer text lost:\n%s", final)
+	}
+}

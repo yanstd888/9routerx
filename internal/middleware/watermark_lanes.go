@@ -105,31 +105,112 @@ func (w *writer) writeLaneStream(p []byte) (int, error) {
 		}
 		w.held = append([]byte(nil), rest...)
 		w.scan.note(frame)
-		if err := w.emitLaneFrame(frame, delim); err != nil {
+		if w.strip {
+			f := parseSSEFrame(frame)
+			typ := f.event
+			if typ == "" && len(f.data) > 0 {
+				typ, _ = jsonStringField(f.data, "type")
+			}
+			raw := append(append([]byte(nil), frame...), delim...)
+			if w.laneFrameIsContent(typ, f) {
+				if err := w.flushLaneStripPending(false); err != nil {
+					return 0, err
+				}
+				w.stripPending = raw
+				continue
+			}
+			if len(w.stripPending) > 0 {
+				w.stripQueued = append(w.stripQueued, raw...)
+				if w.laneFrameIsEnd(typ) {
+					if err := w.flushLaneStripPending(true); err != nil {
+						return 0, err
+					}
+				}
+				continue
+			}
+		}
+		if err := w.emitLaneFrame(frame, delim, w.strip); err != nil {
 			return 0, err
 		}
 	}
 	return len(p), nil
 }
 
+// laneFrameIsContent reports whether the frame carries answer text that
+// might end with a provider footer.
+func (w *writer) laneFrameIsContent(typ string, f sseFrame) bool {
+	switch w.lane {
+	case laneClaude:
+		return typ == "content_block_delta" && bytes.Contains(f.data, []byte(`"text_delta"`)) &&
+			bytes.Contains(f.data, []byte(`"text"`))
+	case laneResponses:
+		if typ != "response.output_text.delta" {
+			return false
+		}
+		delta, _ := jsonStringField(f.data, "delta")
+		return delta != ""
+	}
+	return false
+}
+
+// laneFrameIsEnd reports whether the frame closes the lane's answer, so any
+// held content frame is known to be the final one.
+func (w *writer) laneFrameIsEnd(typ string) bool {
+	switch w.lane {
+	case laneClaude:
+		return typ == "message_delta" || typ == "message_stop"
+	case laneResponses:
+		return typ == "response.completed" || typ == "response.incomplete" || typ == "response.failed"
+	}
+	return false
+}
+
+// flushLaneStripPending writes the held content frame and every frame queued
+// after it. Only the final group (stripFlag=true) is stripped.
+func (w *writer) flushLaneStripPending(stripFlag bool) error {
+	if len(w.stripPending) == 0 {
+		return nil
+	}
+	group := w.stripPending
+	w.stripPending = nil
+	if len(w.stripQueued) > 0 {
+		group = append(group, w.stripQueued...)
+		w.stripQueued = nil
+	}
+	for {
+		frame, delim, rest, ok := splitSSEFrame(group)
+		if !ok {
+			break
+		}
+		group = rest
+		if err := w.emitLaneFrame(frame, delim, stripFlag); err != nil {
+			return err
+		}
+	}
+	if len(group) > 0 {
+		return w.writeOut(group)
+	}
+	return nil
+}
+
 // emitLaneFrame dispatches one complete frame to the lane's transformer.
-func (w *writer) emitLaneFrame(raw, delim []byte) error {
+func (w *writer) emitLaneFrame(raw, delim []byte, strip bool) error {
 	f := parseSSEFrame(raw)
 	typ := f.event
 	if typ == "" && len(f.data) > 0 {
 		typ, _ = jsonStringField(f.data, "type")
 	}
 	if w.lane == laneClaude {
-		return w.emitClaudeFrame(f, raw, delim, typ)
+		return w.emitClaudeFrame(f, raw, delim, typ, strip)
 	}
-	return w.emitResponsesFrame(f, raw, delim, typ)
+	return w.emitResponsesFrame(f, raw, delim, typ, strip)
 }
 
 // emitClaudeFrame relays one Anthropic SSE event, injecting the footer as a
 // fresh text content block right before the turn closes (message_delta or
 // message_stop). A turn that streamed no text delta (tool use only) is left
 // untouched, mirroring the non-streaming rule.
-func (w *writer) emitClaudeFrame(f sseFrame, raw, delim []byte, typ string) error {
+func (w *writer) emitClaudeFrame(f sseFrame, raw, delim []byte, typ string, strip bool) error {
 	switch typ {
 	case "content_block_start", "content_block_delta":
 		if idx, ok := jsonIntField(f.data, "index"); ok && idx > w.sse.lastBlockIndex {
@@ -155,8 +236,8 @@ func (w *writer) emitClaudeFrame(f sseFrame, raw, delim []byte, typ string) erro
 	// footer split across two deltas is not recognised (fail-open, same as the
 	// chat stream lane).
 	data := f.data
-	if w.strip && typ == "content_block_delta" {
-		if patched, ok := stripClaudeDeltaText(f.data); ok {
+	if strip && typ == "content_block_delta" {
+		if patched, ok := stripClaudeDeltaText(f.data, w.stripTexts); ok {
 			data = patched
 		}
 	}
@@ -167,7 +248,7 @@ func (w *writer) emitClaudeFrame(f sseFrame, raw, delim []byte, typ string) erro
 // delta.text of a Claude content_block_delta frame. It reports ok=false (leave
 // the frame byte-identical) when the frame is not a text_delta, carries no
 // string text, or nothing matched.
-func stripClaudeDeltaText(data []byte) ([]byte, bool) {
+func stripClaudeDeltaText(data []byte, extra ...[]string) ([]byte, bool) {
 	obj, ok := decodeObject(data)
 	if !ok {
 		return nil, false
@@ -191,7 +272,7 @@ func stripClaudeDeltaText(data []byte) ([]byte, bool) {
 	if json.Unmarshal(rawText, &textPtr) != nil || textPtr == nil {
 		return nil, false
 	}
-	stripped, changed := stripProviderFooter(*textPtr)
+	stripped, changed := stripProviderFooter(*textPtr, extra...)
 	if !changed {
 		return nil, false
 	}
@@ -248,15 +329,15 @@ func claudeFooterFrames(index int, footer string) []byte {
 // patched to the same final text so a client that reads deltas and a client
 // that reads the finished response agree. A turn with no output text is left
 // untouched.
-func (w *writer) emitResponsesFrame(f sseFrame, raw, delim []byte, typ string) error {
+func (w *writer) emitResponsesFrame(f sseFrame, raw, delim []byte, typ string, strip bool) error {
 	shift := w.sse.seqShift
 
 	switch typ {
 	case "response.output_text.delta":
 		w.sse.sawText = true
 		data := f.data
-		if w.strip {
-			if patched, ok := stripResponsesDeltaText(f.data); ok {
+		if strip {
+			if patched, ok := stripResponsesDeltaText(f.data, w.stripTexts); ok {
 				data = patched
 			}
 		}
@@ -311,7 +392,7 @@ func (w *writer) emitResponsesFrame(f sseFrame, raw, delim []byte, typ string) e
 				return err
 			}
 		}
-		patched, _ := patchResponsesDone(f.data, w.footer, w.strip)
+		patched, _ := patchResponsesDone(f.data, w.footer, strip, w.stripTexts)
 		return w.writeFrame(raw, delim, f.data, patched, shift)
 
 	case "response.content_part.done":
@@ -324,7 +405,7 @@ func (w *writer) emitResponsesFrame(f sseFrame, raw, delim []byte, typ string) e
 		if part, ok := jsonIntField(f.data, "content_index"); !ok || part != w.sse.targetPart {
 			return w.writeFrame(raw, delim, f.data, nil, shift)
 		}
-		patched, _ := patchResponsesContentPart(f.data, w.footer, w.strip)
+		patched, _ := patchResponsesContentPart(f.data, w.footer, strip, w.stripTexts)
 		return w.writeFrame(raw, delim, f.data, patched, shift)
 
 	case "response.output_item.done":
@@ -334,14 +415,14 @@ func (w *writer) emitResponsesFrame(f sseFrame, raw, delim []byte, typ string) e
 		if outIdx, ok := jsonIntField(f.data, "output_index"); !ok || outIdx != w.sse.targetOut {
 			return w.writeFrame(raw, delim, f.data, nil, shift)
 		}
-		patched, _ := patchResponsesOutputItem(f.data, w.footer, w.sse.targetPart, w.strip)
+		patched, _ := patchResponsesOutputItem(f.data, w.footer, w.sse.targetPart, strip, w.stripTexts)
 		return w.writeFrame(raw, delim, f.data, patched, shift)
 
 	case "response.completed", "response.incomplete":
 		if !w.footerDone || !w.sse.haveTarget {
 			return w.writeFrame(raw, delim, f.data, nil, shift)
 		}
-		patched, _ := patchResponsesCompleted(f.data, w.footer, w.sse.targetOut, w.sse.targetPart, w.strip)
+		patched, _ := patchResponsesCompleted(f.data, w.footer, w.sse.targetOut, w.sse.targetPart, strip, w.stripTexts)
 		return w.writeFrame(raw, delim, f.data, patched, shift)
 
 	default:
@@ -404,7 +485,7 @@ func shiftSequence(data []byte, delta int) ([]byte, bool) {
 // so the answer ends with the 9RouterX footer only. A block whose text already
 // ends with the 9RouterX footer gets no second footer; text without a
 // recognised provider footer is byte-identical to the unstripped output.
-func injectClaudeFooter(body []byte, footer string, strip bool) []byte {
+func injectClaudeFooter(body []byte, footer string, strip bool, extra ...[]string) []byte {
 	top, ok := decodeObject(body)
 	if !ok {
 		return body
@@ -433,7 +514,7 @@ func injectClaudeFooter(body []byte, footer string, strip bool) []byte {
 		text := original
 		strippedProviderFooter := false
 		if strip {
-			if stripped, changed := stripProviderFooter(text); changed {
+			if stripped, changed := stripProviderFooter(text, extra...); changed {
 				text = stripped
 				strippedProviderFooter = true
 			}
@@ -477,7 +558,7 @@ func injectClaudeFooter(body []byte, footer string, strip bool) []byte {
 // suffix-only) before the 9RouterX footer is appended, so the response ends
 // with the 9RouterX footer only. Text without a recognised provider footer is
 // byte-identical to the unstripped output.
-func injectResponsesFooter(body []byte, footer string, strip bool) []byte {
+func injectResponsesFooter(body []byte, footer string, strip bool, extra ...[]string) []byte {
 	top, ok := decodeObject(body)
 	if !ok {
 		return body
@@ -494,7 +575,7 @@ func injectResponsesFooter(body []byte, footer string, strip bool) []byte {
 		if t := rawString(items[i]["type"]); t != "message" {
 			continue
 		}
-		if !appendOutputTextPart(items[i], footer, -1, strip) {
+		if !appendOutputTextPart(items[i], footer, -1, strip, extra...) {
 			return body
 		}
 		patched, err := marshalNoEscape(items)
@@ -513,12 +594,12 @@ func injectResponsesFooter(body []byte, footer string, strip bool) []byte {
 
 // patchResponsesDone appends footer to a response.output_text.done frame's
 // text field.
-func patchResponsesDone(data []byte, footer string, strip bool) ([]byte, bool) {
+func patchResponsesDone(data []byte, footer string, strip bool, extra ...[]string) ([]byte, bool) {
 	obj, ok := decodeObject(data)
 	if !ok {
 		return data, false
 	}
-	if !appendStringField(obj, "text", footer, strip) {
+	if !appendStringField(obj, "text", footer, strip, extra...) {
 		return data, false
 	}
 	out, ok := encodeObject(obj)
@@ -530,7 +611,7 @@ func patchResponsesDone(data []byte, footer string, strip bool) ([]byte, bool) {
 
 // patchResponsesContentPart appends footer to a response.content_part.done
 // frame's part.text when the part is an output_text part.
-func patchResponsesContentPart(data []byte, footer string, strip bool) ([]byte, bool) {
+func patchResponsesContentPart(data []byte, footer string, strip bool, extra ...[]string) ([]byte, bool) {
 	obj, ok := decodeObject(data)
 	if !ok {
 		return data, false
@@ -546,7 +627,7 @@ func patchResponsesContentPart(data []byte, footer string, strip bool) ([]byte, 
 	if t := rawString(part["type"]); t != "output_text" {
 		return data, false
 	}
-	if !appendStringField(part, "text", footer, strip) {
+	if !appendStringField(part, "text", footer, strip, extra...) {
 		return data, false
 	}
 	newPart, ok := encodeObject(part)
@@ -563,7 +644,7 @@ func patchResponsesContentPart(data []byte, footer string, strip bool) ([]byte, 
 
 // patchResponsesOutputItem appends footer to the output_text part of a
 // response.output_item.done frame's message item.
-func patchResponsesOutputItem(data []byte, footer string, part int, strip bool) ([]byte, bool) {
+func patchResponsesOutputItem(data []byte, footer string, part int, strip bool, extra ...[]string) ([]byte, bool) {
 	obj, ok := decodeObject(data)
 	if !ok {
 		return data, false
@@ -579,7 +660,7 @@ func patchResponsesOutputItem(data []byte, footer string, part int, strip bool) 
 	if t := rawString(item["type"]); t != "message" {
 		return data, false
 	}
-	if !appendOutputTextPart(item, footer, part, strip) {
+	if !appendOutputTextPart(item, footer, part, strip, extra...) {
 		return data, false
 	}
 	newItem, ok := encodeObject(item)
@@ -596,7 +677,7 @@ func patchResponsesOutputItem(data []byte, footer string, part int, strip bool) 
 
 // patchResponsesCompleted appends footer to the output_text part of the
 // terminal response object carried by response.completed / response.incomplete.
-func patchResponsesCompleted(data []byte, footer string, outIdx, part int, strip bool) ([]byte, bool) {
+func patchResponsesCompleted(data []byte, footer string, outIdx, part int, strip bool, extra ...[]string) ([]byte, bool) {
 	obj, ok := decodeObject(data)
 	if !ok {
 		return data, false
@@ -623,7 +704,7 @@ func patchResponsesCompleted(data []byte, footer string, outIdx, part int, strip
 	if t := rawString(items[outIdx]["type"]); t != "message" {
 		return data, false
 	}
-	if !appendOutputTextPart(items[outIdx], footer, part, strip) {
+	if !appendOutputTextPart(items[outIdx], footer, part, strip, extra...) {
 		return data, false
 	}
 	newItems, err := marshalNoEscape(items)
@@ -647,7 +728,7 @@ func patchResponsesCompleted(data []byte, footer string, outIdx, part int, strip
 // item's content array. part >= 0 addresses that content index; part < 0 takes
 // the last output_text part. Returns false when no eligible part exists or its
 // text already ends with the footer.
-func appendOutputTextPart(item map[string]json.RawMessage, footer string, part int, strip bool) bool {
+func appendOutputTextPart(item map[string]json.RawMessage, footer string, part int, strip bool, extra ...[]string) bool {
 	raw, ok := item["content"]
 	if !ok {
 		return false
@@ -663,7 +744,7 @@ func appendOutputTextPart(item map[string]json.RawMessage, footer string, part i
 		if t := rawString(parts[part]["type"]); t != "output_text" {
 			return false
 		}
-		if !appendStringField(parts[part], "text", footer, strip) {
+		if !appendStringField(parts[part], "text", footer, strip, extra...) {
 			return false
 		}
 	} else {
@@ -672,7 +753,7 @@ func appendOutputTextPart(item map[string]json.RawMessage, footer string, part i
 			if t := rawString(parts[i]["type"]); t != "output_text" {
 				continue
 			}
-			if !appendStringField(parts[i], "text", footer, strip) {
+			if !appendStringField(parts[i], "text", footer, strip, extra...) {
 				return false
 			}
 			done = true
@@ -695,11 +776,11 @@ func appendOutputTextPart(item map[string]json.RawMessage, footer string, part i
 // input→output with the footer appended, and a text already ending with our
 // footer gets no second footer (after a strip the cleaned text is still
 // reported as changed). Mirrors the chat-lane guard.
-func injectFooterText(text, footer string, strip bool) (string, bool) {
+func injectFooterText(text, footer string, strip bool, extra ...[]string) (string, bool) {
 	original := text
 	strippedProviderFooter := false
 	if strip {
-		if stripped, changed := stripProviderFooter(text); changed {
+		if stripped, changed := stripProviderFooter(text, extra...); changed {
 			text = stripped
 			strippedProviderFooter = true
 		}
@@ -723,7 +804,7 @@ func injectFooterText(text, footer string, strip bool) (string, bool) {
 // footer split across two deltas is not recognised (fail-open, same as the
 // chat and Claude lanes); the full-text carriers still strip the assembled
 // text when it arrives whole.
-func stripResponsesDeltaText(data []byte) ([]byte, bool) {
+func stripResponsesDeltaText(data []byte, extra ...[]string) ([]byte, bool) {
 	obj, ok := decodeObject(data)
 	if !ok {
 		return nil, false
@@ -736,7 +817,7 @@ func stripResponsesDeltaText(data []byte) ([]byte, bool) {
 	if json.Unmarshal(rawDelta, &deltaPtr) != nil || deltaPtr == nil {
 		return nil, false
 	}
-	stripped, changed := stripProviderFooter(*deltaPtr)
+	stripped, changed := stripProviderFooter(*deltaPtr, extra...)
 	if !changed {
 		return nil, false
 	}
@@ -756,7 +837,7 @@ func stripResponsesDeltaText(data []byte) ([]byte, bool) {
 // recognised provider footer first when strip is set). It leaves the object
 // untouched when the field is missing, not a string, or already ends with the
 // footer without a strip change.
-func appendStringField(obj map[string]json.RawMessage, key, footer string, strip bool) bool {
+func appendStringField(obj map[string]json.RawMessage, key, footer string, strip bool, extra ...[]string) bool {
 	raw, ok := obj[key]
 	if !ok {
 		return false
@@ -765,7 +846,7 @@ func appendStringField(obj map[string]json.RawMessage, key, footer string, strip
 	if json.Unmarshal(raw, &s) != nil || s == nil {
 		return false
 	}
-	newText, changed := injectFooterText(*s, footer, strip)
+	newText, changed := injectFooterText(*s, footer, strip, extra...)
 	if !changed {
 		return false
 	}

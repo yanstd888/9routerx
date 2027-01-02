@@ -6,6 +6,7 @@ import (
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
+	"github.com/yanstd888/9routerx/internal/db"
 	"github.com/yanstd888/9routerx/internal/handlers/chat"
 	"github.com/yanstd888/9routerx/internal/handlerutil"
 	"github.com/yanstd888/9routerx/internal/middleware"
@@ -508,6 +509,11 @@ func (h *DashboardHandler) normalizeProxyPoolIDs(raw any) ([]string, error) {
 		id = strings.TrimSpace(id)
 		if id == "" || id == "__none__" || seen[id] {
 			continue
+		}
+		if id == db.ProxyPoolAllSentinel {
+			// Resolved against the live active set at request time; storing the
+			// snapshot would go stale as pools are added or disabled.
+			return []string{db.ProxyPoolAllSentinel}, nil
 		}
 		seen[id] = true
 		if len(out) >= 16 {

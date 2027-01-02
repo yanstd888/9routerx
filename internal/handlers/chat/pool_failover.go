@@ -93,6 +93,22 @@ func poolHasRecentFailure(poolID string) bool {
 	return found
 }
 
+// allPoolURLsRecentlyFailed reports whether every member of poolID failed a
+// live request inside the cooldown window. The dispatcher uses it to skip a
+// dead pool while other pools are available, and still retries it when it is
+// the only binding left.
+func allPoolURLsRecentlyFailed(poolID string, urls []string) bool {
+	if poolID == "" || len(urls) == 0 {
+		return false
+	}
+	for _, u := range urls {
+		if !poolURLRecentlyFailed(poolID, u) {
+			return false
+		}
+	}
+	return true
+}
+
 // orderPoolCandidates puts the rotation's next pick first, then the remaining
 // usable members, with members that failed in the last cooldown window moved to
 // the back: fresh members are tried first, and the recently-failed ones stay as
