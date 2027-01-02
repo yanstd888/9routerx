@@ -3,6 +3,7 @@ package oauth
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -106,7 +107,16 @@ func DedupRefresh(ctx context.Context, provider, oldToken string, force bool, fn
 		}
 	}
 
-	ch := refreshFlight.DoChan(key, func() (any, error) {
+	ch := refreshFlight.DoChan(key, func() (res any, err error) {
+		// DoChan runs the flight on its own goroutine and re-panics there when
+		// the flight panics, which would crash the whole process instead of
+		// letting the caller fall back. Convert a panic into an ordinary error.
+		defer func() {
+			if r := recover(); r != nil {
+				res = nil
+				err = fmt.Errorf("oauth refresh panic: %v", r)
+			}
+		}()
 		if !force {
 			if cached := getCachedRefresh(key); cached != nil {
 				return cached, nil

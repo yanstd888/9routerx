@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -271,4 +272,15 @@ func TestDedupRefreshWaiterAbandonsOnContextCancel(t *testing.T) {
 		t.Fatal("waiter did not abandon flight after context cancel")
 	}
 	close(release)
+}
+
+func TestDedupRefreshRecoversPanic(t *testing.T) {
+	ResetRefreshCache()
+	defer ResetRefreshCache()
+	_, err := DedupRefresh(context.Background(), "test-panic", "old-token", true, func(ctx context.Context) (*TokenResult, error) {
+		panic("refresh boom")
+	})
+	if err == nil || !strings.Contains(err.Error(), "refresh boom") {
+		t.Fatalf("expected panic to become an error, got %v", err)
+	}
 }
