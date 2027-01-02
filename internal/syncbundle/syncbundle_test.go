@@ -20,6 +20,9 @@ import (
 // do in a real install.
 func setupRepo(t *testing.T) *db.Repo {
 	t.Helper()
+	// Section tests import the plaintext Export form directly; the
+	// plaintext refusal itself is pinned by TestPlaintextImportRefused.
+	t.Setenv(AllowPlaintextBundleEnv, "1")
 	conn, err := db.OpenDatabase(filepath.Join(t.TempDir(), "bundle.sqlite"))
 	if err != nil {
 		t.Fatalf("OpenDatabase: %v", err)
@@ -256,7 +259,98 @@ func TestImportWrongVersionAndGateway(t *testing.T) {
 	}
 }
 
-func TestPlaintextImportAccepted(t *testing.T) {
+func TestPlaintextImportRefusedWithoutOptIn(t *testing.T) {
+	setTestMasterKey(t)
+	src := setupRepo(t)
+	seedRepo(t, src)
+	plain, err := Export(src)
+	if err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	dst := setupRepo(t)
+	t.Setenv(AllowPlaintextBundleEnv, "")
+	if _, err := Import(dst, plain); err == nil {
+		t.Fatalf("plaintext bundle imported without opt-in")
+	} else if !strings.Contains(err.Error(), AllowPlaintextBundleEnv) {
+		t.Fatalf("refusal should name the opt-in env, got: %v", err)
+	}
+}
+
+// TestBundleStripsTotpAndHostCredentials pins the export+import strip of
+// the 2FA enrollment and tunnel/tailscale credentials.
+func TestBundleStripsTotpAndHostCredentials(t *testing.T) {
+	setTestMasterKey(t)
+	src := setupRepo(t)
+	seedRepo(t, src)
+	if err := src.UpdateSettingsRaw(map[string]any{
+		"totp":               map[string]any{"secret": "totp-secret-value"},
+		"tunnelToken":        "tunnel-token-value",
+		"tunnelCfApiToken":   "cf-token-value",
+		"tailscaleAuthKey":   "ts-authkey-value",
+		"tunnelEnabled":      true,
+		"tunnelUrl":          "https://source-tunnel.example",
+		"tunnelCustomDomain": "source-tunnel.example",
+		"tailscaleEnabled":   true,
+		"tailscaleUrl":       "https://source-tailscale.example",
+	}); err != nil {
+		t.Fatalf("seed host secrets: %v", err)
+	}
+	plain, err := Export(src)
+	if err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	for _, leaked := range []string{"totp-secret-value", "tunnel-token-value", "cf-token-value", "ts-authkey-value", `"tunnelEnabled":true`, "source-tunnel.example", "source-tailscale.example", `"tailscaleEnabled":true`} {
+		if strings.Contains(string(plain), leaked) {
+			t.Errorf("export leaked %q", leaked)
+		}
+	}
+	// Import side: a hand-crafted bundle carrying them must not install
+	// them over the target's live values.
+	dst := setupRepo(t)
+	if err := dst.UpdateSettingsRaw(map[string]any{
+		"tunnelToken":        "live-tunnel-token",
+		"tunnelEnabled":      true,
+		"tunnelUrl":          "https://live-tunnel.example",
+		"tunnelCustomDomain": "live-tunnel.example",
+		"tailscaleEnabled":   true,
+		"tailscaleUrl":       "https://live-tailscale.example",
+	}); err != nil {
+		t.Fatalf("seed dst: %v", err)
+	}
+	crafted := []byte(`{"version":1,"gateway":"9RouterX","settings":{"totp":{"secret":"x"},"tunnelToken":"evil","tunnelCfApiToken":"evil","tailscaleAuthKey":"evil","tunnelEnabled":false,"tunnelUrl":"https://evil-tunnel.example","tunnelCustomDomain":"evil-tunnel.example","tailscaleEnabled":false,"tailscaleUrl":"https://evil-tailscale.example","rtkMode":"balanced"}}`)
+	if _, err := Import(dst, crafted); err != nil {
+		t.Fatalf("Import crafted: %v", err)
+	}
+	settings, err := dst.GetSettingsRaw()
+	if err != nil {
+		t.Fatalf("GetSettingsRaw: %v", err)
+	}
+	if settings["tunnelToken"] != "live-tunnel-token" {
+		t.Errorf("import overwrote live tunnelToken: %v", settings["tunnelToken"])
+	}
+	if settings["tunnelEnabled"] != true {
+		t.Errorf("import changed live tunnelEnabled: %v", settings["tunnelEnabled"])
+	}
+	for k, want := range map[string]string{
+		"tunnelUrl":          "https://live-tunnel.example",
+		"tunnelCustomDomain": "live-tunnel.example",
+		"tailscaleUrl":       "https://live-tailscale.example",
+	} {
+		if settings[k] != want {
+			t.Errorf("import changed live %s: got %v want %v", k, settings[k], want)
+		}
+	}
+	if settings["tailscaleEnabled"] != true {
+		t.Errorf("import changed live tailscaleEnabled: %v", settings["tailscaleEnabled"])
+	}
+	for _, k := range []string{"totp", "tunnelCfApiToken", "tailscaleAuthKey"} {
+		if _, ok := settings[k]; ok {
+			t.Errorf("import installed stripped setting %q", k)
+		}
+	}
+}
+
+func TestPlaintextImportAcceptedWithOptIn(t *testing.T) {
 	setTestMasterKey(t)
 	src := setupRepo(t)
 	seedRepo(t, src)
