@@ -5,6 +5,7 @@ import (
 	json "encoding/json/v2"
 	"math/rand/v2"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -51,9 +52,11 @@ const brief429RetryTolerance = 2 * time.Second
 const comboRetryWaitCap = 8 * time.Second
 
 // deepSeekWebMaxMuteCooldown is the ceiling for a DeepSeek web mute the site
-// announced. Its mute envelope names a real release time, and the generic 2h
-// cap would re-pick the muted account long before the mute ends — which is how
-// a brief mute becomes a longer one.
+// announced. Its mute envelope names a real release time, and a shorter cap
+// would re-pick the muted account long before the mute ends — which is how
+// a brief mute becomes a longer one. It currently equals maxResetCooldown;
+// the separate constant keeps the provider's own ceiling explicit if the
+// generic one ever moves.
 const deepSeekWebMaxMuteCooldown = 7 * 24 * time.Hour
 
 // maxCooldownFor returns the ceiling for an announced wait on one provider.
@@ -270,13 +273,301 @@ func retryAfterWait(ue *upstreamError) (time.Duration, bool) {
 			longest, found = d, true
 		}
 	}
-	note(parseRetryAfterHeader(ue.Header.Get("Retry-After")))
-	note(retryInfoDelay(ue.Body))
+	// An explicit retry instruction (Retry-After, retry-after-ms, RetryInfo)
+	// is the provider naming the wait for the window that actually refused.
+	// The x-ratelimit-reset-* headers describe every quota window, including
+	// ones with capacity left, so they must not extend an explicit wait: a
+	// 2s token-window limit would otherwise park the connection for the 3h
+	// request-window reset.
+	explicit := false
+	noteExplicit := func(d time.Duration, ok bool) {
+		if ok {
+			explicit = true
+		}
+		note(d, ok)
+	}
+	noteExplicit(parseRetryAfterHeader(ue.Header.Get("Retry-After")))
+	noteExplicit(retryAfterMsWait(ue.Header))
+	noteExplicit(retryInfoDelay(ue.Body))
+	if !explicit {
+		note(rateLimitResetHeaderWait(ue.Header))
+	}
+	note(bodyResetWait(ue.Body))
 	// extractRetryAfter already resolves quotaResetDelay, "Resets in X" and the
-	// retryAfter/retry_after/resetsAt/resets_at fields; re-reading its string
-	// keeps one owner of the field names.
+	// retryAfter/retry_after/resetsAt/resets_at string fields; re-reading its
+	// string keeps one owner of those spellings.
 	note(parseRetryAfterValue(extractRetryAfter(ue.Body)))
 	return longest, found
+}
+
+// rateLimitResetHeaderWait reads the reset headers OpenAI-compatible
+// gateways (Synthetic among them) send instead of Retry-After:
+// x-ratelimit-reset-requests / -tokens as a duration ("6m0s"),
+// x-ratelimit-reset as an epoch instant, and the IETF ratelimit-reset as
+// delta-seconds. The longest usable value wins, like every other carrier
+// in retryAfterWait — except a window whose matching remaining header is
+// still positive: that window did not refuse the request, so its reset
+// must not park the connection. With no remaining header the reset-only
+// behavior is kept.
+func rateLimitResetHeaderWait(header http.Header) (time.Duration, bool) {
+	if header == nil {
+		return 0, false
+	}
+	var longest time.Duration
+	found := false
+	// Scan rather than Get: an upstreamError built in-process can carry any
+	// spelling, and the canonical form of x-ratelimit-reset is
+	// "X-Ratelimit-Reset" — a Get with "X-RateLimit-Reset" silently misses.
+	for key, values := range header {
+		name := strings.ToLower(key)
+		switch name {
+		case "x-ratelimit-reset", "x-ratelimit-reset-requests", "x-ratelimit-reset-tokens",
+			"ratelimit-reset":
+		default:
+			continue
+		}
+		if rateLimitWindowHasCapacity(header, name) {
+			continue
+		}
+		for _, v := range values {
+			if d, ok := parseResetValue(v); ok && d > longest {
+				longest, found = d, true
+			}
+		}
+	}
+	return longest, found
+}
+
+// rateLimitWindowHasCapacity reports whether the remaining header matching
+// a reset header is present and positive.
+func rateLimitWindowHasCapacity(header http.Header, resetName string) bool {
+	var remainingName string
+	switch resetName {
+	case "x-ratelimit-reset-requests":
+		remainingName = "x-ratelimit-remaining-requests"
+	case "x-ratelimit-reset-tokens":
+		remainingName = "x-ratelimit-remaining-tokens"
+	case "x-ratelimit-reset":
+		remainingName = "x-ratelimit-remaining"
+	case "ratelimit-reset":
+		remainingName = "ratelimit-remaining"
+	default:
+		return false
+	}
+	for key, values := range header {
+		if strings.ToLower(key) != remainingName {
+			continue
+		}
+		for _, v := range values {
+			if n, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil && n > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// retryAfterMsWait reads the retry-after-ms header, an explicit retry
+// instruction in milliseconds.
+func retryAfterMsWait(header http.Header) (time.Duration, bool) {
+	var longest time.Duration
+	found := false
+	for key, values := range header {
+		if strings.ToLower(key) != "retry-after-ms" {
+			continue
+		}
+		for _, v := range values {
+			if d, ok := parseMillisValue(v); ok && d > longest {
+				longest, found = d, true
+			}
+		}
+	}
+	return longest, found
+}
+
+// bodyResetWait reads the reset carriers extractRetryAfter's string-typed
+// struct cannot: numeric retry_after/retryAfter (delta-seconds),
+// retry_after_ms, epoch or RFC3339 resets_at/reset_at instants (top level
+// or nested under error), Google's quotaResetTimeStamp ErrorInfo metadata,
+// and GLM's prose reset instant. A numeric field used to fail the whole
+// string unmarshal, so the wait vanished even when a sibling field carried
+// it as a string.
+func bodyResetWait(body []byte) (time.Duration, bool) {
+	if len(body) == 0 {
+		return 0, false
+	}
+	var longest time.Duration
+	found := false
+	note := func(d time.Duration, ok bool) {
+		if ok && d > longest {
+			longest, found = d, true
+		}
+	}
+	note(glmProseResetWait(body))
+	note(quotaResetTimestampWait(body))
+
+	var root map[string]any
+	if err := json.Unmarshal(body, &root); err != nil {
+		return longest, found
+	}
+	scopes := []map[string]any{root}
+	if errObj, ok := root["error"].(map[string]any); ok {
+		scopes = append(scopes, errObj)
+	}
+	for _, scope := range scopes {
+		for _, field := range []string{"retry_after", "retryAfter"} {
+			note(deltaSecondsValue(scope[field]))
+		}
+		for _, field := range []string{"retry_after_ms", "retryAfterMs"} {
+			if n, ok := scope[field].(float64); ok {
+				note(parseMillisValue(strconv.FormatFloat(n, 'f', -1, 64)))
+			}
+		}
+		for _, field := range []string{"resets_at", "resetsAt", "reset_at", "resetAt"} {
+			note(instantValue(scope[field]))
+		}
+	}
+	return longest, found
+}
+
+// glmProseResetRegex matches the reset instant Z.AI prints in the GLM
+// Coding Plan quota refusals (codes 1308/1310 "Your limit will reset at
+// 2026-01-05 07:12:05", 1316-1321 "Resets at ..."). The timestamp is naive
+// and in UTC+8 — the same reading the CodeBuddy date fallback in
+// extractResetDuration already applies, but anchored to the reset wording
+// so an unrelated date elsewhere in the body cannot park the account.
+var glmProseResetRegex = regexp.MustCompile(`(?i)resets?\s+at\s+(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})`)
+
+func glmProseResetWait(body []byte) (time.Duration, bool) {
+	m := glmProseResetRegex.FindSubmatch(body)
+	if len(m) < 3 {
+		return 0, false
+	}
+	cst := time.FixedZone("CST", 8*3600)
+	when, err := time.ParseInLocation("2006-01-02 15:04:05", string(m[1])+" "+string(m[2]), cst)
+	if err != nil {
+		return 0, false
+	}
+	if d := time.Until(when); d > 0 {
+		return d, true
+	}
+	return 0, false
+}
+
+// quotaResetTimestampWait reads the quotaResetTimeStamp ErrorInfo metadata
+// Google/Antigravity attaches beside quotaResetDelay: an RFC3339 instant,
+// where the delay is a duration. The media lane already honours it; the
+// chat cooldown path only read the delay.
+func quotaResetTimestampWait(body []byte) (time.Duration, bool) {
+	var rpcErr struct {
+		Error struct {
+			Details []struct {
+				Metadata map[string]string `json:"metadata"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &rpcErr); err != nil {
+		return 0, false
+	}
+	for _, d := range rpcErr.Error.Details {
+		raw := strings.TrimSpace(d.Metadata["quotaResetTimeStamp"])
+		if raw == "" {
+			continue
+		}
+		if when, err := time.Parse(time.RFC3339, raw); err == nil {
+			if wait := time.Until(when); wait > 0 {
+				return wait, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// deltaSecondsValue reads a JSON retry_after value: a number is
+// delta-seconds, a string goes through the shared string spellings.
+func deltaSecondsValue(v any) (time.Duration, bool) {
+	switch n := v.(type) {
+	case float64:
+		if n <= 0 {
+			return 0, false
+		}
+		return time.Duration(n * float64(time.Second)), true
+	case string:
+		return parseRetryAfterValue(n)
+	}
+	return 0, false
+}
+
+// instantValue reads a JSON resets_at/reset_at value: a number is an epoch
+// instant (seconds, or milliseconds past the 1e12 threshold), a string is
+// an RFC3339/HTTP-date instant or a numeric epoch.
+func instantValue(v any) (time.Duration, bool) {
+	switch n := v.(type) {
+	case float64:
+		return epochWait(n)
+	case string:
+		return parseResetValue(n)
+	}
+	return 0, false
+}
+
+// parseResetValue reads one reset carrier string in every spelling the
+// wild sends: a Go duration ("6m0s"), an RFC3339 or HTTP-date instant, an
+// epoch instant (seconds or milliseconds), or bare delta-seconds. The
+// epoch/delta split is by magnitude: a delta past 1e9 seconds (~31 years)
+// is not a schedule anyone means, and an epoch before 2001 is not a reset
+// still to come.
+func parseResetValue(v string) (time.Duration, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0, false
+	}
+	if d, ok := parseDurationString(v); ok && strings.ContainsAny(v, "hms") {
+		return d, true
+	}
+	if when, err := time.Parse(time.RFC3339, v); err == nil {
+		if d := time.Until(when); d > 0 {
+			return d, true
+		}
+		return 0, false
+	}
+	if when, err := http.ParseTime(v); err == nil {
+		if d := time.Until(when); d > 0 {
+			return d, true
+		}
+		return 0, false
+	}
+	if n, err := strconv.ParseFloat(v, 64); err == nil {
+		return epochWait(n)
+	}
+	return 0, false
+}
+
+// epochWait converts a numeric reset value to a wait: epoch milliseconds
+// at/above 1e12, epoch seconds at/above 1e9, delta-seconds below that. A
+// past instant or a non-positive delta carries no usable wait.
+func epochWait(n float64) (time.Duration, bool) {
+	switch {
+	case n >= 1e12:
+		if d := time.Until(time.UnixMilli(int64(n))); d > 0 {
+			return d, true
+		}
+	case n >= 1e9:
+		if d := time.Until(time.Unix(int64(n), 0)); d > 0 {
+			return d, true
+		}
+	case n > 0:
+		return time.Duration(n * float64(time.Second)), true
+	}
+	return 0, false
+}
+
+func parseMillisValue(v string) (time.Duration, bool) {
+	n, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	return time.Duration(n * float64(time.Millisecond)), true
 }
 
 // retryInfoDelay reads the google.rpc.RetryInfo detail a rate-limited Gemini

@@ -362,6 +362,55 @@ func IsAntigravityModelBlocked(connectionID, model string) bool {
 	return false
 }
 
+// AntigravityModelBlockedUntil returns why and until when the quota/roster
+// cache parks this connection+model, so selection can log the skip with a
+// recovery time. Roster vetoes lift at fetch+TTL (fail-open); quota vetoes
+// lift at the entry reset.
+func AntigravityModelBlockedUntil(connectionID, model string) (string, time.Time, bool) {
+	if connectionID == "" || model == "" {
+		return "", time.Time{}, false
+	}
+	if !IsAntigravityModelServed(connectionID, model) {
+		agRosterMu.RLock()
+		fetchedAt := agRosterAt[connectionID]
+		agRosterMu.RUnlock()
+		return "antigravity roster cache (model not in served roster)", fetchedAt.Add(agRosterTTL), true
+	}
+	agQuotaMu.RLock()
+	defer agQuotaMu.RUnlock()
+	now := time.Now().UTC()
+	for _, m := range antigravityQuotaCheckModels(model) {
+		if q, exists := agQuotaCache[connectionID][m]; exists && quotaEntryExhausted(q, now) {
+			return "antigravity quota cache exhausted", q.ResetAt, true
+		}
+	}
+	return "", time.Time{}, false
+}
+
+// antigravityQuotaCheckModels expands a model to the cache keys that can
+// park it: itself, its canonical synonym, and family quota buckets.
+func antigravityQuotaCheckModels(model string) []string {
+	models := []string{model}
+	if canonical, exists := translator.AntigravityModelSynonyms[model]; exists && canonical != model {
+		models = append(models, canonical)
+	}
+	switch {
+	case strings.Contains(model, "argon"):
+		// Family buckets park every Argon tier; the high/medium model keys
+		// only park the bare ID, so an exhausted high tier does not block
+		// explicit medium/low requests (upstream parity).
+		models = append(models, "argon_weekly", "argon_session")
+		if model == "gemini-4-argon" {
+			models = append(models, "gemini-4-argon-high", "gemini-4-argon-medium")
+		}
+	case strings.HasPrefix(model, "gemini-"):
+		models = append(models, "gemini_weekly", "gemini_session")
+	case strings.HasPrefix(model, "claude-"), strings.HasPrefix(model, "gpt-"):
+		models = append(models, "claude_gpt_weekly", "claude_gpt_session")
+	}
+	return models
+}
+
 // quotaEntryExhausted reports whether a cached quota entry means "do not route
 // here until reset".
 func quotaEntryExhausted(q AntigravityModelQuota, now time.Time) bool {

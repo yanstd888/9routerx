@@ -126,6 +126,31 @@ func IsCodexConnectionExhausted(connectionID string) bool {
 		(q.HasWeekly && q.Weekly.codexQuotaExhausted(now))
 }
 
+// CodexConnectionExhaustedUntil returns when the earliest exhausted codex
+// window resets, so a skip can be logged with its recovery time.
+func CodexConnectionExhaustedUntil(connectionID string) (time.Time, bool) {
+	if connectionID == "" {
+		return time.Time{}, false
+	}
+	codexQuotaMu.RLock()
+	q, ok := codexQuotaCache[connectionID]
+	codexQuotaMu.RUnlock()
+	if !ok {
+		return time.Time{}, false
+	}
+	now := time.Now().UTC()
+	var until time.Time
+	for _, w := range []struct {
+		has    bool
+		window CodexQuotaWindow
+	}{{q.HasSession, q.Session}, {q.HasWeekly, q.Weekly}} {
+		if w.has && w.window.codexQuotaExhausted(now) && (until.IsZero() || w.window.ResetAt.Before(until)) {
+			until = w.window.ResetAt
+		}
+	}
+	return until, !until.IsZero()
+}
+
 // BlockCodexConnectionUntil caches an exhausted reading for a connection
 // without contacting wham/usage. Used when the upstream 429 body already
 // carries the authoritative reset time.
