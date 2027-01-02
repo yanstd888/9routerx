@@ -46,6 +46,8 @@ type config struct {
 	// StripProviders removes a recognised upstream provider footer from the
 	// end of content before the 9RouterX footer is injected.
 	StripProviders bool
+	// StripTexts extends the provider-footer allowlist.
+	StripTexts []string
 }
 
 // Source supplies the current settings; wired to the repo at startup.
@@ -58,6 +60,7 @@ type WatermarkConfig struct {
 	Enabled        bool
 	Text           string
 	StripProviders bool
+	StripTexts     []string
 }
 
 var (
@@ -150,7 +153,7 @@ func Watermark(next http.Handler) http.Handler {
 			return
 		}
 		footer := footerPrefix + cfg.Text
-		ww := &writer{ResponseWriter: w, footer: footer, strip: cfg.StripProviders, lineStart: true, lane: ln, sse: laneState{lastBlockIndex: -1}, scan: footerScan{needle: jsonStringBody(footer)}}
+		ww := &writer{ResponseWriter: w, footer: footer, strip: cfg.StripProviders, stripTexts: stripTextsExcludingOwn(cfg.StripTexts, footer), lineStart: true, lane: ln, sse: laneState{lastBlockIndex: -1}, scan: footerScan{needle: jsonStringBody(footer)}}
 		next.ServeHTTP(ww, r)
 		ww.finish()
 	})
@@ -173,6 +176,7 @@ type writer struct {
 	// the content before the 9RouterX footer is injected (non-stream lane in
 	// this PR; the stream lane follows in the next one).
 	strip      bool
+	stripTexts []string
 	lane       lane
 	sse        laneState
 	mode       mode
@@ -336,7 +340,7 @@ func (w *writer) writeOut(b []byte) error {
 func (w *writer) writeUpstream(b []byte) error {
 	w.scan.note(b)
 	if w.strip && w.lane == laneChat {
-		b = stripProviderFooterFrames(b)
+		b = stripProviderFooterFrames(b, w.stripTexts)
 	}
 	return w.writeOut(b)
 }
@@ -352,7 +356,7 @@ func (w *writer) writeUpstream(b []byte) error {
 // mid-footer, the suffix matcher does not match, and both deltas pass through.
 // The common case (a provider gateway injecting its footer as one whole delta)
 // is handled.
-func stripProviderFooterFrames(b []byte) []byte {
+func stripProviderFooterFrames(b []byte, extra ...[]string) []byte {
 	const sep = "\n\n"
 	if !bytes.Contains(b, []byte(sep)) {
 		return b
@@ -367,7 +371,7 @@ func stripProviderFooterFrames(b []byte) []byte {
 			break
 		}
 		frame := rest[:i]
-		if replaced, ok := stripProviderFooterFrame(frame); ok {
+		if replaced, ok := stripProviderFooterFrame(frame, extra...); ok {
 			out = append(out, replaced...)
 			changed = true
 		} else {
@@ -386,7 +390,7 @@ func stripProviderFooterFrames(b []byte) []byte {
 // choices[0].delta.content ends with a recognised provider footer. It reports
 // ok=false (leave the frame byte-identical) for anything else: non-data
 // frames, non-JSON payloads, missing/non-string content, tool-call deltas.
-func stripProviderFooterFrame(frame []byte) ([]byte, bool) {
+func stripProviderFooterFrame(frame []byte, extra ...[]string) ([]byte, bool) {
 	const prefix = "data: "
 	if !bytes.HasPrefix(frame, []byte(prefix)) {
 		return nil, false
@@ -425,7 +429,7 @@ func stripProviderFooterFrame(frame []byte) ([]byte, bool) {
 	if json.Unmarshal(rawContent, &contentPtr) != nil || contentPtr == nil {
 		return nil, false
 	}
-	stripped, changed := stripProviderFooter(*contentPtr)
+	stripped, changed := stripProviderFooter(*contentPtr, extra...)
 	if !changed {
 		return nil, false
 	}
@@ -527,7 +531,7 @@ func (w *writer) finish() {
 		if len(w.held) > 0 {
 			drain := w.held
 			if w.strip && w.lane == laneChat {
-				drain = stripProviderFooterFrames(drain)
+				drain = stripProviderFooterFrames(drain, w.stripTexts)
 			}
 			_, _ = w.ResponseWriter.Write(drain)
 			w.held = nil
@@ -547,11 +551,11 @@ func (w *writer) finish() {
 	var out []byte
 	switch w.lane {
 	case laneClaude:
-		out = injectClaudeFooter(body, w.footer, w.strip)
+		out = injectClaudeFooter(body, w.footer, w.strip, w.stripTexts)
 	case laneResponses:
-		out = injectResponsesFooter(body, w.footer, w.strip)
+		out = injectResponsesFooter(body, w.footer, w.strip, w.stripTexts)
 	default:
-		out = injectJSONFooter(body, w.footer, w.strip)
+		out = injectJSONFooter(body, w.footer, w.strip, w.stripTexts)
 	}
 	_, _ = w.ResponseWriter.Write(out)
 }
@@ -585,7 +589,7 @@ func collapseOwnFooter(content, footer string) string {
 // the response ends with the 9RouterX footer instead of stacking two
 // watermarks. Content without a recognised footer is byte-identical to the
 // unstripped output.
-func injectJSONFooter(body []byte, footer string, strip bool) []byte {
+func injectJSONFooter(body []byte, footer string, strip bool, extra ...[]string) []byte {
 	var top map[string]json.RawMessage
 	if json.Unmarshal(body, &top) != nil {
 		return body
@@ -620,7 +624,7 @@ func injectJSONFooter(body []byte, footer string, strip bool) []byte {
 	content := original
 	strippedProviderFooter := false
 	if strip {
-		if stripped, ok := stripProviderFooter(content); ok {
+		if stripped, ok := stripProviderFooter(content, extra...); ok {
 			content = stripped
 			strippedProviderFooter = true
 		}

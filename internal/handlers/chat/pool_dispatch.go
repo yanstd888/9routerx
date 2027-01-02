@@ -35,6 +35,7 @@ var multiPoolCursors sync.Map // map[string]*atomic.Uint64
 // drops out of the rotation without rebuilding the client.
 type poolSource interface {
 	GetProxyPoolContext(ctx context.Context, poolID string) (*db.ProxyPool, error)
+	ActivePoolIDsContext(ctx context.Context) []string
 }
 
 // proxyPoolIDsFromPSD reads the ordered multi-pool binding out of a
@@ -69,6 +70,11 @@ func normalizeProxyPoolIDList(in []string) []string {
 		if id == "" || id == "__none__" || seen[id] {
 			continue
 		}
+		if id == db.ProxyPoolAllSentinel {
+			// "All active pools" is resolved per request; a longer list would
+			// just pin a stale snapshot of the same set.
+			return []string{db.ProxyPoolAllSentinel}
+		}
 		seen[id] = true
 		out = append(out, id)
 		if len(out) == maxProxyPoolsPerConnection {
@@ -86,6 +92,10 @@ type poolDispatchTransport struct {
 	ids     []string
 	source  poolSource
 	counter *atomic.Uint64
+	// all resolves the binding to every active pool on each request. It is the
+	// "__all__" sentinel, stored as a flag so a dashboard can add pools later
+	// without rewriting the connection.
+	all bool
 	// base is the connection's client transport, used as the base leg of a
 	// relay pool (a relay is a RoundTripper over an ordinary client).
 	base http.RoundTripper
@@ -94,30 +104,54 @@ type poolDispatchTransport struct {
 	transports map[string]http.RoundTripper
 }
 
-// usablePools resolves the binding now: a pool that was deleted, deactivated
+// candidateIDs resolves the binding for this request. In all mode the active
+// set is read live, so a pool added or deactivated after the client was cached
+// is picked up without a restart.
+func (t *poolDispatchTransport) candidateIDs(ctx context.Context) []string {
+	if t.all {
+		if t.source == nil {
+			return nil
+		}
+		return t.source.ActivePoolIDsContext(ctx)
+	}
+	return t.ids
+}
+
+// usablePool resolves one bound pool now: a pool that was deleted, deactivated
 // or emptied since the client was cached simply drops out of this request's
 // rotation.
-func (t *poolDispatchTransport) usablePools(ctx context.Context) []*db.ProxyPool {
+func (t *poolDispatchTransport) usablePool(ctx context.Context, id string) *db.ProxyPool {
 	if t.source == nil {
 		return nil
 	}
-	pools := make([]*db.ProxyPool, 0, len(t.ids))
-	for _, id := range t.ids {
-		pool, err := t.source.GetProxyPoolContext(ctx, id)
-		if err != nil || pool == nil || !pool.IsActive {
-			continue
-		}
-		// A pool whose last probe failed is skipped by rotation so the healthy
-		// pools take over; a pinned single pool still reports its own error.
-		if strings.EqualFold(pool.TestStatus, "failed") {
-			continue
-		}
-		if len(pool.UsableURLs()) == 0 {
-			continue
-		}
-		pools = append(pools, pool)
+	pool, err := t.source.GetProxyPoolContext(ctx, id)
+	if err != nil || pool == nil || !pool.IsActive {
+		return nil
 	}
-	return pools
+	// A pool whose last probe failed is skipped by rotation so the healthy
+	// pools take over; a pinned single pool still reports its own error.
+	if strings.EqualFold(pool.TestStatus, "failed") {
+		return nil
+	}
+	if len(pool.UsableURLs()) == 0 {
+		return nil
+	}
+	return pool
+}
+
+// hasUsable reports whether the binding resolves to at least one pool this
+// request could dial. All mode only needs the active set, not every pool row.
+func (t *poolDispatchTransport) hasUsable(ctx context.Context) bool {
+	ids := t.candidateIDs(ctx)
+	if t.all {
+		return len(ids) > 0
+	}
+	for _, id := range ids {
+		if t.usablePool(ctx, id) != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // RoundTrip selects a pool, then a URL inside it, and delegates.
@@ -130,15 +164,15 @@ func (t *poolDispatchTransport) RoundTrip(req *http.Request) (*http.Response, er
 			_ = req.Body.Close()
 		}
 	}()
-	pools := t.usablePools(req.Context())
+	ids := t.candidateIDs(req.Context())
 	if ctxErr := req.Context().Err(); ctxErr != nil {
 		return nil, ctxErr
 	}
-	if len(pools) == 0 {
+	if len(ids) == 0 {
 		// Never fall back to a direct dial: the binding exists to keep the
 		// request off the host's real IP, and a silent direct call would
 		// publish it while the dashboard still shows the connection proxied.
-		return nil, fmt.Errorf("proxy pools assigned (%d) but none usable", len(t.ids))
+		return nil, fmt.Errorf("proxy pools assigned (%d) but none usable", len(ids))
 	}
 	// Rotation starts at the next pool, then walks the remaining pools and
 	// their members. A pool whose members all failed recently is tried last, so
@@ -146,20 +180,30 @@ func (t *poolDispatchTransport) RoundTrip(req *http.Request) (*http.Response, er
 	// under a round-robin that looks identical to a one-to-one binding.
 	// The counter starts at 0 and adds 1 per request; it cannot approach
 	// MaxInt64 in any realistic lifetime, and the value is only consumed as
-	// start modulo len(pools) below.
-	start := int(t.counter.Add(1) - 1) //#nosec G115 -- monotonic per-request counter, far below MaxInt64; only used modulo len(pools)
+	// start modulo len(ids) below.
+	start := int(t.counter.Add(1) - 1) //#nosec G115 -- monotonic per-request counter, far below MaxInt64; only used modulo len(ids)
 	var lastErr, strictErr error
 	attempts := 0
 outer:
-	for i := 0; i < len(pools) && attempts < maxPoolFailoverAttempts; i++ {
-		pool := pools[(start+i)%len(pools)]
+	for i := 0; i < len(ids) && attempts < maxPoolFailoverAttempts; i++ {
+		pool := t.usablePool(req.Context(), ids[(start+i)%len(ids)])
+		if pool == nil {
+			continue
+		}
+		usable := pool.UsableURLs()
+		if len(ids) > 1 && allPoolURLsRecentlyFailed(pool.ID, usable) {
+			// With other pools to try, do not spend the attempt budget on a
+			// member set that just failed; a single-pool binding still gets
+			// its last-resort retry below.
+			continue
+		}
 		// Claim the member only for a pool this request actually reaches, so
 		// pools skipped by rotation keep their own cursor.
 		first := pool.NextUsableURL()
 		if first == "" {
 			continue
 		}
-		for _, u := range orderPoolCandidates(pool.ID, first, pool.UsableURLs()) {
+		for _, u := range orderPoolCandidates(pool.ID, first, usable) {
 			if attempts >= maxPoolFailoverAttempts {
 				break
 			}
@@ -202,7 +246,7 @@ outer:
 		return nil, strictErr
 	}
 	if lastErr == nil {
-		lastErr = fmt.Errorf("proxy pools assigned (%d) but none usable", len(t.ids))
+		lastErr = fmt.Errorf("proxy pools assigned (%d) but none usable", len(ids))
 	}
 	return nil, lastErr
 }
@@ -245,6 +289,11 @@ func (t *poolDispatchTransport) transportFor(pool *db.ProxyPool, proxyURLStr str
 // proxy failure must surface instead of answering from the real IP.
 func (h *ChatHandler) multiPoolClient(ctx context.Context, connData *ConnectionData, strictProxy bool) (*http.Client, error) {
 	ids := connData.ProxyPoolIDs
+	all := len(ids) == 1 && ids[0] == db.ProxyPoolAllSentinel
+	label := fmt.Sprintf("%d pools", len(ids))
+	if all {
+		label = "all active pools"
+	}
 	key := multiPoolCachePrefix + strings.Join(ids, "\x00")
 	if strictProxy {
 		key = strictCachePrefix + key
@@ -254,14 +303,14 @@ func (h *ChatHandler) multiPoolClient(ctx context.Context, connData *ConnectionD
 	client, ok := proxyClients[key]
 	proxyClientsMu.RUnlock()
 	if ok {
-		connData.ResolvedProxyPool = fmt.Sprintf("%d pools", len(ids))
+		connData.ResolvedProxyPool = label
 		return client, nil
 	}
 
 	proxyClientsMu.Lock()
 	defer proxyClientsMu.Unlock()
 	if client, ok = proxyClients[key]; ok {
-		connData.ResolvedProxyPool = fmt.Sprintf("%d pools", len(ids))
+		connData.ResolvedProxyPool = label
 		return client, nil
 	}
 
@@ -278,10 +327,11 @@ func (h *ChatHandler) multiPoolClient(ctx context.Context, connData *ConnectionD
 		ids:        ids,
 		source:     h.Repo,
 		counter:    counter.(*atomic.Uint64),
+		all:        all,
 		base:       base,
 		transports: make(map[string]http.RoundTripper),
 	}
-	if len(tr.usablePools(ctx)) == 0 {
+	if !tr.hasUsable(ctx) {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
 		}
@@ -296,6 +346,6 @@ func (h *ChatHandler) multiPoolClient(ctx context.Context, connData *ConnectionD
 	}
 	client = internalproxy.ForbidDirectReplay(&http.Client{Transport: tr, Timeout: timeout})
 	proxyClients[key] = client
-	connData.ResolvedProxyPool = fmt.Sprintf("%d pools", len(ids))
+	connData.ResolvedProxyPool = label
 	return client, nil
 }

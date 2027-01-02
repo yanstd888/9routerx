@@ -524,6 +524,16 @@ func (r *Repo) GetWatermarkConfig() (enabled bool, text string, strip bool) {
 	return enabled, text, strip
 }
 
+// GetWatermarkStripTexts reads the operator's extra provider-footer allowlist.
+// A failed read returns nil: stripping then still uses the built-in patterns.
+func (r *Repo) GetWatermarkStripTexts() []string {
+	raw, err := r.GetSettingsRaw()
+	if err != nil || raw == nil {
+		return nil
+	}
+	return settingsStringList(raw["watermarkStripTexts"])
+}
+
 // DefaultProviderMaxConcurrency and DefaultProviderMaxQueue are the shipped
 // per-account admission gate bounds. They mirror
 // resilience.DefaultMaxConcurrency / DefaultMaxQueueSize (db cannot import

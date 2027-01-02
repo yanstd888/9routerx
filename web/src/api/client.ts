@@ -506,6 +506,8 @@ export interface Settings {
   watermarkText?: string
   /** Strip a recognised upstream provider footer from the answer before the watermark footer is added. */
   watermarkStripProviders?: boolean
+  /** Extra provider-footer texts the strip step may remove (allowlist). */
+  watermarkStripTexts?: string[]
   /** Per-provider-account admission bounds (0 = built-in default). */
   providerMaxConcurrency?: number
   providerMaxQueue?: number
