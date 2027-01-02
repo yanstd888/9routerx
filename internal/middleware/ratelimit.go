@@ -1126,9 +1126,9 @@ func queueRetryAfter(limits Limits) int {
 // stop.
 //
 // The spend read is skipped entirely for a key with no budget armed, so an
-// install that has not configured one pays nothing per request. A failed read
-// fails open for the same reason quotaCheck does: a storage blip must not
-// lock a key out of a service it has always been able to call.
+// install that has not configured one pays nothing per request. A failed
+// read fails closed for a hard-cutoff key (same rule as the combo
+// budget gate) and serves with a warning for a soft ceiling.
 //
 // A key that is over its alert threshold but under a soft ceiling is served
 // with a warning header rather than refused, so a client can see the budget
@@ -1146,7 +1146,21 @@ func budgetCheck(w http.ResponseWriter, r *http.Request, apiKey *models.APIKey, 
 	}
 	now := time.Now()
 	limits.Budget.WindowResetAt = providerWindowReset(r, reader.budgetConnections(), now)
-	d := budget.Check(r.Context(), reader.budgetReader(), secret, limits.Budget, now)
+	d, budgetErr := budget.CheckErr(r.Context(), reader.budgetReader(), secret, limits.Budget, now)
+	if budgetErr != nil {
+		// A hard-cutoff ceiling whose ledger cannot be read must
+		// fail closed, consistent with the combo budget gate. Unknown
+		// spend is not zero spend; letting the request through burns
+		// quota the cap exists to protect. A soft (alert-only) ceiling
+		// still serves: the operator asked to be told, not cut off.
+		if limits.Budget.HardCutoff {
+			log.Error("rate limit", "budget spend read failed; refusing hard-cutoff key", "key", apiKey.ID, "error", budgetErr)
+			observ.IncRateLimitReject("budget_unavailable", apiKey.ID)
+			handlerutil.WriteJSONError(w, http.StatusServiceUnavailable, "budget unavailable, try again")
+			return nil, true
+		}
+		log.Warn("rate limit", "budget spend read failed; soft ceiling serves", "key", apiKey.ID, "error", budgetErr)
+	}
 	// F-16: Check reads the spend already in the ledger, so parallel requests
 	// all see the same number. Reserve folds the in-flight holds into the
 	// decision atomically and holds one unit per armed axis on admission; the

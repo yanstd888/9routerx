@@ -187,10 +187,10 @@ func TestBudgetUnarmedKeyCostsNoRead(t *testing.T) {
 	}
 }
 
-// TestBudgetReadFailureFailsOpen proves a storage blip does not lock a key out
-// of a service it has always been able to call. The ceiling is a spend cap,
-// not an access grant.
-func TestBudgetReadFailureFailsOpen(t *testing.T) {
+// TestBudgetReadFailureHardCutoffFailsClosed proves a hard-cutoff key whose
+// ledger cannot be read is refused 503, consistent with the combo budget
+// gate: unknown spend must not silently become unlimited spend.
+func TestBudgetReadFailureHardCutoffFailsClosed(t *testing.T) {
 	rl := NewRateLimiter(time.Minute)
 	rl.SetBudgetReader(&stubBudget{err: errors.New("db down")})
 	handler := RequireRateLimit(rl, nil, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -199,8 +199,24 @@ func TestBudgetReadFailureFailsOpen(t *testing.T) {
 	key := budgetKey(1_000_000, 0, budget.PeriodMonthly, 0, true)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, budgetRequest(key))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503 (fail closed)", rec.Code)
+	}
+}
+
+// TestBudgetReadFailureSoftCeilingServes proves an alert-only ceiling still
+// serves when the ledger read fails: the operator asked to be told, not cut.
+func TestBudgetReadFailureSoftCeilingServes(t *testing.T) {
+	rl := NewRateLimiter(time.Minute)
+	rl.SetBudgetReader(&stubBudget{err: errors.New("db down")})
+	handler := RequireRateLimit(rl, nil, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	key := budgetKey(1_000_000, 0, budget.PeriodMonthly, 0, false)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, budgetRequest(key))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200 (fail open)", rec.Code)
+		t.Fatalf("status = %d, want 200 (soft ceiling serves)", rec.Code)
 	}
 }
 
