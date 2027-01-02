@@ -108,3 +108,39 @@ func TestDisplayMaskRedactsLegacyStoredMask(t *testing.T) {
 		t.Errorf("DisplayMask(raw display) = %q, want re-masked", got)
 	}
 }
+
+// A hash-only row stores only the bullet display; historical usage rows
+// recorded under the reduced MaskAPIKey spelling must still count. The
+// bullet count encodes the plaintext length, so for a 13–23 rune key the
+// reduced mask is reconstructed exactly from the display.
+func TestHashOnlyRowMatchesReducedMaskHistory(t *testing.T) {
+	repo := openEphemeralSchemaDB(t)
+
+	plaintext := "sk-ledger-prune" // 15 runes, reduced mask sk-l***ne
+	display := "sk-l" + strings.Repeat("•", 7) + "rune"
+	if _, err := repo.db.Exec(
+		`INSERT INTO apiKeys (id, key, keyDisplay, name, machineId, isActive, createdAt)
+		 VALUES ('kh', ?, ?, 'h', 'm', 1, '2026-07-18T00:00:00Z')`,
+		hashedKeyPrefix+"verifier", display); err != nil {
+		t.Fatalf("insert hash-only key: %v", err)
+	}
+	if _, err := repo.db.Exec(
+		`INSERT INTO usageHistory (timestamp, provider, model, apiKey, clientKey, endpoint, promptTokens, completionTokens, cost, status, tokens)
+		 VALUES ('2026-07-18T00:00:00Z', 'openai', 'gpt-4o', 'sk-provider', ?, '/v1/chat/completions', 200, 0, 0.01, 'success', 200)`,
+		handlerutil.MaskAPIKey(plaintext)); err != nil {
+		t.Fatalf("insert usage: %v", err)
+	}
+
+	used, err := repo.GetApiKeyTokenUsageByID(t.Context(), "kh")
+	if err != nil || used != 200 {
+		t.Errorf("quota = %d, %v; want 200 from reduced-mask history", used, err)
+	}
+	keys, err := repo.GetApiKeys()
+	if err != nil {
+		t.Fatalf("GetApiKeys: %v", err)
+	}
+	batched, err := repo.GetApiKeyTokenUsageForKeys(t.Context(), keys)
+	if err != nil || batched["kh"] != 200 {
+		t.Errorf("batched = %v, %v; want kh=200", batched, err)
+	}
+}

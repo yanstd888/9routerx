@@ -242,6 +242,10 @@ func (r *Repo) GetApiKeyTokenUsageForKeys(ctx context.Context, keys []*models.AP
 			raw = k.Key
 			masked = handlerutil.MaskAPIKey(k.Key)
 			legacy = handlerutil.LegacyMaskAPIKey(k.Key)
+		} else if derived := derivedMaskFromDisplay(display); derived != "" {
+			// Hash-only row: the reduced mask its historical rows carry,
+			// reconstructed from the bullet display (see apikeys.go).
+			masked = derived
 		}
 		cteRows = append(cteRows, "(?,?,?,?,?,?,?)")
 		args = append(args, k.ID, kid, display, masked, legacy, raw, marks[k.ID])
@@ -351,6 +355,7 @@ func (r *Repo) tokenUsageSince(ctx context.Context, keyID string, sp ledgerSpell
 		carryover = `WHERE keyId = ?`
 		carryoverArg = keyID
 	}
+	//#nosec G202 -- history/carryover are fixed fragments with "?" placeholders; every spelling is a bound arg
 	query := `SELECT (SELECT ` + history + `)
 	   + COALESCE((SELECT tokens FROM usageLedgerCarryover
 	                ` + carryover + `), 0)`

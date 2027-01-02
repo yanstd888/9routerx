@@ -390,6 +390,29 @@ func dedupeSpellings(in []string) []string {
 	return out
 }
 
+// derivedMaskFromDisplay reconstructs the reduced MaskAPIKey spelling a
+// hash-only row's historical usage rows carry, from its bullet display
+// alone. The bullet count encodes the plaintext length, and for a 13–23
+// rune key MaskAPIKey is exactly head4 + "***" + tail2, both of which the
+// display reveals — so the derivation is exact, not a guess. Longer keys
+// mask to the 8+4 form whose head the display does not reveal; those rows
+// match through the stored display spelling itself when it predates the
+// bullet format, and are otherwise part of the ambiguous-history residual.
+func derivedMaskFromDisplay(display string) string {
+	head, rest, ok := strings.Cut(display, "•")
+	if !ok {
+		return ""
+	}
+	tail := strings.TrimLeft(rest, "•")
+	// rest excludes the bullet Cut consumed, hence the +1.
+	bullets := 1 + handlerutil.RuneCount(rest) - handlerutil.RuneCount(tail)
+	total := handlerutil.RuneCount(head) + bullets + handlerutil.RuneCount(tail)
+	if handlerutil.RuneCount(head) != 4 || handlerutil.RuneCount(tail) != 4 || total < 13 || total >= 24 {
+		return ""
+	}
+	return head + "***" + handlerutil.RuneSuffix(tail, 2)
+}
+
 // ledgerSpellingsFor resolves a key row's spellings: the kid identity new
 // rows are written with, the stored display mask, the current mask, the
 // pre-#888 legacy mask historical rows carry, and (apiKey column only)
@@ -403,9 +426,10 @@ func ledgerSpellingsFor(k *models.APIKey) ledgerSpellings {
 		display = *k.KeyDisplay
 	}
 	if IsHashedKeyRow(k) || k.Key == "" {
+		derived := derivedMaskFromDisplay(display)
 		return ledgerSpellings{
-			client: dedupeSpellings([]string{LedgerKeyID(k), display}),
-			api:    dedupeSpellings([]string{display}),
+			client: dedupeSpellings([]string{LedgerKeyID(k), display, derived}),
+			api:    dedupeSpellings([]string{display, derived}),
 		}
 	}
 	masked := handlerutil.MaskAPIKey(k.Key)
