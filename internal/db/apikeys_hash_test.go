@@ -4,6 +4,8 @@ package db
 import (
 	"strings"
 	"testing"
+
+	"github.com/yanstd888/9routerx/internal/keikey"
 )
 
 func TestFindApiKeyByLookup(t *testing.T) {
@@ -249,6 +251,54 @@ func TestHashLegacyApiKeys(t *testing.T) {
 		t.Fatalf("row not hash-only: %+v", row)
 	}
 	// Idempotent: a second pass converts nothing.
+	if n, err := repo.HashLegacyApiKeys(t.Context()); err != nil || n != 0 {
+		t.Fatalf("second HashLegacyApiKeys = %d, %v; want 0, nil", n, err)
+	}
+}
+
+// TestHashLegacyApiKeysMixedRow: a row carrying BOTH a plaintext key and a
+// non-empty (stale) keyHash must still be converted — selecting only
+// keyHash-empty rows left the plaintext in the DB after the vault was
+// enabled. The plaintext is authoritative: verifier and lookup are
+// recomputed from it, and the stored display mask (ledger identity) is kept.
+func TestHashLegacyApiKeysMixedRow(t *testing.T) {
+	repo, cleanup := setupDashboardTestDB(t)
+	defer cleanup()
+
+	const secret = "sk-mixed-plaintext-key-0001"
+	const display = "sk-mixed***0001"
+	if err := repo.CreateApiKey("k1", secret, "one", "m1"); err != nil {
+		t.Fatalf("CreateApiKey: %v", err)
+	}
+	if _, err := repo.db.Exec(
+		`UPDATE apiKeys SET keyHash = 'stale-verifier', lookupHash = 'stale-lookup', keyDisplay = ? WHERE id = 'k1'`,
+		display); err != nil {
+		t.Fatalf("seed mixed row: %v", err)
+	}
+
+	n, err := repo.HashLegacyApiKeys(t.Context())
+	if err != nil || n != 1 {
+		t.Fatalf("HashLegacyApiKeys = %d, %v; want 1, nil (mixed row converted)", n, err)
+	}
+	if plain, _ := repo.GetApiKeyByKey(secret); plain != nil {
+		t.Fatal("plaintext still readable after HashLegacyApiKeys on mixed row")
+	}
+	row, err := repo.GetApiKeyByID("k1")
+	if err != nil || row == nil {
+		t.Fatalf("GetApiKeyByID: %v", err)
+	}
+	if !IsHashedKeyRow(row) {
+		t.Fatalf("mixed row not hash-only after migration: %q", row.Key)
+	}
+	if row.KeyHash == nil || *row.KeyHash == "stale-verifier" || !keikey.Verify(secret, *row.KeyHash) {
+		t.Fatalf("verifier not recomputed from plaintext: %v", row.KeyHash)
+	}
+	if row.LookupHash == nil || *row.LookupHash != keikey.LookupHash(secret) {
+		t.Fatalf("lookup not recomputed from plaintext: %v", row.LookupHash)
+	}
+	if row.KeyDisplay == nil || *row.KeyDisplay != display {
+		t.Fatalf("keyDisplay = %v, want preserved %q", row.KeyDisplay, display)
+	}
 	if n, err := repo.HashLegacyApiKeys(t.Context()); err != nil || n != 0 {
 		t.Fatalf("second HashLegacyApiKeys = %d, %v; want 0, nil", n, err)
 	}
