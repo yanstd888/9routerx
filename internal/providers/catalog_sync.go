@@ -21,7 +21,18 @@ import (
 const (
 	ModelsDevCatalogURL = "https://models.dev/api.json"
 	CatalogSyncInterval = 24 * time.Hour
+	// CatalogSyncEnv is the opt-in for the background models.dev sync.
+	// The 24h download used to run unconditionally; a gateway that only
+	// serves its operator's lanes should not phone a third-party catalog
+	// by default. The on-disk catalog still loads, and the manual
+	// POST /api/models/catalog-sync trigger stays an operator action.
+	CatalogSyncEnv = "ROUTERX_CATALOG_SYNC"
 )
+
+// CatalogSyncOptedIn reports the operator's explicit background-sync opt-in.
+func CatalogSyncOptedIn() bool {
+	return os.Getenv(CatalogSyncEnv) == "1"
+}
 
 // SyncedModelModalities holds extracted capabilities from models.dev for a single model ID.
 type SyncedModelModalities struct {
@@ -429,9 +440,14 @@ func SyncModelCatalog(ctx context.Context, client *http.Client, filePath string)
 	return nil
 }
 
-// StartBackgroundCatalogSync runs initial sync and 24h timer loop.
+// StartBackgroundCatalogSync loads the on-disk catalog and, only with the
+// ROUTERX_CATALOG_SYNC=1 opt-in, runs the initial sync and 24h timer loop.
 func StartBackgroundCatalogSync(ctx context.Context, client *http.Client, filePath string) {
 	_ = LoadCatalogFromFile(filePath)
+	if !CatalogSyncOptedIn() {
+		log.Info("catalog_sync", "background sync off (set "+CatalogSyncEnv+"=1 to enable); loaded on-disk catalog only")
+		return
+	}
 
 	go func() {
 		// Wait 30s after boot for first sync
