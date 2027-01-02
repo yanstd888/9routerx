@@ -150,25 +150,38 @@ func devinDesktopInput(req *Request, ctx context.Context) (devinDesktopRequestIn
 	return input, ctx, nil
 }
 
+// devinDesktopContentBlock is one content part: text for text-like parts,
+// nested content for tool results.
+type devinDesktopContentBlock struct {
+	Text    string         `json:"text"`
+	Content jsontext.Value `json:"content"`
+}
+
+func (block devinDesktopContentBlock) text() string {
+	if block.Text != "" || len(block.Content) == 0 {
+		return block.Text
+	}
+	return devinDesktopText(block.Content)
+}
+
 func devinDesktopText(raw jsontext.Value) string {
 	var text string
 	if json.Unmarshal(raw, &text) == nil {
 		return text
 	}
-	var blocks []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if json.Unmarshal(raw, &blocks) != nil {
-		return ""
-	}
-	var result strings.Builder
-	for _, block := range blocks {
-		if block.Type == "text" {
-			result.WriteString(block.Text)
+	var blocks []devinDesktopContentBlock
+	if json.Unmarshal(raw, &blocks) == nil {
+		var result strings.Builder
+		for _, block := range blocks {
+			result.WriteString(block.text())
 		}
+		return result.String()
 	}
-	return result.String()
+	var block devinDesktopContentBlock
+	if json.Unmarshal(raw, &block) == nil {
+		return block.text()
+	}
+	return ""
 }
 
 func devinDesktopChoice(raw jsontext.Value) []byte {

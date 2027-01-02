@@ -85,11 +85,11 @@ func ForwardGeminiWeb(w http.ResponseWriter, req *Request) error {
 		return turn.failure(err)
 	}
 	if !turn.answered() {
-		return geminiWebFailure(http.StatusBadGateway,
-			"gemini-web: gemini.google.com ended the stream without an answer")
+		return turn.failure(geminiWebFailure(http.StatusBadGateway,
+			"gemini-web: gemini.google.com ended the stream without an answer"))
 	}
 	if err := turn.verifyIdentity(); err != nil {
-		return err
+		return turn.failure(err)
 	}
 
 	// A tool-calling turn buffers whatever the client asked for: the calls only

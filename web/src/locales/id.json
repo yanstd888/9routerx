@@ -1526,5 +1526,17 @@
   "Appends a footer line to the end of every answer on the API-key lanes — Chat Completions, Claude Messages and Responses, streaming and non-streaming alike. Turns that only call tools or reason carry no answer text and are left untouched.": "Menambahkan baris footer di akhir setiap jawaban pada jalur API key — Chat Completions, Claude Messages, dan Responses, streaming maupun non-streaming. Giliran yang hanya memanggil tool atau reasoning tidak membawa teks jawaban dan dibiarkan apa adanya.",
   "Rendered after a blank line and a --- rule. Clear the text to disable the footer without flipping the switch.": "Ditampilkan setelah baris kosong dan garis ---. Kosongkan teks untuk menonaktifkan footer tanpa mematikan sakelar.",
   "Strip provider footers": "Hapus footer provider",
-  "Removes a recognised upstream provider footer from the end of the answer before this footer is added. Streamed answers strip a footer only when it arrives as one whole delta. Defaults to following the watermark switch.": "Menghapus footer provider yang dikenali di akhir jawaban sebelum footer ini ditambahkan. Pada jawaban streaming, footer hanya terhapus bila tiba sebagai satu delta utuh. Default mengikuti sakelar watermark."
+  "Removes a recognised upstream provider footer from the end of the answer before this footer is added. Streamed answers strip a footer only when it arrives as one whole delta. Defaults to following the watermark switch.": "Menghapus footer provider yang dikenali di akhir jawaban sebelum footer ini ditambahkan. Pada jawaban streaming, footer hanya terhapus bila tiba sebagai satu delta utuh. Default mengikuti sakelar watermark.",
+  "{count} connections": "{count} koneksi",
+  "Apply Proxy ({count} connections)": "Terapkan Proksi ({count} koneksi)",
+  "Add {count} Models": "Tambahkan {count} model",
+  "{count} API Keys Created": "{count} kunci API dibuat",
+  "Showing the most recent {count} entries — raise the limit to page further": "Menampilkan {count} entri terbaru — naikkan batas untuk melihat lebih banyak",
+  "{count} models would join": "{count} model akan ditambahkan",
+  "Hiding {count} patterns for this key.": "Menyembunyikan {count} pola untuk kunci ini.",
+  "{count} keys will be created": "{count} kunci akan dibuat",
+  "{count} problems to fix first": "{count} masalah yang harus diperbaiki terlebih dahulu",
+  "Create {kind} Combo": "Buat Kombo {kind}",
+  "Last {count} days": "{count} hari terakhir",
+  "Last {count} hours": "{count} jam terakhir"
 }

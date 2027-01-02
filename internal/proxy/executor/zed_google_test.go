@@ -2,10 +2,15 @@
 package executor
 
 import (
+	"context"
 	"encoding/json"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/yanstd888/9routerx/internal/handlerutil"
 	"github.com/yanstd888/9routerx/internal/providers"
+	"github.com/yanstd888/9routerx/internal/translator"
 )
 
 func TestZedWireProviderGoogle(t *testing.T) {
@@ -136,5 +141,36 @@ func TestZedAggregateGeminiSSESkipsThoughtParts(t *testing.T) {
 func TestZedAggregateGeminiSSENoEvents(t *testing.T) {
 	if got := zedAggregateGeminiSSE([]byte("data: [DONE]\n\n")); len(got) != 0 {
 		t.Errorf("expected no document, got %s", got)
+	}
+}
+
+// The thought-signature store is namespaced by conversation: two Zed Gemini
+// sessions that mint the same tool_call id must each read back their own
+// signature. Without the session on GeminiStreamState both writes land on the
+// shared bare key, so the session-scoped lookup finds nothing.
+func TestZedGeminiStreamScopesThoughtSignatureBySession(t *testing.T) {
+	translator.ClearGeminiThoughtSignatures()
+	t.Cleanup(translator.ClearGeminiThoughtSignatures)
+
+	const callID = "call_zed_352_scope"
+	streamFor := func(sig string) string {
+		return `data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"read_file","args":{"path":"a.go"},"id":"` + callID + `"},"thoughtSignature":"` + sig + `"}]}}]}` + "\n\n"
+	}
+	run := func(session, sig string) {
+		ctx := handlerutil.WithSessionID(context.Background(), session)
+		req := &Request{Ctx: ctx}
+		if err := zedGeminiStream(httptest.NewRecorder(), req, strings.NewReader(streamFor(sig))); err != nil {
+			t.Fatalf("zedGeminiStream(%s): %v", session, err)
+		}
+	}
+
+	run("zed-session-a", "SIG-A")
+	run("zed-session-b", "SIG-B")
+
+	if got := translator.GetGeminiThoughtSignature(callID, "zed-session-a", "gemini-3.8-flash"); got != "SIG-A" {
+		t.Errorf("session A signature = %q, want SIG-A", got)
+	}
+	if got := translator.GetGeminiThoughtSignature(callID, "zed-session-b", "gemini-3.8-flash"); got != "SIG-B" {
+		t.Errorf("session B signature = %q, want SIG-B", got)
 	}
 }

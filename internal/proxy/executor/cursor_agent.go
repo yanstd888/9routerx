@@ -347,6 +347,19 @@ func cursorBuildAgentRunFrame(msgs []cursorChatMessage, model string, tools []cu
 	}
 
 	rawUser := cursorContentText(current.Content)
+	// A tool-continuation turn ends with the tool result, not a user
+	// message: fold everything after the last user message into the current
+	// turn text so assistant tool calls and tool results are not dropped.
+	if currentIndex >= 0 {
+		for _, m := range chatMessages[currentIndex+1:] {
+			if t := cursorAgentHistoryText(m); t != "" {
+				if rawUser != "" {
+					rawUser += "\n\n"
+				}
+				rawUser += t
+			}
+		}
+	}
 	if rawUser == "" {
 		rawUser = "Continue."
 	}
@@ -654,10 +667,10 @@ func cursorDecodeAgentValueDepth(b []byte, depth int) any {
 		return pbFirstVarint(fields, cursorValueBool) != 0
 	}
 	if f, ok := pbFirst(fields, cursorValueNumber); ok && len(f.Val) == 8 {
-		return binary.LittleEndian.Uint64(f.Val)
+		return math.Float64frombits(binary.LittleEndian.Uint64(f.Val))
 	}
-	if s := pbFirstStr(fields, cursorValueString); s != "" {
-		return s
+	if f, ok := pbFirst(fields, cursorValueString); ok {
+		return f.Str()
 	}
 	if f, ok := pbFirst(fields, cursorValueStruct); ok {
 		out := map[string]any{}
@@ -1096,6 +1109,7 @@ type cursorStreamState struct {
 	content         strings.Builder
 	composerVisible *strings.Builder
 	emittedVisible  int
+	toolCallCount   int
 }
 
 func (s *cursorStreamState) onEvent(ev cursorAgentEvent) {
@@ -1106,7 +1120,7 @@ func (s *cursorStreamState) onEvent(ev cursorAgentEvent) {
 			s.roleEmitted = true
 		}
 		s.emit(map[string]any{"tool_calls": []map[string]any{{
-			"index": 0,
+			"index": s.toolCallCount,
 			"id":    tc.ID,
 			"type":  "function",
 			"function": map[string]any{
@@ -1114,6 +1128,7 @@ func (s *cursorStreamState) onEvent(ev cursorAgentEvent) {
 				"arguments": tc.Args,
 			},
 		}}})
+		s.toolCallCount++
 		s.outputStarted = true
 		return
 	}

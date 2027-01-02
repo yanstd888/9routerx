@@ -864,6 +864,17 @@ func (h *ChatHandler) handleJSONResponse(ctx context.Context, w http.ResponseWri
 // rejects is relayed unchanged rather than dropped: a body in the wrong shape
 // still lets the client report the failure, an empty 200 tells it nothing.
 func (h *ChatHandler) respondAsResponses(ctx context.Context, w http.ResponseWriter, body []byte) error {
+	return h.respondAsResponsesWithUsage(ctx, w, body, true)
+}
+
+// respondAsResponsesKeepingUsage is for lanes that already recorded normalized
+// usage while translating. Reparsing their generated Chat body would subtract
+// reasoning a second time.
+func (h *ChatHandler) respondAsResponsesKeepingUsage(ctx context.Context, w http.ResponseWriter, body []byte) error {
+	return h.respondAsResponsesWithUsage(ctx, w, body, false)
+}
+
+func (h *ChatHandler) respondAsResponsesWithUsage(ctx context.Context, w http.ResponseWriter, body []byte, captureUsage bool) error {
 	// A Responses client that asked for a single JSON can still be handed an
 	// SSE stream when the provider forces one (Codex does). Aggregate it
 	// first rather than answering a client that expects JSON with a stream.
@@ -874,8 +885,10 @@ func (h *ChatHandler) respondAsResponses(ctx context.Context, w http.ResponseWri
 	}
 	converted, err := translator.ChatResponseToResponses(body)
 	if err == nil {
-		if usage := translator.ParseResponseUsage(body); usage != nil {
-			translator.SetUsage(ctx, usage)
+		if captureUsage {
+			if usage := translator.ParseResponseUsage(body); usage != nil {
+				translator.SetUsage(ctx, usage)
+			}
 		}
 		body = converted
 	} else {

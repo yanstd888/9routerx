@@ -77,8 +77,8 @@
   }
 </script>
 
-<section aria-label="Hubungkan FreeMilk" class="my-3 space-y-3 rounded-[14px] border border-border bg-surface-2 p-4 text-sm">
-  <h3 class="font-semibold text-text-main">Hubungkan akun FreeMilk</h3>
+<section aria-label={t('Hubungkan FreeMilk')} class="my-3 space-y-3 rounded-[14px] border border-border bg-surface-2 p-4 text-sm">
+  <h3 class="font-semibold text-text-main">{t("Hubungkan akun FreeMilk")}</h3>
   <div class="flex items-center justify-between gap-3 rounded-[10px] border border-border bg-surface px-3 py-2">
     <div class="min-w-0">
       <p class="font-medium text-text-main">
@@ -95,35 +95,34 @@
   {#if login}
     <form onsubmit={finish} class="space-y-3">
       <p class="text-text-muted">
-        Browser akan gagal membuka halaman pengalihan setelah login Google — itu bagian dari alur.
-        Jika tab belum terbuka, <a class="text-primary underline" href={login.url} target="_blank" rel="noopener noreferrer">buka halaman login</a>.
+        {t("Browser akan gagal membuka halaman pengalihan setelah login Google — itu bagian dari alur. Jika tab belum terbuka,")} <a class="text-primary underline" href={login.url} target="_blank" rel="noopener noreferrer">{t("buka halaman login")}</a>.
       </p>
       <ul class="list-disc space-y-1 pl-5 text-text-muted">
-        <li>Halaman pengalihan yang gagal terbuka atau kosong itu normal; jangan ulangi login karena itu.</li>
-        <li>Salin URL pengalihan dari riwayat browser (cari <code>oauth2callback</code>), atau buka DevTools → Network dan centang Preserve log di tab Google sebelum menyelesaikan login: setelah redirect gagal, buka baris failed <code>ERR_UNKNOWN_URL_SCHEME</code>, lalu Copy link address.</li>
-        <li>Tempel maksimal 10 menit sejak klik login; sesi kedaluwarsa setelah itu.</li>
-        <li>Klik "Selesaikan login" sekali saja.</li>
+        <li>{t("Halaman pengalihan yang gagal terbuka atau kosong itu normal; jangan ulangi login karena itu.")}</li>
+        <li>{t("Salin URL pengalihan dari riwayat browser (cari")} <code>oauth2callback</code>{t("), atau buka DevTools → Network dan centang Preserve log di tab Google sebelum menyelesaikan login: setelah redirect gagal, buka baris failed")} <code>ERR_UNKNOWN_URL_SCHEME</code>{t(", lalu Copy link address.")}</li>
+        <li>{t("Tempel maksimal 10 menit sejak klik login; sesi kedaluwarsa setelah itu.")}</li>
+        <li>{t("Klik \"Selesaikan login\" sekali saja.")}</li>
       </ul>
       <label class="block text-text-main">
-        URL pengalihan
+        {t("URL pengalihan")}
         <input type="url" required bind:value={callback} disabled={busy} autocomplete="off" spellcheck="false"
           class="mt-1 block min-h-11 w-full rounded-[10px] border border-border bg-surface px-3 focus:outline-primary"
-          placeholder="Tempel URL lengkap di sini" />
+          placeholder={t('Tempel URL lengkap di sini')} />
       </label>
       <div class="flex gap-2">
         <button type="submit" disabled={busy || !callback.trim()} class="min-h-11 rounded-[10px] bg-primary px-4 font-semibold text-white hover:bg-primary-hover disabled:opacity-50">
-          {busy ? 'Menghubungkan…' : 'Selesaikan login'}
+          {busy ? t('Menghubungkan…') : t('Selesaikan login')}
         </button>
-        <button type="button" disabled={busy} onclick={clearLogin} class="min-h-11 rounded-[10px] px-4 text-text-main hover:bg-surface-3">Batal</button>
+        <button type="button" disabled={busy} onclick={clearLogin} class="min-h-11 rounded-[10px] px-4 text-text-main hover:bg-surface-3">{t("Batal")}</button>
       </div>
     </form>
   {:else}
     <button type="button" disabled={busy} onclick={start} class="min-h-11 rounded-[10px] bg-primary px-4 font-semibold text-white hover:bg-primary-hover disabled:opacity-50">
-      {busy ? 'Membuka…' : 'Login dengan Google'}
+      {busy ? t('Membuka…') : t('Login dengan Google')}
     </button>
   {/if}
   {#if error}
     <p role="alert" class="text-text-main">{error}</p>
-    <p class="text-xs text-text-muted">Sesi login berlaku 10 menit dan sekali pakai. URL dari percobaan login sebelumnya tidak berlaku untuk sesi baru; mulai login ulang bila galat berulang.</p>
+    <p class="text-xs text-text-muted">{t("Sesi login berlaku 10 menit dan sekali pakai. URL dari percobaan login sebelumnya tidak berlaku untuk sesi baru; mulai login ulang bila galat berulang.")}</p>
   {/if}
 </section>

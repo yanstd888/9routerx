@@ -312,3 +312,38 @@ func TestLiveTimeoutFieldClampsAtMax(t *testing.T) {
 		t.Errorf("a missing timeout = %v, want the fallback", got)
 	}
 }
+
+// TestTranscribeGeminiLive_StalledPeerDoesNotBlockForever: a peer that stops
+// draining the socket must fail the write on the turn timeout instead of
+// blocking the goroutine forever (WriteJSON does not observe ctx, and only read
+// deadlines used to be set).
+func TestTranscribeGeminiLive_StalledPeerDoesNotBlockForever(t *testing.T) {
+	audio := bytes.Repeat([]byte{0x01, 0x02, 0x03, 0x04}, 1<<20) // 4 MiB: far past any socket buffer
+	hold := make(chan struct{})
+	t.Cleanup(func() { close(hold) })
+
+	srv := newLiveSTTServer(t, func(conn *websocket.Conn) {
+		sendFrame(t, conn, map[string]any{"serverContent": map[string]any{"setupComplete": true}})
+		// Never read again: the client's audio writes cannot drain.
+		<-hold
+	})
+	srv.upgrader.CheckOrigin = func(*http.Request) bool { return true }
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := transcribeGeminiLive(context.Background(),
+			"ws://"+strings.TrimPrefix(srv.URL, "http://")+"/v1beta/models",
+			"live-model", "key-1", audio, "audio/wav",
+			map[string]string{"turn_timeout_ms": "300"})
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("expected the stalled write to fail, got a nil error")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the handler still blocked after the turn timeout")
+	}
+}

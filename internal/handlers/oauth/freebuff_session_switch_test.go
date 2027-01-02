@@ -214,3 +214,91 @@ func TestHandleFreebuffSessionSwitch_RejectsOtherProviderConnection(t *testing.T
 		t.Errorf("the Freebuff API was called %d times with another provider's connection", upstreamCalls)
 	}
 }
+
+// A refused credential (401/403) is not "no seat": the switch must stop and ask
+// for re-authentication instead of mutating a session it could not read and
+// then reporting a generic 502 (X-bf0ed45a90 triage 194).
+func TestHandleFreebuffSessionSwitch_RefusedCredentialIsNotNoSeat(t *testing.T) {
+	for _, upstreamStatus := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		t.Run(http.StatusText(upstreamStatus), func(t *testing.T) {
+			database, cleanup := setupTestDB(t)
+			defer cleanup()
+			repo := db.NewRepo(database)
+			seedFreebuffConnection(t, database, "fb-conn-1", `{"authToken":"tok-1"}`)
+
+			var mutations int64
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet {
+					atomic.AddInt64(&mutations, 1)
+					return
+				}
+				w.WriteHeader(upstreamStatus)
+			}))
+			defer server.Close()
+
+			oldURL := freebuffAPIBaseURL
+			freebuffAPIBaseURL = server.URL
+			defer func() { freebuffAPIBaseURL = oldURL }()
+
+			handler := NewOAuthHandler(repo)
+			req := httptest.NewRequest(http.MethodPost, "/api/oauth/freebuff/session/switch",
+				strings.NewReader(`{"connectionId":"fb-conn-1","model":"model-b"}`))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+
+			handler.HandleFreebuffSessionSwitch(rec, req)
+
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf("expected 401 for a refused credential, got %d: %s", rec.Code, rec.Body.String())
+			}
+			if mutations != 0 {
+				t.Errorf("expected no session mutation after a refused credential, got %d", mutations)
+			}
+		})
+	}
+}
+
+// Upstream 404 still means "no seat held", which is the normal precondition for
+// a switch: keep returning a nil session so the switch proceeds.
+func TestHandleFreebuffSessionSwitch_NoSeatOn404StillSwitches(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+	seedFreebuffConnection(t, database, "fb-conn-1", `{"authToken":"tok-1"}`)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method {
+		case http.MethodGet:
+			w.WriteHeader(http.StatusNotFound)
+		case http.MethodPost:
+			_, _ = w.Write([]byte(`{"status":"active","instanceId":"i-new","currentModel":"model-b"}`))
+		default:
+			http.Error(w, "unexpected method", http.StatusMethodNotAllowed)
+		}
+	}))
+	defer server.Close()
+
+	oldURL := freebuffAPIBaseURL
+	freebuffAPIBaseURL = server.URL
+	defer func() { freebuffAPIBaseURL = oldURL }()
+
+	handler := NewOAuthHandler(repo)
+	req := httptest.NewRequest(http.MethodPost, "/api/oauth/freebuff/session/switch",
+		strings.NewReader(`{"connectionId":"fb-conn-1","model":"model-b"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+
+	handler.HandleFreebuffSessionSwitch(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var res map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatalf("unmarshal response failed: %v", err)
+	}
+	if res["switched"] != true {
+		t.Errorf("expected switched=true, got %v", res["switched"])
+	}
+}

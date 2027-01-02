@@ -201,6 +201,46 @@ func TestWorkbuddyFitsInvalidToolNames(t *testing.T) {
 	}
 }
 
+// TestWorkbuddyFitsSchemaAndShape pins that both schema fits run on one
+// parameters object: the schema pass (\0 pattern, tuple items) and the shape
+// pass (type/required/enum/slots) are independent, so a schema fix must not
+// skip the shape fix.
+func TestWorkbuddyFitsSchemaAndShape(t *testing.T) {
+	body := map[string]any{
+		"messages": []any{map[string]any{"role": "user", "content": "hi"}},
+		"tools": []any{map[string]any{
+			"type": "function",
+			"function": map[string]any{
+				"name": "probe",
+				"parameters": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"path": map[string]any{"type": "string", "pattern": `^a\0b$`},
+						"mode": map[string]any{"type": "bogus"},
+					},
+				},
+			},
+		}},
+	}
+	out := sanitizeWorkbuddyBody(body)
+	tools, _ := out["tools"].([]any)
+	if len(tools) != 1 {
+		t.Fatalf("tools = %v, want 1", out["tools"])
+	}
+	tool, _ := tools[0].(map[string]any)
+	fn, _ := tool["function"].(map[string]any)
+	params, _ := fn["parameters"].(map[string]any)
+	props, _ := params["properties"].(map[string]any)
+	path, _ := props["path"].(map[string]any)
+	if got, _ := path["pattern"].(string); got != `^a\u0000b$` {
+		t.Errorf("pattern = %q, want the \\0 schema fix applied", got)
+	}
+	mode, _ := props["mode"].(map[string]any)
+	if typ, has := mode["type"]; has {
+		t.Errorf("mode type = %v, want it dropped by the shape fix", typ)
+	}
+}
+
 // TestWorkbuddySanitizeToolChoiceNoneDropsTools pins the "tool_choice: none"
 // arm: tools are dropped entirely so the gateway does not see a dangling
 // tool declaration.

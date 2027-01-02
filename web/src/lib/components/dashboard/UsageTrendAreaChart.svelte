@@ -1,5 +1,6 @@
 <!-- 9RouterX — all source code port and modification by https://github.com/yanstd888/ — https://t.me/aiclub_id -->
 <script lang="ts">
+  import { t } from '../../i18n.svelte'
   // /* via shadcn-svelte (MIT) */ — adapted from the registry block
   // chart-area-gradient (LayerChart + Chart.Container + Chart.Tooltip), fed by
   // the EXISTING /api/usage/chart response pivoted in ./trend.ts. The bucket
@@ -50,7 +51,7 @@
   {#if loading}
     <div class="flex items-center justify-center py-12 text-text-muted text-xs">
       <span class="material-symbols-outlined animate-spin text-[20px] mr-2" aria-hidden="true">progress_activity</span>
-      Loading chart...
+      {t("Loading chart...")}
     </div>
   {:else if !hasData}
     <div class="flex min-h-[260px] items-center justify-center text-xs text-text-muted">

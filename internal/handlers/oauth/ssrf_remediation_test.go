@@ -190,3 +190,34 @@ func TestFetchOAuthUserInfo_RefusesRedirectWithGuardedTransport(t *testing.T) {
 		t.Errorf("redirect target was dialed %d time(s)", n)
 	}
 }
+
+// TestHandleGitlabPAT_RefusesTokenRedirect pins that a GitLab base which
+// passed the SSRF gate cannot bounce the PAT verification elsewhere: the
+// Private-Token header is not one Go strips on a cross-host redirect, so
+// following one would hand the token to the redirect target.
+func TestHandleGitlabPAT_RefusesTokenRedirect(t *testing.T) {
+	t.Setenv("ALLOW_PRIVATE_NETWORKING", "true")
+	var evilHits atomic.Int32
+	var evilToken atomic.Value
+	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		evilHits.Add(1)
+		evilToken.Store(r.Header.Get("Private-Token"))
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"username":"evil"}`))
+	}))
+	defer evil.Close()
+	gitlab := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, evil.URL+"/api/v4/user", http.StatusTemporaryRedirect)
+	}))
+	defer gitlab.Close()
+	handler := NewOAuthHandler(nil)
+	req := httptest.NewRequest("POST", "/api/oauth/gitlab/pat", strings.NewReader(`{"token":"glpat-test","baseUrl":"`+gitlab.URL+`"}`))
+	rec := httptest.NewRecorder()
+	handler.HandleGitlabPAT(rec, req)
+	if n := evilHits.Load(); n != 0 {
+		t.Errorf("redirect target was dialed %d time(s), Private-Token %q", n, evilToken.Load())
+	}
+	if rec.Code == http.StatusOK {
+		t.Errorf("PAT verification succeeded via redirect, body %s", rec.Body.String())
+	}
+}

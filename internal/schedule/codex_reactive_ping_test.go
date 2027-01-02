@@ -273,4 +273,57 @@ func TestCodexReactiveAutoPingTableDriven(t *testing.T) {
 			t.Error("ping called when weekly quota was exhausted")
 		}
 	})
+
+	t.Run("gated_tick_does_not_consume_the_reset_slide", func(t *testing.T) {
+		s := NewCodexReactiveScheduler()
+		s.SetClock(func() time.Time { return baseTime })
+		baseline := "2026-01-01T17:00:00Z"
+		s.SetResetCache(map[string]string{"codex-1": baseline})
+
+		settings := map[string]any{
+			"codexAutoPing": map[string]any{
+				"connections": map[string]any{"codex-1": true},
+			},
+		}
+		pingCount := 0
+		used := ptrFloat(0)
+		slidResetAt := "2026-01-01T17:01:00Z" // drifted 60s > 30s threshold
+
+		fetchUsage := func(ctx context.Context, acc CodexAccount) (*CodexUsageReport, error) {
+			return &CodexUsageReport{
+				Quotas: map[string]QuotaEntry{
+					"session": {Used: used, Total: ptrFloat(100), Remaining: ptrFloat(99), ResetAt: slidResetAt},
+				},
+			}, nil
+		}
+		sendPing := func(ctx context.Context, acc CodexAccount) error {
+			pingCount++
+			return nil
+		}
+
+		// Zero usage: the ping gate skips this tick and must not advance the baseline.
+		s.RunTick(context.Background(), settings, []CodexAccount{account}, fetchUsage, sendPing, nil)
+		if pingCount != 0 {
+			t.Fatalf("ping called with zero usage: %d", pingCount)
+		}
+		if got := s.ResetCache()["codex-1"]; got != baseline {
+			t.Fatalf("resetCache advanced on gated tick = %q, want %q", got, baseline)
+		}
+
+		// Usage appears for the same reset window: the pending slide must still ping.
+		used = ptrFloat(1)
+		s.RunTick(context.Background(), settings, []CodexAccount{account}, fetchUsage, sendPing, nil)
+		if pingCount != 1 {
+			t.Fatalf("ping count after usage appeared = %d, want 1", pingCount)
+		}
+		if got := s.ResetCache()["codex-1"]; got != slidResetAt {
+			t.Fatalf("resetCache after ping = %q, want %q", got, slidResetAt)
+		}
+
+		// The same window must not ping twice.
+		s.RunTick(context.Background(), settings, []CodexAccount{account}, fetchUsage, sendPing, nil)
+		if pingCount != 1 {
+			t.Fatalf("duplicate ping for same reset window: %d", pingCount)
+		}
+	})
 }

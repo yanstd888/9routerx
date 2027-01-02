@@ -73,6 +73,37 @@ func TestFreebuff_EnsureMarker(t *testing.T) {
 	}
 }
 
+func TestFreebuff_EnsureMarker_PreservesContentParts(t *testing.T) {
+	b := map[string]any{
+		"messages": []any{
+			map[string]any{"role": "system", "content": []any{
+				map[string]any{"type": "text", "text": "keep me"},
+			}},
+		},
+	}
+	ensureFreebuffMarker(b)
+
+	first := b["messages"].([]any)[0].(map[string]any)
+	parts, ok := first["content"].([]any)
+	if !ok {
+		t.Fatalf("content parts were replaced by %T: %v", first["content"], first["content"])
+	}
+	var text string
+	for _, p := range parts {
+		if m, ok := p.(map[string]any); ok {
+			if s, ok := m["text"].(string); ok {
+				text += s
+			}
+		}
+	}
+	if !strings.Contains(text, "keep me") {
+		t.Errorf("original system prompt lost: %q", text)
+	}
+	if !strings.HasPrefix(text, freebuffSystemMarker) {
+		t.Errorf("marker not prepended: %q", text)
+	}
+}
+
 func TestFreebuff_EnsureEndTurnTool(t *testing.T) {
 	// 1. No tools
 	b1 := map[string]any{}
@@ -357,6 +388,59 @@ func TestForwardFreebuff_InvalidJSON(t *testing.T) {
 	err := ForwardFreebuff(rec, req)
 	if err == nil {
 		t.Fatalf("expected error on invalid JSON, got nil")
+	}
+}
+
+// TestForwardFreebuff_NullBody pins that a literal JSON `null` body is
+// rejected with a clean error. `null` unmarshals into a nil map with no
+// error, and every later write (body["messages"], body["provider"]) would
+// panic on it.
+func TestForwardFreebuff_NullBody(t *testing.T) {
+	var chatCalls int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == freebuffSessionPath:
+			_, _ = w.Write([]byte(`{"status":"active","instanceId":"fb-inst-null","expiresAt":"2030-01-01T00:00:00Z"}`))
+		case r.URL.Path == freebuffRunPath:
+			var body map[string]any
+			_ = json.UnmarshalRead(r.Body, &body)
+			if action, _ := body["action"].(string); action == "START" {
+				_, _ = w.Write([]byte(`{"runId":"run-null"}`))
+			} else {
+				w.WriteHeader(http.StatusOK)
+			}
+		case strings.HasSuffix(r.URL.Path, "/chat/completions"):
+			atomic.AddInt64(&chatCalls, 1)
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	token := "tok-null-body"
+	clearFreebuffSession(token, "deepseek/deepseek-v4-flash")
+
+	req := &Request{
+		Ctx:    context.Background(),
+		Client: srv.Client(),
+		Config: &providers.ProviderConfig{
+			BaseURL: srv.URL + "/chat/completions",
+		},
+		APIKey: token,
+		Body:   []byte(`null`),
+	}
+	rec := httptest.NewRecorder()
+	err := ForwardFreebuff(rec, req)
+	if err == nil {
+		t.Fatalf("expected an error for a null body, got nil")
+	}
+	if !strings.Contains(err.Error(), "request body must be a JSON object") {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if got := atomic.LoadInt64(&chatCalls); got != 0 {
+		t.Errorf("null body must not reach the upstream chat, got %d calls", got)
 	}
 }
 

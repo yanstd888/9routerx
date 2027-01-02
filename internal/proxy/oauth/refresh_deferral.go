@@ -49,9 +49,13 @@ func RunRefreshDeferred(connectionID string, deferralOn bool, needsFn func() (bo
 		defer slot.Mu.Unlock()
 		needs, err := needsFn()
 		if err != nil || !needs {
-			// Token is already fresh (another goroutine refreshed while we held
-			// the lock) or this caller arrived with a valid credential.
-			return RefreshOutcome{Token: slot.Token, Err: err, Led: true}
+			// Token is already fresh (another goroutine refreshed while we
+			// held the lock) or this caller arrived with a valid credential.
+			// Return no token, exactly like RunRefresh's leader path: the
+			// caller keeps its own credential and its adoption path decides
+			// whether the stored token is safe to use (iFlow/Kiro sign with
+			// their own apiKey-style secret and must never be handed it).
+			return RefreshOutcome{Err: err, Led: true}
 		}
 		token, rerr := refreshFn()
 		slot.Token = token

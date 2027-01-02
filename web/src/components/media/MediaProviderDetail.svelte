@@ -88,12 +88,12 @@
   }
 
   async function handleDeleteConn(id: string) {
-    if (!confirm('Are you sure you want to delete this connection?')) return
+    if (!confirm(t('Are you sure you want to delete this connection?'))) return
     try {
       await api.deleteConnection(id)
       onRefresh()
     } catch (e) {
-      console.error('Failed to delete connection', e)
+      console.error(t('Failed to delete connection'), e)
     }
   }
 
@@ -601,7 +601,7 @@
       onclick={(e) => { e.preventDefault(); onBack() }}
     >
       <span class="material-symbols-outlined text-lg">arrow_back</span>
-      {kindTitle}
+      {t(kindTitle)}
     </a>
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
       <div
@@ -711,7 +711,7 @@
 
       {#if providerConns.length === 0}
         <div class="flex flex-col items-center justify-center py-8 border border-dashed border-border rounded-xl text-text-muted text-xs gap-2">
-          <span>No connections yet for {provider.name}.</span>
+          <span>{t("No connections yet for")} {provider.name}.</span>
           <button
             type="button"
             onclick={() => (showAddConnModal = true)}
@@ -788,7 +788,7 @@
   {#if kind !== 'tts' && kind !== 'webSearch' && kind !== 'webFetch'}
     <div class="bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-soft)] p-6">
       <div class="flex items-center justify-between mb-4">
-        <h2 class="text-lg font-semibold text-text-main">Models — {kind.toUpperCase()}</h2>
+        <h2 class="text-lg font-semibold text-text-main">{t("Models —")} {kind.toUpperCase()}</h2>
       </div>
       {#if mediaModels.length === 0}
         <p class="text-xs text-text-muted italic">{t('No models registered for this kind.')}</p>
@@ -820,7 +820,7 @@
                   >
                     {verdict.status === 'ok'
                       ? `${verdict.latency ?? 0} ms${verdict.error ? ` · ${verdict.error}` : ''}`
-                      : verdict.status === 'skipped' ? 'Skipped — ' + verdict.error : verdict.error || 'Test failed'}
+                      : verdict.status === 'skipped' ? t('Skipped — ') + verdict.error : verdict.error || t('Test failed')}
                   </span>
                 {/if}
               </div>
@@ -854,7 +854,7 @@
   {#if configRows.length > 0 || provider.notice?.text}
     <div class="bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-soft)] p-6">
       <div class="flex items-center justify-between mb-3">
-        <h2 class="text-lg font-semibold text-text-main">{kindTitle} Config</h2>
+        <h2 class="text-lg font-semibold text-text-main">{t(kindTitle)} {t('Config')}</h2>
         {#if provider.notice?.apiKeyUrl || provider.website}
           <a
             href={provider.notice?.apiKeyUrl || provider.website}
@@ -1217,7 +1217,7 @@
       <div>
         <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-1.5">
           <span class="text-xs font-semibold text-text-muted uppercase tracking-wider">
-            Response {exampleLatency ? `(${exampleLatency}ms)` : ''}
+            {t("Response")} {exampleLatency ? `(${exampleLatency}ms)` : ''}
           </span>
         </div>
         <pre class="bg-sidebar rounded-lg px-3 py-2.5 text-xs font-mono text-text-main overflow-x-auto whitespace-pre-wrap break-all opacity-70">{exampleResponse || defaultResponse}</pre>
@@ -1237,7 +1237,7 @@
     ></div>
     <div class="relative w-full max-w-md bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-elev)] p-6 z-10 flex flex-col gap-4">
       <div class="flex items-center justify-between">
-        <h3 class="text-base font-semibold text-text-main">Add {provider.name} Connection</h3>
+        <h3 class="text-base font-semibold text-text-main">{t("Add")} {provider.name} {t("Connection")}</h3>
         <button
           type="button"
           onclick={() => (showAddConnModal = false)}

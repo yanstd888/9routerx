@@ -14,13 +14,26 @@ import (
 
 func opencodeServerPump(ctx context.Context, state *opencodeServerStreamState, sub *opencodeServerSubscription, sessionID string) error {
 	assistantID := ""
-	seen := map[string]bool{}
+	// message.part.delta and message.part.updated describe the same growing
+	// part, so both feed one progress record: streamed counts delta payloads,
+	// full the last updated snapshot. Only text past their max is new.
+	progress := map[string]*opencodeServerPartProgress{}
+	part := func(id string) *opencodeServerPartProgress {
+		p := progress[id]
+		if p == nil {
+			p = &opencodeServerPartProgress{}
+			progress[id] = p
+		}
+		return p
+	}
 	toolDeltas := map[string]string{}
+	toolDone := map[string]bool{}
 	var tokens opencodeServerTokenCounts
 	hasTokens := false
 	flushTools := func() error {
 		for partID, text := range toolDeltas {
 			delete(toolDeltas, partID)
+			toolDone[partID] = true
 			if err := opencodeServerEmitToolText(state, text); err != nil {
 				return err
 			}
@@ -71,36 +84,34 @@ func opencodeServerPump(ctx context.Context, state *opencodeServerStreamState, s
 			switch event.Type {
 			case "message.part.delta":
 				if event.Kind == "tool" {
-					toolDeltas[event.PartID] += event.Delta
+					if !toolDone[event.PartID] {
+						toolDeltas[event.PartID] += event.Delta
+					}
 					continue
 				}
-				if event.Delta != "" {
-					seen[event.PartID] = true
-					if err := opencodeServerEmitDelta(state, event.Kind, event.Delta); err != nil {
+				if text := part(event.PartID).delta(event.Delta); text != "" {
+					if err := opencodeServerEmitDelta(state, event.Kind, text); err != nil {
 						return err
 					}
 				}
 			case "message.part.updated":
 				if event.Kind == "tool" {
 					delete(toolDeltas, event.PartID)
-					if event.Text != "" {
+					if event.Text != "" && !toolDone[event.PartID] {
+						toolDone[event.PartID] = true
 						if err := opencodeServerEmitToolText(state, event.Text); err != nil {
 							return err
 						}
 					}
 					continue
 				}
-				if !seen[event.PartID] {
-					if event.Text != "" || event.Reasoning != "" {
-						seen[event.PartID] = true
-						kind := event.Kind
-						text := event.Text
-						if kind == "reasoning" {
-							text = event.Reasoning
-						}
-						if err := opencodeServerEmitDelta(state, kind, text); err != nil {
-							return err
-						}
+				text := event.Text
+				if event.Kind == "reasoning" {
+					text = event.Reasoning
+				}
+				if text := part(event.PartID).snapshot(text); text != "" {
+					if err := opencodeServerEmitDelta(state, event.Kind, text); err != nil {
+						return err
 					}
 				}
 			case "session.idle":
@@ -126,6 +137,41 @@ func opencodeServerPump(ctx context.Context, state *opencodeServerStreamState, s
 	}
 }
 
+// opencodeServerPartProgress tracks how much of one part the client already
+// has. A delta advances streamed; an updated snapshot reports full. Both
+// describe the same growing text, so anything at or below their max is a
+// replay that must not be sent twice.
+type opencodeServerPartProgress struct {
+	streamed int
+	full     int
+}
+
+// delta returns the portion of a delta payload not covered by a snapshot.
+func (p *opencodeServerPartProgress) delta(text string) string {
+	start := p.streamed
+	p.streamed += len(text)
+	if skip := p.full - start; skip > 0 {
+		if skip >= len(text) {
+			return ""
+		}
+		return text[skip:]
+	}
+	return text
+}
+
+// snapshot returns the portion of a full part text not already forwarded.
+func (p *opencodeServerPartProgress) snapshot(text string) string {
+	covered := p.streamed
+	if p.full > covered {
+		covered = p.full
+	}
+	if len(text) <= covered {
+		return ""
+	}
+	p.full = len(text)
+	return text[covered:]
+}
+
 func opencodeServerEmitDelta(state *opencodeServerStreamState, kind, text string) error {
 	delta := translator.OpenAIDelta{Content: text}
 	if kind == "reasoning" {
@@ -139,8 +185,9 @@ func opencodeServerEmitDelta(state *opencodeServerStreamState, kind, text string
 
 func opencodeServerEmitToolText(state *opencodeServerStreamState, text string) error {
 	clean, calls := opencodeServerExtractCalls(text)
-	for index, call := range calls {
-		idx := index
+	for _, call := range calls {
+		idx := state.toolIndex
+		state.toolIndex++
 		delta := translator.OpenAIDelta{ToolCalls: []translator.OpenAIToolCallStream{{
 			Index: &idx, ID: call.ID, Type: "function",
 			Function: &translator.OpenAIFunctionStream{Name: call.Function.Name, Arguments: call.Function.Arguments},
@@ -180,10 +227,11 @@ func opencodeServerAnswer(ctx context.Context, w http.ResponseWriter, req *Reque
 	if len(calls) > 0 {
 		finish = "tool_calls"
 	}
-	usage := result.Info.Tokens.usage()
-	if usage != nil {
-		translator.SetUsage(ctx, usage)
+	internalUsage := result.Info.Tokens.internalUsage()
+	if internalUsage != nil {
+		translator.SetUsage(ctx, internalUsage)
 	}
+	usage := result.Info.Tokens.chatUsage()
 	response := map[string]any{
 		"id":      "ocs-" + result.Info.ID,
 		"object":  "chat.completion",

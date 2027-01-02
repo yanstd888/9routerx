@@ -19,9 +19,10 @@ import (
 // produces a new mark) invalidates the entry immediately instead of serving a
 // pre-reset total for the TTL.
 type tokenUsageCacheTTLCache struct {
-	mu      sync.Mutex
-	ttl     time.Duration
-	entries map[string]tokenUsageCacheEntry
+	mu         sync.Mutex
+	ttl        time.Duration
+	entries    map[string]tokenUsageCacheEntry
+	generation uint64
 }
 
 type tokenUsageCacheEntry struct {
@@ -44,6 +45,9 @@ func init() {
 func InvalidateTokenUsageCache() {
 	tokenUsageCache.mu.Lock()
 	tokenUsageCache.entries = map[string]tokenUsageCacheEntry{}
+	// Bump the generation so a read already in flight cannot store a
+	// pre-invalidation total after this point.
+	tokenUsageCache.generation++
 	tokenUsageCache.mu.Unlock()
 }
 
@@ -66,6 +70,7 @@ func (c *tokenUsageCacheTTLCache) lookup(ctx context.Context, usage TokenUsageRe
 	cacheKey := keyID + "|" + mark
 	c.mu.Lock()
 	entry, ok := c.entries[cacheKey]
+	generation := c.generation
 	c.mu.Unlock()
 	if ok && time.Since(entry.at) < c.ttl {
 		return entry.value, nil
@@ -74,14 +79,19 @@ func (c *tokenUsageCacheTTLCache) lookup(ctx context.Context, usage TokenUsageRe
 	if err != nil {
 		return 0, err
 	}
-	c.put(cacheKey, val)
+	c.putIfCurrent(cacheKey, val, generation)
 	return val, nil
 }
 
-// put stores a freshly read spend under its cache key.
-func (c *tokenUsageCacheTTLCache) put(cacheKey string, value int) {
+// putIfCurrent stores a freshly read spend only if no invalidation happened
+// while the read was in flight. Otherwise a slow SUM could resurrect a
+// pre-spend total for a full TTL right after the usage insert dropped it.
+func (c *tokenUsageCacheTTLCache) putIfCurrent(cacheKey string, value int, generation uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.generation != generation {
+		return
+	}
 	c.entries[cacheKey] = tokenUsageCacheEntry{value: value, at: time.Now()}
 }
 

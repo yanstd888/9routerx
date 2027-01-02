@@ -196,13 +196,13 @@
                     <span class="text-xs text-text-muted">{t('No connections')}</span>
                   {:else}
                     {#if stats.connected > 0}
-                      <Badge variant="success" size="sm" dot>{stats.connected} Connected</Badge>
+                      <Badge variant="success" size="sm" dot>{stats.connected} {t("Connected")}</Badge>
                     {/if}
                     {#if stats.error > 0}
-                      <Badge variant="error" size="sm" dot>{stats.error} Error</Badge>
+                      <Badge variant="error" size="sm" dot>{stats.error} {t("Error")}</Badge>
                     {/if}
                     {#if stats.connected === 0 && stats.error === 0}
-                      <Badge variant="default" size="sm">{stats.total} Added</Badge>
+                      <Badge variant="default" size="sm">{stats.total} {t("Added")}</Badge>
                     {/if}
                   {/if}
                 </div>
@@ -225,7 +225,7 @@
   <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
     <div class="w-full max-w-md rounded-2xl border border-border bg-surface p-6 shadow-xl space-y-4">
       <div class="flex items-center justify-between">
-        <h3 class="text-base font-semibold text-text-main">Create {creatingKind === 'webSearch' ? 'Web Search' : 'Web Fetch'} Combo</h3>
+        <h3 class="text-base font-semibold text-text-main">{t('Create {kind} Combo').replace('{kind}', () => t(creatingKind === 'webSearch' ? 'Web Search' : 'Web Fetch'))}</h3>
         <button onclick={() => (creatingKind = null)} aria-label={t('Close combo creation')} class="text-text-muted hover:text-text-main cursor-pointer"><X class="w-5 h-5" /></button>
       </div>
       <div>

@@ -462,3 +462,37 @@ func TestDeepSeekScrubberHoldsPartialTagFrames(t *testing.T) {
 		t.Fatalf("scrubbed = %q, want %q", got, "Awal\n\nAkhir")
 	}
 }
+
+// TestDeepSeekScrubberEmitsProseBeforeHeldTag covers a fragment that ends in a
+// bare `<`: only that `<` is undecided, so the prose in front of it must be
+// emitted and counted as consumed. Counting it consumed without emitting it
+// makes the caller advance past text the client never saw.
+func TestDeepSeekScrubberEmitsProseBeforeHeldTag(t *testing.T) {
+	var scrubber deepSeekDSMLScrubber
+	var out strings.Builder
+	var buf string
+	for _, part := range []string{"cost <", "> cheap"} {
+		buf += part
+		clean, n := scrubber.scrub(buf)
+		out.WriteString(clean)
+		buf = buf[n:]
+	}
+	if got := out.String(); got != "cost <> cheap" {
+		t.Fatalf("scrubbed = %q, want %q", got, "cost <> cheap")
+	}
+}
+
+// A closer may be spelled without its slash, and the scrubber must count it as
+// one. Reading it as an opener grew the depth on every balanced block, so the
+// prose written after the block was dropped as if it were still markup.
+func TestDeepSeekDSMLNoSlashCloserBalancesBlock(t *testing.T) {
+	answer := "<｜｜DSML｜｜ calls>\n" +
+		"<｜｜DSML｜｜ invoke name=\"read\">\n" +
+		"<｜｜DSML｜｜ parameter name=\"path\" string=\"true\">/tmp/x<｜｜DSML｜｜ parameter>\n" +
+		"<｜｜DSML｜｜ invoke>\n" +
+		"<｜｜DSML｜｜ calls>\n" +
+		"after"
+	if got := deepSeekStripDSML(answer); !strings.Contains(got, "after") {
+		t.Fatalf("trailing prose was swallowed as markup: %q", got)
+	}
+}

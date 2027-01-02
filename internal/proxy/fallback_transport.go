@@ -22,7 +22,7 @@ var (
 
 func defaultDirect() http.RoundTripper {
 	defaultDirectTransportOnce.Do(func() {
-		defaultDirectTransport = NewSafeTransport()
+		defaultDirectTransport = NewDirectSafeTransport()
 	})
 	return defaultDirectTransport
 }

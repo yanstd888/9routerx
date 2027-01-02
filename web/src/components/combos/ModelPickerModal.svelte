@@ -155,14 +155,14 @@
           </div>
           <h2 class="text-lg font-semibold text-text-main">
             {target === 'vision'
-              ? 'Add Vision Model'
+              ? t('Add Vision Model')
               : target === 'audio'
-                ? 'Add Audio Model'
+                ? t('Add Audio Model')
                 : target === 'judge'
-                  ? 'Select Judge Model'
+                  ? t('Select Judge Model')
                   : target === 'router'
-                    ? 'Select System One Router'
-                    : 'Add Model to Combo'}
+                    ? t('Select System One Router')
+                    : t('Add Model to Combo')}
           </h2>
         </div>
         <button

@@ -135,7 +135,7 @@
         exportKeys = res?.connections || []
       })
       .catch(() => {
-        exportError = 'Could not read the stored keys. Copy them from Export Keys instead.'
+        exportError = t('Could not read the stored keys. Copy them from Export Keys instead.')
       })
   })
 
@@ -319,14 +319,14 @@
   {#snippet children()}
     <div class="flex flex-col gap-4">
       <p class="text-sm text-text-muted">
-        Build a link that adds {providerName || providerId} on another 9RouterX instance.
+        {t("Build a link that adds")} {providerName || providerId} {t("on another 9RouterX instance.")}
       </p>
 
       <!-- Scope -->
       <div class="flex flex-col gap-1.5">
         <span class="text-sm font-medium text-text-main">{t('What the link carries')}</span>
         <div class="flex flex-wrap gap-2">
-          {#each [{ v: 'single', l: 'This provider' }, { v: 'bulk', l: 'This provider + all keys' }, { v: 'set', l: 'Several providers' }] as opt (opt.v)}
+          {#each [{ v: 'single', l: 'This provider' }, { v: 'bulk', l: t('This provider + all keys') }, { v: 'set', l: 'Several providers' }] as opt (opt.v)}
             <button
               type="button"
               onclick={() => (scope = opt.v as Scope)}
@@ -510,13 +510,12 @@
       {/if}
       {#if shownTier === 'split'}
         <p class="rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs text-text-main">
-          This link is {shownURL.length} characters — too long for many chat clients and browser history. Use
+          {t("This link is")} {shownURL.length} {t("characters — too long for many chat clients and browser history. Use")}
           <strong>{t('Copy in two parts')}</strong>{t('and send the credentials separately.')}</p>
       {/if}
       {#if shownTier === 'refuse'}
         <p class="rounded-lg border border-error/40 bg-error/10 p-3 text-xs text-text-main">
-          This link would be {shownURL.length} characters, which no client can carry reliably. Share the provider link
-          without credentials and send the keys through <strong>{t('Export Keys')}</strong>{t('instead.')}</p>
+          {t("This link would be")} {shownURL.length} {t("characters, which no client can carry reliably. Share the provider link without credentials and send the keys through")} <strong>{t('Export Keys')}</strong>{t('instead.')}</p>
       {/if}
       {#if buildError}<p class="text-xs text-error">{buildError}</p>{/if}
 
@@ -551,7 +550,7 @@
           />
         {/if}
         <div class="flex items-center justify-between gap-2">
-          <p class="text-xs text-text-muted">{shownOutput.length} characters</p>
+          <p class="text-xs text-text-muted">{shownOutput.length} {t("characters")}</p>
           {#if outputFormat === 'file'}
             <Button variant="secondary" onclick={downloadFile}>
               <span class="material-symbols-outlined text-[16px]">download</span>{t('Download')}</Button>
@@ -562,7 +561,7 @@
           <div class="flex flex-col items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-2/40 p-3">
             {#await qrDataURL(schemeToken) then dataURL}
               {#if dataURL}
-                <img src={dataURL} alt="QR code for this share link" width={168} height={168} class="rounded" />
+                <img src={dataURL} alt={t("QR code for this share link")} width={168} height={168} class="rounded" />
               {/if}
             {:catch}
               <p class="text-xs text-text-muted">{t('QR unavailable — copy the token instead.')}</p>
@@ -572,7 +571,7 @@
         {/if}
         {#if shownOutputTier === 'refuse' && outputFormat === 'url'}
           <p class="rounded-lg border border-error/40 bg-error/10 p-3 text-xs text-text-main">
-            This URL would be {shownOutput.length} characters, which no client can carry reliably. Use the
+            {t("This URL would be")} {shownOutput.length} {t("characters, which no client can carry reliably. Use the")}
             <strong>{t('9routerx://')}</strong> {t('token or download a')} <strong>{t('.9routerx.json')}</strong>{t('file instead.')}</p>
         {/if}
       </div>

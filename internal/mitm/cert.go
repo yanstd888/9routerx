@@ -62,11 +62,18 @@ func EnsureRootCA(baseDir string) (*x509.Certificate, crypto.PrivateKey, error) 
 	}
 
 	certPath, keyPath := rootCAPaths(baseDir)
-	if caCert, caKey, err := loadRootCA(certPath, keyPath); err == nil {
+	caCert, caKey, err := loadRootCA(certPath, keyPath)
+	if err == nil {
 		return caCert, caKey, nil
 	}
+	// Only a missing CA is a reason to mint a new one. A corrupt PEM, a
+	// permission error or a transient read failure must not overwrite a CA
+	// that clients already trust (it would invalidate every cached leaf).
+	if !os.IsNotExist(err) {
+		return nil, nil, fmt.Errorf("load root CA: %w", err)
+	}
 
-	caCert, caKey, err := generateRootCA()
+	caCert, caKey, err = generateRootCA()
 	if err != nil {
 		return nil, nil, fmt.Errorf("generate root CA: %w", err)
 	}

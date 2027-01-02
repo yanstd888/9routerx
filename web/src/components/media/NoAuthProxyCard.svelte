@@ -82,15 +82,15 @@
     </select>
     <p class="text-xs text-text-muted">
       {#if !canRotate}
-        Need at least 2 active proxy pools for rotation.
+        {t("Need at least 2 active proxy pools for rotation.")}
       {:else if isRotation}
         {#if strategy.state.rotation === 'round-robin'}
-          Rotating through all {activePools.length} active pools in order. State is in-memory (resets on restart).
+          {t("Rotating through all")} {activePools.length} {t("active pools in order. State is in-memory (resets on restart).")}
         {:else}
-          Picking a random pool from {activePools.length} active pools each request.
+          {t("Picking a random pool from")} {activePools.length} {t("active pools each request.")}
         {/if}
       {:else}
-        Uses the selected pool above. Set to Round-robin or Random to rotate across all active pools.
+        {t("Uses the selected pool above. Set to Round-robin or Random to rotate across all active pools.")}
       {/if}
     </p>
   </div>

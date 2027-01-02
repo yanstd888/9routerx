@@ -76,7 +76,13 @@ func ensureFreebuffMarker(body map[string]any) {
 				return // already marked
 			}
 		}
-		first["content"] = freebuffSystemMarker + "\n\n" + content
+		if parts, isParts := first["content"].([]any); isParts {
+			// Content-part arrays are valid OpenAI content: keep every part and
+			// prepend the marker instead of overwriting the original prompt.
+			first["content"] = append([]any{map[string]any{"type": "text", "text": freebuffSystemMarker}}, parts...)
+		} else {
+			first["content"] = freebuffSystemMarker + "\n\n" + content
+		}
 		rawMsgs[0] = first
 		body["messages"] = rawMsgs
 		return
@@ -211,6 +217,11 @@ func ForwardFreebuff(w http.ResponseWriter, req *Request) error {
 	var parsedBody map[string]any
 	if err := json.Unmarshal(req.Body, &parsedBody); err != nil {
 		return fmt.Errorf("freebuff: unmarshal request body: %w", err)
+	}
+	// A literal JSON `null` unmarshals into a nil map with no error, and every
+	// later write to the map (messages, provider, metadata) would panic.
+	if parsedBody == nil {
+		return fmt.Errorf("freebuff: request body must be a JSON object")
 	}
 
 	model, _ := parsedBody["model"].(string)

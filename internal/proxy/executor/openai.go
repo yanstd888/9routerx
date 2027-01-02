@@ -346,6 +346,17 @@ func sseStream(o sseStreamOpts) error {
 		return streamChatToResponses(o)
 	}
 
+	// Peek before the header write, like the chat handler's stream lane: a
+	// 200 whose stream opens with an in-band error frame carries no turn.
+	// Refusing before `200 text/event-stream` is committed keeps the failure
+	// reversible, so the account/model loop retries another key or falls over
+	// to the next combo member instead of relaying the error as a completion.
+	replayed, peekErr := proxy.PeekStreamInbandError(ctx, upstream, 0)
+	if peekErr != nil {
+		return peekErr
+	}
+	upstream = replayed
+
 	hw := proxy.NewHeartbeatWriter(ctx, w, 0)
 	defer func() { _ = hw.Close() }()
 	flusher := proxy.WriteSSEHeaders(hw)
@@ -425,6 +436,8 @@ func sseStream(o sseStreamOpts) error {
 		if liftAliases {
 			patchers = append(patchers, liftReasoningAliasesPayload)
 		}
+		usage := sseUsageCapture{ctx: ctx}
+		defer usage.flush()
 		return proxy.SSECopy(hw, upstream, flusher, func(chunk []byte) {
 			if ttft != nil && *ttft == 0 {
 				*ttft = time.Since(startTime).Milliseconds()
@@ -432,7 +445,7 @@ func sseStream(o sseStreamOpts) error {
 			if buf != nil {
 				_, _ = buf.Write(chunk)
 			}
-			captureUsageFromSSEChunk(ctx, chunk)
+			usage.feed(chunk)
 		}, patchers...)
 	}
 
@@ -493,8 +506,82 @@ func sseStream(o sseStreamOpts) error {
 	return err
 }
 
+// maxUsageFrame bounds the bytes scanned, and held back between reads, for one
+// SSE event's usage.
+const maxUsageFrame = 1 << 20
+
+// sseUsageCapture records usage from a raw passthrough stream. Reads do not
+// line up with SSE events — a response.completed frame is usually larger than
+// one read — so the unfinished tail of each read is held until its blank line
+// arrives. One value serves one stream; it is not safe for concurrent use.
+type sseUsageCapture struct {
+	ctx     context.Context
+	pending []byte
+	// skipping drops the rest of an event that outgrew maxUsageFrame.
+	skipping bool
+}
+
+func (c *sseUsageCapture) feed(chunk []byte) {
+	// A boundary can straddle two reads by at most 3 bytes; anything earlier
+	// in pending has already been searched.
+	from := max(len(c.pending)-3, 0)
+	c.pending = append(c.pending, chunk...)
+	if c.skipping {
+		end := firstSSEBoundary(c.pending[from:])
+		if end < 0 {
+			c.pending = append(c.pending[:0], c.pending[max(len(c.pending)-3, 0):]...)
+			return
+		}
+		c.skipping = false
+		c.pending = append(c.pending[:0], c.pending[from+end:]...)
+		from = 0
+	}
+	// Handle every completed event separately so one oversized event never
+	// discards the smaller valid events that arrived in the same read.
+	consumed, search := 0, from
+	for {
+		rel := firstSSEBoundary(c.pending[search:])
+		if rel < 0 {
+			break
+		}
+		end := search + rel
+		if event := c.pending[consumed:end]; len(event) <= maxUsageFrame {
+			captureUsageFromSSEChunk(c.ctx, event)
+		}
+		consumed, search = end, end
+	}
+	if consumed > 0 {
+		c.pending = append(c.pending[:0], c.pending[consumed:]...)
+	}
+	if len(c.pending) > maxUsageFrame {
+		// No boundary yet in an event that cannot be a valid usage frame.
+		c.skipping = true
+		c.pending = append([]byte(nil), c.pending[len(c.pending)-3:]...)
+	}
+}
+
+// flush parses an event the stream ended without terminating.
+func (c *sseUsageCapture) flush() {
+	if !c.skipping && len(c.pending) > 0 {
+		captureUsageFromSSEChunk(c.ctx, c.pending)
+	}
+	c.pending = nil
+}
+
+// firstSSEBoundary returns the offset just past the first blank line in b, or
+// -1. Lines may end in LF or CRLF.
+func firstSSEBoundary(b []byte) int {
+	lf, crlf := bytes.Index(b, []byte("\n\n")), bytes.Index(b, []byte("\n\r\n"))
+	switch {
+	case lf >= 0 && (crlf < 0 || lf < crlf):
+		return lf + 2
+	case crlf >= 0:
+		return crlf + 3
+	}
+	return -1
+}
+
 func captureUsageFromSSEChunk(ctx context.Context, chunk []byte) {
-	const maxUsageFrame = 1 << 20
 	trimmed := bytes.TrimSpace(chunk)
 	if len(trimmed) > maxUsageFrame {
 		trimmed = trimmed[:maxUsageFrame]

@@ -12,6 +12,7 @@ import (
 
 	"github.com/yanstd888/9routerx/internal/db"
 	"github.com/yanstd888/9routerx/internal/handlerutil"
+	"github.com/yanstd888/9routerx/internal/log"
 )
 
 // Usage log export.
@@ -75,6 +76,10 @@ func HandleUsageExport(repo *db.Repo) http.HandlerFunc {
 
 // writeUsageCSV streams the ledger as CSV. The header row is written first so a
 // truncated export is still a well-formed file.
+//
+// The status line is already 200 by the time a row fails, so a failure cannot
+// become an HTTP error. It becomes an explicit trailing comment instead: a
+// short file that says why it stopped, rather than one that looks complete.
 func writeUsageCSV(w http.ResponseWriter, r *http.Request, repo *db.Repo, since string) {
 	cw := csv.NewWriter(w)
 	_ = cw.Write([]string{
@@ -82,7 +87,7 @@ func writeUsageCSV(w http.ResponseWriter, r *http.Request, repo *db.Repo, since 
 		"ttft_ms", "total_ms", "prompt_tokens", "completion_tokens", "cost_usd",
 		"account", "combo", "protocol",
 	})
-	written, truncated := streamRows(r, repo, since, func(row db.RequestDetailListRow) error {
+	written, truncated, err := streamRows(r, repo, since, func(row db.RequestDetailListRow) error {
 		return cw.Write([]string{
 			row.Timestamp,
 			sanitizeCSVCell(row.Provider),
@@ -100,7 +105,12 @@ func writeUsageCSV(w http.ResponseWriter, r *http.Request, repo *db.Repo, since 
 		})
 	})
 	cw.Flush()
-	if err := cw.Error(); err != nil {
+	if err == nil {
+		err = cw.Error()
+	}
+	if err != nil {
+		log.Error("usage-export", "CSV export aborted mid-stream", "error", err, "rows", written)
+		_, _ = fmt.Fprintf(w, "\n# export aborted after %d rows: %s\n", written, exportErrorText)
 		return
 	}
 	if truncated {
@@ -108,12 +118,19 @@ func writeUsageCSV(w http.ResponseWriter, r *http.Request, repo *db.Repo, since 
 	}
 }
 
-// writeUsageJSON streams the ledger as a JSON array, one object per row, so a
-// large window never has to be buffered to be encoded.
+// exportErrorText is what a client sees when the export stops early. The real
+// error goes to the log: a ledger failure can name tables and columns, which
+// does not belong in a downloaded file.
+const exportErrorText = "ledger read failed; the export is incomplete, see the server log"
+
+// writeUsageJSON streams the ledger as a JSON envelope, one row object at a
+// time, so a large window never has to be buffered to be encoded. The envelope
+// carries the export's own state, because a truncated or aborted array alone
+// looks exactly like a complete one.
 func writeUsageJSON(w http.ResponseWriter, r *http.Request, repo *db.Repo, since string) {
-	_, _ = w.Write([]byte("["))
+	_, _ = w.Write([]byte(`{"rows":[`))
 	first := true
-	_, truncated := streamRows(r, repo, since, func(row db.RequestDetailListRow) error {
+	written, truncated, err := streamRows(r, repo, since, func(row db.RequestDetailListRow) error {
 		if !first {
 			_, _ = w.Write([]byte(","))
 		}
@@ -135,39 +152,50 @@ func writeUsageJSON(w http.ResponseWriter, r *http.Request, repo *db.Repo, since
 		}
 		return json.NewEncoder(w).Encode(obj)
 	})
-	_, _ = w.Write([]byte("]"))
-	_ = truncated
+	if err != nil {
+		log.Error("usage-export", "JSON export aborted mid-stream", "error", err, "rows", written)
+	}
+	tail := fmt.Sprintf(`],"row_count":%d,"truncated":%t`, written, truncated)
+	if err != nil {
+		tail += `,"error":` + strconv.Quote(exportErrorText)
+	}
+	_, _ = w.Write([]byte(tail + "}\n"))
 }
 
 // streamRows walks the ledger in pages and hands each row to emit. It returns
-// the number of rows handed over and whether the export hit the row ceiling.
+// the number of rows handed over, whether the export hit the row ceiling, and
+// the error that stopped it early (a failed page read or a failed emit).
+//
+// A read failure is returned rather than reported as a short export: the
+// caller has already committed a 200, so only it can tell the client that the
+// file is incomplete.
 //
 // The offset advances by the number of rows actually returned rather than by
 // the page size, so a short page — the last one — cannot be re-read as an
 // infinite loop of empty passes.
-func streamRows(r *http.Request, repo *db.Repo, since string, emit func(db.RequestDetailListRow) error) (int, bool) {
+func streamRows(r *http.Request, repo *db.Repo, since string, emit func(db.RequestDetailListRow) error) (int, bool, error) {
 	if repo == nil {
-		return 0, false
+		return 0, false, nil
 	}
 	written := 0
 	for {
 		if written >= exportMaxRows {
-			return written, true
+			return written, true, nil
 		}
 		rows, _, err := repo.GetRequestDetailsPaged(r.Context(), exportPageSize, written, since)
 		if err != nil {
-			return written, false
+			return written, false, err
 		}
 		if len(rows) == 0 {
-			return written, false
+			return written, false, nil
 		}
 		for _, row := range rows {
 			if err := emit(row); err != nil {
-				return written, false
+				return written, false, err
 			}
 			written++
 			if written >= exportMaxRows {
-				return written, true
+				return written, true, nil
 			}
 		}
 	}

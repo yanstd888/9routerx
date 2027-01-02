@@ -1,6 +1,6 @@
 <!-- 9RouterX — this file is part of a port maintained by https://github.com/yanstd888/ — https://t.me/aiclub_id -->
 <script lang="ts">
-  import { t } from '../lib/i18n.svelte'
+  import { t, tCount } from '../lib/i18n.svelte'
   import { onMount } from 'svelte'
   import { Loader2, CheckCircle2, Circle, Stethoscope, X, AlertTriangle, ShieldCheck } from 'lucide-svelte'
   import { api } from '../api/client'
@@ -84,7 +84,7 @@
       <li class="flex items-center gap-2 text-sm">
         {#if status.hasConnection}
           <CheckCircle2 class="w-4 h-4 text-emerald-500" aria-hidden="true" />
-          <span>Connect a provider ({status.activeConns} active)</span>
+          <span>{tCount(status.activeConns, 'Connect a provider ({count} active)')}</span>
         {:else}
           <Circle class="w-4 h-4 text-text-muted" aria-hidden="true" />
           <span>{t('Add a provider in')} <b>{t('Connections')}</b> {t('— that is what traffic routes through')}</span>
@@ -93,7 +93,7 @@
       <li class="flex items-center gap-2 text-sm">
         {#if status.hasKey}
           <CheckCircle2 class="w-4 h-4 text-emerald-500" aria-hidden="true" />
-          <span>Create an API key ({status.activeKeys} active)</span>
+          <span>{tCount(status.activeKeys, 'Create an API key ({count} active)')}</span>
         {:else}
           <Circle class="w-4 h-4 text-text-muted" aria-hidden="true" />
           <span>{t('Create an')} <b>{t('API Key')}</b> {t('— that is what your clients call with')}</span>
@@ -122,7 +122,7 @@
         {:else}
           <Stethoscope class="w-3.5 h-3.5" aria-hidden="true" />
         {/if}
-        Run health check
+        {t("Run health check")}
       </button>
       <button
         type="button"

@@ -185,7 +185,7 @@ func requestAutoclawRefresh(ctx context.Context, client *http.Client, baseURL, p
 		return nil, envelope.Code, nil
 	}
 	if envelope.Code != 0 || envelope.Data.AccessToken == "" || strings.TrimSpace(envelope.Data.RefreshToken) == "" {
-		return nil, envelope.Code, fmt.Errorf("autoclaw: refresh failed: code=%d body=%s", envelope.Code, rawBody)
+		return nil, envelope.Code, fmt.Errorf("autoclaw: refresh failed: code=%d body=%s", envelope.Code, truncateBody(rawBody))
 	}
 	// The desktop client requires a fresh refresh_token on every rotation
 	// ($bd in main.cjs checks both fields). A missing one is a hard failure:

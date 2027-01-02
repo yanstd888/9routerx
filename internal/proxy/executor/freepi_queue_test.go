@@ -52,6 +52,26 @@ func TestFreepiTokenQueueSerializes(t *testing.T) {
 	}
 }
 
+// TestFreepiTokenQueueSweepKeepsWaiterSlot pins the sweep/waiter race: a
+// waiter that already resolved the token's channel but has not yet parked in
+// Acquire's select must not lose the released permit to housekeeping.
+func TestFreepiTokenQueueSweepKeepsWaiterSlot(t *testing.T) {
+	q := newFreepiTokenQueue(time.Second)
+	unlock, err := q.Acquire(context.Background(), "token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The waiter has its channel from slot() but has not reached the select.
+	s := q.slot("token")
+	unlock()
+	q.sweep(map[string]bool{})
+	select {
+	case <-s:
+	case <-time.After(100 * time.Millisecond):
+		t.Fatal("sweep stole the released permit: waiter stays blocked until waitMax")
+	}
+}
+
 func TestFreepiTokenQueueDistinctTokens(t *testing.T) {
 	q := newFreepiTokenQueue(500 * time.Millisecond)
 	u1, err := q.Acquire(context.Background(), "a")

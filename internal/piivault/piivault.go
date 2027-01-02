@@ -187,16 +187,17 @@ func NewDetokenizer(sessionID string) *Detokenizer {
 	}
 	sessionsMu.Lock()
 	sess, ok := sessions[sessionID]
-	sessionsMu.Unlock()
 	if !ok || len(sess.entries) == 0 {
+		sessionsMu.Unlock()
 		return nil
 	}
-	// Copy the mapping: the session map is mutable while the response
-	// streams, and a mid-stream eviction must not corrupt a restore.
+	// Copy the mapping while holding the lock: Tokenize mutates the same map,
+	// and a mid-stream eviction must not corrupt a restore.
 	copied := make(map[string]string, len(sess.entries))
 	for k, v := range sess.entries {
 		copied[k] = v
 	}
+	sessionsMu.Unlock()
 	return &Detokenizer{entries: copied}
 }
 

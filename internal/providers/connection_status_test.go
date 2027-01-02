@@ -1,7 +1,10 @@
 // 9RouterX — ported & modified by https://github.com/yanstd888/ — https://t.me/aiclub_id
 package providers
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestEffectiveStatus(t *testing.T) {
 	tests := []struct {
@@ -164,6 +167,8 @@ func TestStatusVariant(t *testing.T) {
 }
 
 func TestHasActiveCooldown(t *testing.T) {
+	future := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
+	past := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
 	tests := []struct {
 		name string
 		data string
@@ -172,8 +177,14 @@ func TestHasActiveCooldown(t *testing.T) {
 		{"empty", "", false},
 		{"whitespace", "   ", false},
 		{"no lock", `{"testStatus":"active"}`, false},
-		{"lock present", `{"modelLock_gpt-5":"2026-10-30T00:00:00Z"}`, true},
-		{"null lock still counts as a key", `{"modelLock_gpt-5":null}`, true},
+		{"future lock", `{"modelLock_gpt-5":"` + future + `"}`, true},
+		{"expired lock", `{"modelLock_gpt-5":"` + past + `"}`, false},
+		{"null lock is not a cooldown", `{"modelLock_gpt-5":null}`, false},
+		{"empty lock value", `{"modelLock_gpt-5":""}`, false},
+		{"non-string lock value", `{"modelLock_gpt-5":123}`, false},
+		{"malformed timestamp", `{"modelLock_gpt-5":"not-a-time"}`, false},
+		{"truncated JSON", `{"modelLock_gpt-5":`, false},
+		{"one expired, one live", `{"modelLock_a":"` + past + `","modelLock_b":"` + future + `"}`, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

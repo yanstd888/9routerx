@@ -73,18 +73,18 @@
               </Badge>
             {:else if stats.errorCount > 0}
               <Badge variant="error" size="sm" dot>
-                {stats.errorCount} Error
+                {stats.errorCount} {t("Error")}
               </Badge>
               {#if stats.connected > 0}
                 <Badge variant="success" size="sm" dot>
-                  {stats.connected} Connected
+                  {stats.connected} {t("Connected")}
                 </Badge>
               {/if}
             {:else if noAuth}
               <Badge variant="success" size="sm" dot>{t('Ready')}</Badge>
             {:else if stats.connected > 0}
               <Badge variant="success" size="sm" dot>
-                {stats.connected} Connected
+                {stats.connected} {t("Connected")}
               </Badge>
               {#if apiType}
                 <Badge variant="default" size="sm">

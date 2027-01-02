@@ -3,10 +3,12 @@ package media
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -96,6 +98,68 @@ func TestHermesGet_RedactsLiteralAPIKey(t *testing.T) {
 	model, _ := decodeJSON(t, rec)["settings"].(map[string]any)["model"].(map[string]any)
 	if masked, _ := model["api_key"].(string); masked == "" {
 		t.Errorf("expected a redacted api_key marker, got %v", model)
+	}
+}
+
+// A read-only directory makes the temp-file create fail; the existing config
+// must survive untouched.
+func TestWriteHermesConfig_ReadOnlyDirKeepsOldConfig(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permissions are not enforced on Windows")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, []byte("old: true\n"), 0o600); err != nil {
+		t.Fatalf("seed config: %v", err)
+	}
+	home := hermesHome{Name: "work", Dir: dir, ConfigPath: path}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatalf("chmod dir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if probe, err := os.CreateTemp(dir, "probe-*"); err == nil {
+		_ = probe.Close()
+		_ = os.Remove(probe.Name())
+		t.Skip("directory permissions are not enforced for this user")
+	}
+
+	if err := writeHermesConfig(home, "new: true\n"); err == nil {
+		t.Fatal("writeHermesConfig into a read-only dir should fail")
+	}
+	if got := readFileString(t, path); got != "old: true\n" {
+		t.Fatalf("config = %q, want the old content", got)
+	}
+}
+
+// A partial temp-file write must not touch the target or leave a temp file.
+func TestWriteHermesEnv_ShortWriteKeepsOldEnv(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".env")
+	if err := os.WriteFile(path, []byte("OLD=1\n"), 0o600); err != nil {
+		t.Fatalf("seed env: %v", err)
+	}
+	home := hermesHome{Name: "work", Dir: dir, EnvPath: path}
+	orig := writeTempData
+	writeTempData = func(f *os.File, data []byte) error {
+		if _, err := f.Write(data[:len(data)/2]); err != nil {
+			return err
+		}
+		return io.ErrShortWrite
+	}
+	t.Cleanup(func() { writeTempData = orig })
+
+	if err := writeHermesEnv(home, "sk-new"); err == nil {
+		t.Fatal("writeHermesEnv with a short write should fail")
+	}
+	if got := readFileString(t, path); got != "OLD=1\n" {
+		t.Fatalf("env = %q, want the old content", got)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("ReadDir: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("leftover files after a failed write: %v", entries)
 	}
 }
 

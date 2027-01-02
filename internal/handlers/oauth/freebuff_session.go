@@ -202,11 +202,11 @@ func (h *OAuthHandler) HandleFreebuffSessionStatus(w http.ResponseWriter, r *htt
 		return
 	}
 
+	// An upstream failure is not "no seat": reporting it as `none` would clear
+	// the connection's model and hide an outage the dashboard must show.
 	if resp.StatusCode != http.StatusOK {
 		log.Warn("oauth", "freebuff session non-200 response", "status", resp.StatusCode, "bytes", len(body))
-		handlerutil.WriteJSON(w, http.StatusOK, freebuffSessionResponse(conn, map[string]any{
-			"status": "none",
-		}))
+		handlerutil.WriteJSONError(w, http.StatusBadGateway, fmt.Sprintf("freebuff session upstream returned %d", resp.StatusCode))
 		return
 	}
 

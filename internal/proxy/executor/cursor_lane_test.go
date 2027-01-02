@@ -325,3 +325,50 @@ func TestForwardCursor_RegistryRegistration(t *testing.T) {
 		t.Fatal("no executor registered for cursor")
 	}
 }
+
+func cursorThinkingFrame(text string) []byte {
+	thinking := pbLenField(cursorRespThinking, pbStrField(cursorThinkText, text))
+	return cursorWrapFrame(pbLenField(cursorRespResponse, thinking))
+}
+
+// TestForwardCursor_ChatLaneComposerVisibleDelta: composer visible text
+// arriving in successive thinking frames is emitted as the newly revealed
+// suffix only, not the whole cumulative text on every frame.
+func TestForwardCursor_ChatLaneComposerVisibleDelta(t *testing.T) {
+	srv := cursorH2Server(t, func(w http.ResponseWriter, r *http.Request) {
+		flusher, _ := w.(http.Flusher)
+		for _, frame := range [][]byte{
+			cursorThinkingFrame(composerThinkClose + "a"),
+			cursorThinkingFrame("b"),
+			cursorThinkingFrame("c"),
+		} {
+			_, _ = w.Write(frame)
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+	})
+	cursorChatTargetURL = srv.URL + "/aiserver.v1.ChatService/StreamUnifiedChatWithTools"
+	t.Cleanup(func() { cursorChatTargetURL = cursorChatURL })
+
+	rec := httptest.NewRecorder()
+	connData := map[string]any{"machineId": "123e4567-e89b-12d3-a456-426614174000"}
+	if err := ForwardCursor(rec, cursorLaneRequest(t, cursorChatBody(t, "composer-1", true), true, connData, "cursor_token_abc")); err != nil {
+		t.Fatalf("ForwardCursor: %v", err)
+	}
+	var visible strings.Builder
+	for _, frame := range cursorSSEFrames(t, rec.Body.String()) {
+		choices, _ := frame["choices"].([]any)
+		if len(choices) == 0 {
+			continue
+		}
+		choice, _ := choices[0].(map[string]any)
+		delta, _ := choice["delta"].(map[string]any)
+		if content, ok := delta["content"].(string); ok {
+			visible.WriteString(content)
+		}
+	}
+	if got, want := visible.String(), "abc"; got != want {
+		t.Errorf("visible content = %q, want %q", got, want)
+	}
+}

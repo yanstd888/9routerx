@@ -262,3 +262,34 @@ func TestRefreshAutoclawSurfacesNon2xxAsOAuthRefreshError(t *testing.T) {
 		t.Fatalf("OAuthRefreshError.Status = %d, want %d", refreshErr.Status, http.StatusUnauthorized)
 	}
 }
+
+// Regression: the failure-envelope error formatted the whole upstream body,
+// so a provider echoing credentials (or a huge body) leaked into logs and
+// error strings. The body must go through truncateBody like every other
+// upstream body in this package.
+func TestRefreshAutoclawRefreshErrorBodyTruncated(t *testing.T) {
+	oldBase := autoclawBaseURL
+	defer func() { autoclawBaseURL = oldBase }()
+
+	const secret = "rt-SECRET-do-not-log-0123456789"
+	longBody := `{"code":400001,"msg":"` + strings.Repeat("x", 400) + secret + `"}`
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(longBody))
+	}))
+	defer srv.Close()
+	autoclawBaseURL = srv.URL
+
+	_, err := refreshAutoclaw(t.Context(), &Params{RefreshToken: "rt-1"})
+	if err == nil {
+		t.Fatal("expected error for upstream failure envelope")
+	}
+	msg := err.Error()
+	if strings.Contains(msg, secret) {
+		t.Fatalf("error leaks upstream body secret: %q", msg)
+	}
+	if len(msg) > 300 {
+		t.Fatalf("error is unbounded (%d bytes): %q", len(msg), msg)
+	}
+}

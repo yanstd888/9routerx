@@ -262,3 +262,75 @@ func TestIsCloudMetadataURLResolvesViaSeam(t *testing.T) {
 		t.Error("IsCloudMetadataURL missed a hostname resolving to the metadata service")
 	}
 }
+
+// TestAssertPublicURL_IPv6ZoneIDs pins the zone-scoped literal: "::1%lo" is
+// loopback with an interface scope, but the zone makes net.ParseIP and the
+// hextet parser reject it, so it used to fall through as a DNS name.
+func TestAssertPublicURL_IPv6ZoneIDs(t *testing.T) {
+	blocked := []string{
+		"http://[::1%25lo]/",
+		"http://[::1%25eth0]/",
+		"http://[fe80::1%25eth0]/",
+		"http://[::ffff:127.0.0.1%25lo]/",
+		"http://127.0.0.1%25lo/",
+	}
+	for _, u := range blocked {
+		if err := AssertPublicURL(u); err == nil {
+			t.Errorf("AssertPublicURL(%q) = nil, want blocked zone-scoped literal", u)
+		}
+		if err := AssertPublicURLLiterals(u); err == nil {
+			t.Errorf("AssertPublicURLLiterals(%q) = nil, want blocked zone-scoped literal", u)
+		}
+	}
+	// A public literal with a zone is still a literal: allowed, no DNS.
+	if err := AssertPublicURL("http://[2001:db8::1%25eth0]/"); err != nil {
+		t.Errorf("public IPv6 with zone = %v, want nil", err)
+	}
+	if got := normalizeHost("Fe80::1%eth0."); got != "fe80::1" {
+		t.Errorf("normalizeHost zone strip = %q, want fe80::1", got)
+	}
+}
+
+// TestAssertPublicURLFailsClosedOnUnresolvedAddressLikeHost pins the DNS
+// failure rule: an address-shaped host that the literal parsers reject and
+// that does not resolve is refused, while a plain unresolvable name keeps the
+// lenient behavior.
+func TestAssertPublicURLFailsClosedOnUnresolvedAddressLikeHost(t *testing.T) {
+	orig := ResolvePublicAddrs
+	ResolvePublicAddrs = func(context.Context, string) ([]net.IP, error) {
+		return nil, errors.New("no such host")
+	}
+	defer func() { ResolvePublicAddrs = orig }()
+
+	for _, u := range []string{"http://127.1/", "http://2130706433/", "http://0x7f.0.0.1/", "http://1.2.3.4.5/"} {
+		if err := AssertPublicURL(u); err == nil {
+			t.Errorf("AssertPublicURL(%q) = nil, want blocked: address-like host did not resolve", u)
+		}
+	}
+	if err := AssertPublicURL("http://unresolvable.example.test/"); err != nil {
+		t.Errorf("plain unresolvable hostname = %v, want nil", err)
+	}
+}
+
+// TestAssertPublicURLContextUsesCallerContext pins that the DNS lookup honors
+// the caller's context (redirect guard / request disconnect).
+func TestAssertPublicURLContextUsesCallerContext(t *testing.T) {
+	orig := ResolvePublicAddrs
+	defer func() { ResolvePublicAddrs = orig }()
+
+	seen := make(chan context.Context, 1)
+	ResolvePublicAddrs = func(ctx context.Context, host string) ([]net.IP, error) {
+		seen <- ctx
+		return []net.IP{net.ParseIP("93.184.216.34").To4()}, nil
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := AssertPublicURLContext(ctx, "http://slow.example.test/"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	got := <-seen
+	if got.Err() == nil {
+		t.Fatal("AssertPublicURLContext did not pass the caller context to ResolvePublicAddrs")
+	}
+}

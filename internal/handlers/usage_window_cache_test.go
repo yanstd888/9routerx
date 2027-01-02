@@ -171,6 +171,91 @@ func TestUsageWindowCache_RowWrittenDuringFoldIsNotSkipped(t *testing.T) {
 	}
 }
 
+// A row written in the same second as the watermark shares its timestamp. The
+// watermark alone cannot tell it apart, so an exclusive timestamp bound skipped
+// it on the next fold and the aged-out subtraction could later remove a bucket
+// that was never added. The id bound counts it exactly once.
+func TestUsageWindowCache_SameSecondRowsCountedOnce(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+	resetUsageWindowCache()
+	t.Cleanup(resetUsageWindowCache)
+
+	at := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+	seedHistoryAt(t, repo, at, "openai", "gpt-5.5", "conn-1", "sk-a", 100, 10, 0.01, 0)
+
+	if got := usageStatsBody(t, repo, "24h"); got.TotalRequests != 1 {
+		t.Fatalf("first poll: requests = %d, want 1", got.TotalRequests)
+	}
+
+	// Same timestamp, new row id: the watermark does not move.
+	seedHistoryAt(t, repo, at, "openai", "gpt-5.5", "conn-1", "sk-a", 200, 20, 0.02, 0)
+
+	second := usageStatsBody(t, repo, "24h")
+	if second.TotalRequests != 2 {
+		t.Errorf("second poll: requests = %d, want 2: the same-second row was skipped", second.TotalRequests)
+	}
+	if second.TotalPromptTokens != 300 {
+		t.Errorf("second poll: prompt tokens = %d, want 300", second.TotalPromptTokens)
+	}
+
+	third := usageStatsBody(t, repo, "24h")
+	if third.TotalRequests != 2 || third.TotalPromptTokens != 300 {
+		t.Errorf("third poll: requests=%d prompt=%d, want 2/300: a row was folded twice", third.TotalRequests, third.TotalPromptTokens)
+	}
+}
+
+// The sliding window counts timestamp >= cutoff. Aging must therefore subtract
+// [oldCutoff,newCutoff), not (oldCutoff,newCutoff]: the old boundary row is
+// leaving the window and must go, while the new boundary row is still inside it
+// and must stay.
+func TestUsageWindowCache_AgedOutBoundaryRows(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+
+	at := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+	oldCutoff := at.Format(time.RFC3339)
+	newCutoff := at.Add(time.Minute).Format(time.RFC3339)
+	seedHistoryAt(t, repo, at, "openai", "gpt-5.5", "conn-1", "sk-a", 100, 10, 0.01, 0)
+	seedHistoryAt(t, repo, at.Add(time.Minute), "openai", "gpt-5.5", "conn-1", "sk-a", 200, 20, 0.02, 0)
+
+	token, err := repo.GetUsageHistoryChangeToken()
+	if err != nil {
+		t.Fatalf("change token: %v", err)
+	}
+	watermark, err := repo.GetUsageHistoryWatermark()
+	if err != nil {
+		t.Fatalf("watermark: %v", err)
+	}
+	rows, err := repo.GetUsageHistoryDelta(0, token, oldCutoff, watermark)
+	if err != nil {
+		t.Fatalf("read history: %v", err)
+	}
+	agg := newRawAggregate()
+	var lastID int64
+	for i := len(rows) - 1; i >= 0; i-- {
+		agg.foldRow(rows[i])
+		if rows[i].ID > lastID {
+			lastID = rows[i].ID
+		}
+	}
+	if err := agg.subtractOutOfWindow(repo, oldCutoff, newCutoff, lastID); err != nil {
+		t.Fatalf("subtractOutOfWindow: %v", err)
+	}
+	got := agg.byProvider["openai"]
+	if got == nil {
+		t.Fatal("openai bucket missing")
+	}
+	if got.requests != 1 {
+		t.Errorf("requests = %d, want 1 (only the old-boundary row ages out)", got.requests)
+	}
+	if got.promptTokens != 200 {
+		t.Errorf("prompt tokens = %d, want 200 (new-boundary row must stay counted)", got.promptTokens)
+	}
+}
+
 // A ledger prune deletes rows the cached aggregate folded. MAX(timestamp)
 // cannot see a delete at the old end, so without the prune epoch the next poll
 // keeps reporting spend for rows that no longer exist.

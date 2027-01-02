@@ -314,6 +314,12 @@ func (h *ChatHandler) handleAccountFallback(
 			}
 			continue
 		}
+		// Burn-in is an account-health gate like a cooldown: a held account
+		// (heal throttle, rescue) is skipped before a request is spent on it.
+		if !isProbe && !resilience.BurninShouldDispatch(connObj.ID) {
+			log.Debug("fallback", "burn-in hold; candidate skipped", "conn", connObj.ID)
+			continue
+		}
 		if extractAPIKey(connData) == "" {
 			providerCfg, pErr := h.getProviderConfig(provider, connData)
 			if pErr != nil || providerCfg.DefaultAPIKey == "" {

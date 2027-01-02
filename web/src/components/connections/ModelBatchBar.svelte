@@ -52,9 +52,9 @@
       aria-label={t('Select all visible models')}
     />
     {#if active}
-      <span>{selection.selected} of {selection.total} selected</span>
+      <span>{selection.selected} {t("of")} {selection.total} {t("selected")}</span>
     {:else}
-      <span>Select all ({selection.total})</span>
+      <span>{t("Select all (")}{selection.total})</span>
     {/if}
   </label>
 

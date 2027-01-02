@@ -492,7 +492,7 @@
           onclick={() => (showAllOauth = true)}
           class="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-border py-2.5 text-xs font-medium text-text-muted hover:text-brand-500 hover:border-brand-500/40 transition-colors cursor-pointer"
         >
-          Show all {oauthProviders.length} providers
+          {t("Show all")} {oauthProviders.length} {t("providers")}
         </button>
       {/if}
     </div>
@@ -524,7 +524,7 @@
           onclick={() => (showAllFree = true)}
           class="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-border py-2.5 text-xs font-medium text-text-muted hover:text-brand-500 hover:border-brand-500/40 transition-colors cursor-pointer"
         >
-          Show all {freeTierProviders.length} providers
+          {t("Show all")} {freeTierProviders.length} {t("providers")}
         </button>
       {/if}
     </div>
@@ -555,7 +555,7 @@
           onclick={() => (showAllApikey = true)}
           class="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-border py-2.5 text-xs font-medium text-text-muted hover:text-brand-500 hover:border-brand-500/40 transition-colors cursor-pointer"
         >
-          Show all {apikeyProviders.length} providers
+          {t("Show all")} {apikeyProviders.length} {t("providers")}
         </button>
       {/if}
     </div>

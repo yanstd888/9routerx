@@ -126,7 +126,7 @@ func oneminaiChunk(id, model string, created int64, delta map[string]any, finish
 	return "data: " + string(encoded) + "\n\n"
 }
 
-func oneminaiFrames(raw []byte, id, model string, created int64) string {
+func oneminaiFrames(raw []byte, id, model string, created int64) (string, error) {
 	var out strings.Builder
 	chunks := 0
 	for _, block := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n\n") {
@@ -154,9 +154,16 @@ func oneminaiFrames(raw []byte, id, model string, created int64) string {
 			}
 		}
 	}
+	// No content chunk means the upstream payload was empty or unparseable:
+	// an empty stop chunk plus [DONE] would read as a successful zero-content
+	// turn, so the client never learns the upstream failed and combo fallback
+	// never moves on. Report it as the upstream failure it is.
+	if chunks == 0 {
+		return "", proxy.UpstreamFailure(http.StatusBadGateway, proxy.NoCompletionInStream)
+	}
 	out.WriteString(oneminaiChunk(id, model, created, map[string]any{}, "stop"))
 	out.WriteString("data: [DONE]\n\n")
-	return out.String()
+	return out.String(), nil
 }
 
 func oneminaiCompletion(raw []byte, id, model string, created int64) ([]byte, error) {

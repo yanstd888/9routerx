@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/yanstd888/9routerx/internal/handlerutil"
 	"github.com/yanstd888/9routerx/internal/proxy"
 	"github.com/yanstd888/9routerx/internal/translator"
 )
@@ -27,7 +28,8 @@ func zedGeminiStream(w http.ResponseWriter, req *Request, upstream io.Reader) er
 	flusher := proxy.WriteSSEHeaders(hw)
 
 	state := &translator.GeminiStreamState{
-		Model: translator.RequestedModelFromContext(req.Ctx),
+		SessionID: handlerutil.GetSessionID(req.Ctx),
+		Model:     translator.RequestedModelFromContext(req.Ctx),
 	}
 	doneSeen := false
 	var writeErr error

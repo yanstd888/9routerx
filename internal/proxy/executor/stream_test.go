@@ -118,6 +118,31 @@ func TestProcessCommandcodeEvent_ToolInputDeltaHasID(t *testing.T) {
 	}
 }
 
+// A complete tool-call event must carry the same index the client would see
+// on the incremental path, or a second parallel call merges into the first.
+func TestProcessCommandcodeEvent_ToolCallCarriesIndex(t *testing.T) {
+	state := &CommandcodeStreamState{
+		ResponseID: "chatcmpl-c",
+		Created:    1,
+		Model:      "deepseek",
+	}
+	for want, id := range []string{"call_1", "call_2"} {
+		out := ProcessCommandcodeEvent(map[string]any{
+			"type":       "tool-call",
+			"toolCallId": id,
+			"toolName":   "lookup",
+			"input":      map[string]any{"n": float64(want)},
+		}, "tool-call", state)
+		if len(out) == 0 {
+			t.Fatalf("%s: expected tool-call chunk", id)
+		}
+		gotID, gotIdx := parseToolCalls(t, out[0])
+		if gotID != id || gotIdx != want {
+			t.Errorf("tool-call %s: got id=%q idx=%d, want %s/%d", id, gotID, gotIdx, id, want)
+		}
+	}
+}
+
 func TestParseCommandCodeError(t *testing.T) {
 	t.Run("parses explicit 503 error event", func(t *testing.T) {
 		event := map[string]any{

@@ -30,6 +30,9 @@ var (
 	ErrEarlyExit       = errors.New("headroom proxy exited during startup")
 )
 
+// terminateProcess is a test seam for the stop/restart failure paths.
+var terminateProcess = proc.Terminate
+
 // CodeOf maps a headroom error to the dashboard's error-code string.
 func CodeOf(err error) string {
 	switch {
@@ -110,7 +113,7 @@ func StartHeadroomProxy(dataDir string, port int, codeAware, kompress bool) (Sta
 	if port <= 0 || port >= 65536 {
 		port = DefaultPort
 	}
-	binary := FindHeadroomBinary()
+	binary := FindHeadroomBinary(context.Background())
 	if binary == "" {
 		return StartResult{}, ErrNotInstalled
 	}
@@ -180,18 +183,26 @@ func StopHeadroomProxy(dataDir string) (StopResult, error) {
 	if pid == 0 {
 		return StopResult{Stopped: false, Reason: "not_running"}, nil
 	}
-	if !proc.Terminate(pid, 2000) {
-		clearPid(dataDir)
+	if !terminateProcess(pid, 2000) {
+		// Keep the pid file: the proxy is still alive, and a later stop must be
+		// able to find it again instead of orphaning it.
 		return StopResult{PID: pid}, fmt.Errorf("%w: pid %d did not exit", ErrStopFailed, pid)
 	}
 	clearPid(dataDir)
 	return StopResult{Stopped: true, PID: pid}, nil
 }
 
+// restartTerminate is a test seam for the restart failure path.
+var restartTerminate = proc.Terminate
+
 // RestartHeadroomProxy stops the managed proxy (up to ~3s), then starts fresh.
 func RestartHeadroomProxy(dataDir string, port int, codeAware, kompress bool) (StartResult, error) {
 	if pid := GetManagedPid(dataDir); pid > 0 {
-		proc.Terminate(pid, 3000)
+		if !restartTerminate(pid, 3000) {
+			// Starting a second proxy while the old one holds the port would
+			// leave two processes fighting over it.
+			return StartResult{PID: pid}, fmt.Errorf("%w: pid %d did not exit", ErrStopFailed, pid)
+		}
 		clearPid(dataDir)
 	}
 	return StartHeadroomProxy(dataDir, port, codeAware, kompress)
@@ -264,27 +275,34 @@ func runPip(dataDir, python string, args []string) (int, error) {
 	return -1, err
 }
 
+// runPipFn is runPip; tests swap it to assert the pip invocation without
+// touching the host environment.
+var runPipFn = runPip
+
 // InstallHeadroomExtras installs/upgrades headroom-ai[proxy,<extras>].
+// The headroom binary is not required: pip install is the bootstrap path on a
+// fresh machine, where nothing has installed the CLI yet.
 func InstallHeadroomExtras(dataDir string, extras []string) (map[string]any, error) {
 	requested := filterValidExtras(extras)
-	python := FindPython310()
+	binary := FindHeadroomBinary(context.Background())
+	if binary == "" {
+		return nil, ErrNotInstalled
+	}
+	python := findPython310(context.Background(), binary)
 	if python == "" {
 		return nil, ErrNoPython
-	}
-	if FindHeadroomBinary() == "" {
-		return nil, ErrNotInstalled
 	}
 	// Built from a closed set (CompressionExtras) — no shell interpolation.
 	extrasList := append([]string{"proxy"}, requested...)
 	spec := "headroom-ai[" + strings.Join(extrasList, ",") + "]"
-	code, err := runPip(dataDir, python, []string{"-m", "pip", "install", "--upgrade", spec})
+	code, err := runPipFn(dataDir, python, []string{"-m", "pip", "install", "--upgrade", spec})
 	if err != nil {
 		return nil, err
 	}
 	if code != 0 {
 		return nil, fmt.Errorf("%w: exited with code=%d — see headroom/install.log", ErrInstallFailed, code)
 	}
-	st := GetInstalledHeadroomExtras(python)
+	st := GetInstalledHeadroomExtras(context.Background(), python)
 	return map[string]any{
 		"success":   true,
 		"code":      code,
@@ -299,7 +317,7 @@ func InstallHeadroomExtras(dataDir string, extras []string) (map[string]any, err
 // headroom-ai/proxy install is never touched.
 func UninstallHeadroomExtras(dataDir string, extras []string) (map[string]any, error) {
 	requested := filterValidExtras(extras)
-	python := FindPython310()
+	python := FindPython310(context.Background())
 	if python == "" {
 		return nil, ErrNoPython
 	}
@@ -324,7 +342,7 @@ func UninstallHeadroomExtras(dataDir string, extras []string) (map[string]any, e
 	if code != 0 {
 		return nil, fmt.Errorf("%w: exited with code=%d — see headroom/install.log", ErrUninstallFailed, code)
 	}
-	st := GetInstalledHeadroomExtras(python)
+	st := GetInstalledHeadroomExtras(context.Background(), python)
 	return map[string]any{
 		"success":   true,
 		"code":      code,

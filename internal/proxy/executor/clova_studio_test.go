@@ -55,6 +55,27 @@ func TestClovaPayloadVisionAndTools(t *testing.T) {
 	}
 }
 
+func TestClovaPayloadToolResult(t *testing.T) {
+	body := []byte(`{"model":"HCX-DASH-002","messages":[{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"lookup","arguments":"{}"}}]},{"role":"tool","content":"x","tool_call_id":"c1"}],"tools":[{"type":"function","function":{"name":"lookup","description":"find","parameters":{"type":"object"}}}]}`)
+	encoded, err := clovaPayload("HCX-DASH-002", body)
+	if err != nil {
+		t.Fatalf("payload: %v", err)
+	}
+	var payload struct {
+		Messages []map[string]any `json:"messages"`
+	}
+	if err := json.Unmarshal(encoded, &payload); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(payload.Messages) != 2 {
+		t.Fatalf("messages = %v", payload.Messages)
+	}
+	tool := payload.Messages[1]
+	if tool["role"] != "tool" || tool["toolCallId"] != "c1" {
+		t.Errorf("tool message = %v", tool)
+	}
+}
+
 func TestForwardClovaStudioNonStream(t *testing.T) {
 	reply := "event: token\ndata: {\"message\":{\"content\":\"clova\"},\"finishReason\":null}\n\nevent: token\ndata: {\"message\":{\"content\":\"-ok\"},\"finishReason\":null}\n\nevent: result\ndata: {\"message\":{\"content\":\"clova-ok\"},\"finishReason\":\"stop\",\"usage\":{\"promptTokens\":2,\"completionTokens\":2,\"totalTokens\":4}}\n\n"
 	var path, auth string

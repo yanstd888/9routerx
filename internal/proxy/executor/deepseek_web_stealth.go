@@ -328,16 +328,32 @@ func deepSeekReleaseAfterTurn(release func(), gap time.Duration) {
 // deepSeekGate caps how many requests one account has in flight.
 //
 // The key is the credential, not the client: the cap exists to stop one
-// consumer account from being hammered, and an account is per connection. The
-// map is therefore bounded by the connection table and needs no eviction, and
-// an entry lives as long as the process because a dropping policy would have to
-// decide what to do with a slot that is currently held.
+// consumer account from being hammered, and an account is shared by every
+// connection that carries the same credential. The map is therefore bounded by
+// the connection table and needs no eviction, and an entry lives as long as the
+// process because a dropping policy would have to decide what to do with a slot
+// that is currently held.
+//
+// Connections sharing an account may configure different maxConcurrency
+// values. The strictest one wins and the cap only ever tightens: the gate
+// exists to protect the account, so a connection that asks for a wider cap
+// must never widen what another connection already narrowed. Loosening would
+// also make the effective cap depend on which connection happened to arrive
+// first.
 type deepSeekGate struct {
 	mu    sync.Mutex
-	slots map[string]chan struct{}
+	slots map[string]*deepSeekGateSlots
 }
 
-var deepSeekGates = &deepSeekGate{slots: make(map[string]chan struct{})}
+var deepSeekGates = &deepSeekGate{slots: make(map[string]*deepSeekGateSlots)}
+
+// deepSeekGateSlots is one account's gate: the strictest capacity asked for,
+// the slots currently held, and the waiters queued in arrival order.
+type deepSeekGateSlots struct {
+	capacity int
+	inFlight int
+	waiters  []chan struct{}
+}
 
 // acquire takes a slot for key, waiting up to wait. The returned release is
 // safe to call more than once and must be called on every path, including the
@@ -347,49 +363,87 @@ func (g *deepSeekGate) acquire(ctx context.Context, key string, capacity int, wa
 		return func() {}, nil
 	}
 
-	slots := g.slotsFor(key, capacity)
-
-	// A free slot is taken before any timer is armed. With the wait and the
-	// slot both ready, select picks at random, so a zero or short wait would
-	// otherwise reject a request the account could serve right now.
-	select {
-	case slots <- struct{}{}:
-		return deepSeekGateRelease(slots), nil
-	default:
+	g.mu.Lock()
+	if g.slots == nil {
+		g.slots = make(map[string]*deepSeekGateSlots)
 	}
+	slots, ok := g.slots[key]
+	if !ok {
+		slots = &deepSeekGateSlots{capacity: capacity}
+		g.slots[key] = slots
+	} else if capacity < slots.capacity {
+		slots.capacity = capacity
+	}
+	if slots.inFlight < slots.capacity {
+		slots.inFlight++
+		g.mu.Unlock()
+		return g.releaseFunc(slots), nil
+	}
+	granted := make(chan struct{}, 1)
+	slots.waiters = append(slots.waiters, granted)
+	g.mu.Unlock()
 
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
-	case slots <- struct{}{}:
+	case <-granted:
+		return g.releaseFunc(slots), nil
 	case <-ctx.Done():
-		return nil, ctx.Err()
 	case <-timer.C:
-		return nil, fmt.Errorf("deepseek-web: %d requests already in flight for this account; waited %s", capacity, wait)
 	}
 
-	return deepSeekGateRelease(slots), nil
+	// The wait ended, but a release may have granted the slot in the same
+	// breath: if the waiter is no longer queued it was already handed the
+	// slot, so pass it on rather than losing it.
+	g.mu.Lock()
+	if !g.removeWaiterLocked(slots, granted) {
+		g.releaseLocked(slots)
+	}
+	g.mu.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return nil, fmt.Errorf("deepseek-web: %d requests already in flight for this account; waited %s", capacity, wait)
 }
 
-// deepSeekGateRelease returns the idempotent release for one held slot. A
-// second call must not free the slot twice: the cap would leak capacity on
-// every path that releases more than once.
-func deepSeekGateRelease(slots chan struct{}) func() {
+// releaseFunc returns the idempotent release for one held slot. A second call
+// must not free the slot twice: the cap would leak capacity on every path that
+// releases more than once.
+func (g *deepSeekGate) releaseFunc(slots *deepSeekGateSlots) func() {
 	var once sync.Once
 	return func() {
-		once.Do(func() { <-slots })
+		once.Do(func() {
+			g.mu.Lock()
+			g.releaseLocked(slots)
+			g.mu.Unlock()
+		})
 	}
 }
 
-func (g *deepSeekGate) slotsFor(key string, capacity int) chan struct{} {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	slots, ok := g.slots[key]
-	if !ok {
-		slots = make(chan struct{}, capacity)
-		g.slots[key] = slots
+// releaseLocked frees one slot and hands it to the oldest waiter, if the
+// account is still under its cap. A capacity narrowed while slots were held
+// therefore drains the holders before any waiter is admitted.
+func (g *deepSeekGate) releaseLocked(slots *deepSeekGateSlots) {
+	slots.inFlight--
+	if slots.inFlight < slots.capacity && len(slots.waiters) > 0 {
+		granted := slots.waiters[0]
+		slots.waiters = slots.waiters[1:]
+		granted <- struct{}{}
+		slots.inFlight++
 	}
-	return slots
+}
+
+// removeWaiterLocked drops a waiter that gave up, reporting whether it was
+// still queued.
+func (g *deepSeekGate) removeWaiterLocked(slots *deepSeekGateSlots, granted chan struct{}) bool {
+	for i, waiter := range slots.waiters {
+		if waiter == granted {
+			slots.waiters = append(slots.waiters[:i], slots.waiters[i+1:]...)
+			return true
+		}
+	}
+	return false
 }
 
 // deepSeekStealthLog reports the mode once per turn so a diagnosis can tell a

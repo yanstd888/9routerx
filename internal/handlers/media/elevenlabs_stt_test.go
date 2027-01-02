@@ -10,11 +10,13 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/yanstd888/9routerx/internal/db"
 	"github.com/yanstd888/9routerx/internal/providers"
+	"github.com/yanstd888/9routerx/internal/usagetracker"
 )
 
 // elevenLabsUpstream is a fake Scribe endpoint that records the forwarded
@@ -387,6 +389,41 @@ func TestHandleSTT_ElevenLabs_ResponseFormats(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestHandleSTT_ElevenLabs_InvalidUpstreamBodyIsNotBilled(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("{not json"))
+	}))
+	t.Cleanup(upstream.Close)
+	overrideElevenLabsProvider(t, providers.ProviderConfig{
+		BaseURL:    "https://api.elevenlabs.io",
+		AuthHeader: "xi-api-key",
+		AuthScheme: "raw",
+		STTURL:     upstream.URL + "/v1/speech-to-text",
+	})
+	handler := newElevenLabsSTTHandler(t)
+
+	// The recent-requests ring is the usage record this lane writes; snapshot
+	// it so a push from any other test cannot mask one from this call.
+	tracker := usagetracker.GetTracker()
+	before := tracker.GetRecent()
+
+	body, contentType := buildSTTMultipart(t, map[string]string{"model": "elevenlabs/scribe_v1"})
+	req := httptest.NewRequest("POST", "/v1/audio/transcriptions", body)
+	req.Header.Set("Content-Type", contentType)
+	rec := httptest.NewRecorder()
+
+	handler.HandleAudioTranscriptions(rec, req)
+
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if after := tracker.GetRecent(); !reflect.DeepEqual(before, after) {
+		t.Fatalf("invalid upstream body was recorded as usage: before %v, after %v", before, after)
 	}
 }
 

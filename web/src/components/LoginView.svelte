@@ -147,7 +147,7 @@
         // login attempt never issues a session, so set the new password from
         // the local host (or set INITIAL_PASSWORD) before retrying.
         mustChange = true
-        errorMessage = err instanceof Error ? err.message : 'Default password must be changed before remote access.'
+        errorMessage = err instanceof Error ? err.message : t('Default password must be changed before remote access.')
       } else {
         errorMessage = err instanceof Error ? err.message : 'Invalid password'
         if (typeof failure?.retryAfter === 'number') retryAfter = failure.retryAfter
@@ -258,7 +258,7 @@
     <!-- Pills live top-right on every viewport (owner request: on mobile they
          belong in the header corner, not below the panel) -->
     <nav class="flex items-center gap-2" aria-label={t('Resources')}>
-      <a href={DOCS_URL} target="_blank" rel="noopener noreferrer" class="gl-pill gl-uiverse">docs</a>
+      <a href={DOCS_URL} target="_blank" rel="noopener noreferrer" class="gl-pill gl-uiverse">{t("docs")}</a>
       <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer" class="gl-pill gl-uiverse">github</a>
     </nav>
   </header>
@@ -367,13 +367,13 @@
                   <form onsubmit={handleSubmit} class="flex flex-col gap-4">
                     {#if isSsoEnabled && !ssoAvailable}
                       <p class="text-xs text-[var(--9x-wait)] text-center font-code leading-relaxed">
-                        {activeSsoType === 'saml' ? 'SAML SSO' : 'OIDC'} login is enabled, but configuration is incomplete. Password login is still available for recovery.
+                        {activeSsoType === 'saml' ? 'SAML SSO' : 'OIDC'} {t("login is enabled, but configuration is incomplete. Password login is still available for recovery.")}
                       </p>
                     {/if}
 
                     {#if authMode === 'both' && ssoAvailable}
                       <p class="text-xs text-[var(--9x-ink)]/50 text-center font-code">
-                        Password and {activeSsoType === 'saml' ? 'SAML SSO' : 'OIDC'} login are both enabled.
+                        {t("Password and")} {activeSsoType === 'saml' ? 'SAML SSO' : 'OIDC'} {t("login are both enabled.")}
                       </p>
                     {/if}
 
@@ -422,7 +422,7 @@
                         <span class="gl-dots" aria-hidden="true"><i></i><i></i><i></i></span>
                         <span>{t('routing...')}</span>
                       {:else if retryAfter > 0}
-                        <span>wait {retryAfter}s</span>
+                        <span>{t("wait")} {retryAfter}s</span>
                       {:else}
                         <span>{t('sign in')}</span>
                       {/if}
@@ -468,9 +468,9 @@
         <!-- Desktop >=1024px only: infrastructure status column -->
         <aside class="hidden lg:flex flex-col gap-2 pt-2 font-code text-[11px] text-[var(--9x-ink)]/45 shrink-0" aria-hidden="true">
           <span class="text-[var(--9x-ink)]/60 tracking-[0.14em]">9RouterX &middot; 9R Next Go Generation</span>
-          <span>gateway &middot; <span class="text-[var(--9x-ok)]">ready</span></span>
-          <span>region &middot; local</span>
-          {#if version}<span>version &middot; v{version}</span>{/if}
+          <span>{t("gateway ·")} <span class="text-[var(--9x-ok)]">{t("ready")}</span></span>
+          <span>{t("region · local")}</span>
+          {#if version}<span>{t("version · v")}{version}</span>{/if}
         </aside>
       {/if}
     </div>

@@ -159,6 +159,10 @@ func clovaPayload(model string, body []byte) ([]byte, error) {
 		role, _ := message["role"].(string)
 		switch role {
 		case "system", "assistant":
+		case "tool":
+			if mode != "tools" {
+				role = "user"
+			}
 		default:
 			role = "user"
 		}

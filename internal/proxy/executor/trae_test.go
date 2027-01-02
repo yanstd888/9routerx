@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/yanstd888/9routerx/internal/providers"
 )
@@ -196,5 +197,115 @@ func TestTraeStreamUpstreamBoundsLine(t *testing.T) {
 		func(string, jsontext.Value) (bool, error) { return false, nil })
 	if err == nil {
 		t.Fatal("an oversized line was read without an error")
+	}
+}
+
+// TestTraeTextState_RevisedItemKeepsPrefixAndUTF8 covers finding 338: upstream
+// revises an earlier plan item after later items were already emitted. An
+// append-only stream cannot retract text, but every emitted piece must be valid
+// UTF-8 and the corrected text must be re-emitted instead of silently dropped.
+func TestTraeTextState_RevisedItemKeepsPrefixAndUTF8(t *testing.T) {
+	t.Run("grow earlier item", func(t *testing.T) {
+		s := &traeTextState{thoughts: map[string]string{}}
+		var out strings.Builder
+		feed := func(id, thought string) {
+			piece := s.render(id, thought)
+			if !utf8.ValidString(piece) {
+				t.Fatalf("emitted invalid UTF-8 piece: %q", piece)
+			}
+			out.WriteString(piece)
+		}
+
+		feed("a", "abc")
+		feed("b", "def")
+		feed("a", "abcd") // longer revision of an earlier item
+
+		if !utf8.ValidString(out.String()) {
+			t.Fatalf("emitted invalid UTF-8: %q", out.String())
+		}
+		if !strings.Contains(out.String(), "abcd") {
+			t.Fatalf("corrected revision dropped, emitted %q", out.String())
+		}
+		if !strings.Contains(out.String(), "def") {
+			t.Fatalf("later item dropped, emitted %q", out.String())
+		}
+		if !strings.HasSuffix(out.String(), "def") {
+			t.Fatalf("corrected tail not re-emitted, emitted %q", out.String())
+		}
+	})
+
+	t.Run("revision straddles multibyte rune", func(t *testing.T) {
+		s := &traeTextState{thoughts: map[string]string{}}
+		var out strings.Builder
+		feed := func(id, thought string) {
+			piece := s.render(id, thought)
+			if !utf8.ValidString(piece) {
+				t.Fatalf("emitted invalid UTF-8 piece: %q", piece)
+			}
+			out.WriteString(piece)
+		}
+
+		feed("a", "a")
+		feed("b", "é") // 2 bytes
+		feed("a", "ab")
+
+		if !utf8.ValidString(out.String()) {
+			t.Fatalf("emitted invalid UTF-8: %q", out.String())
+		}
+		if !strings.Contains(out.String(), "bé") {
+			t.Fatalf("corrected revision dropped, emitted %q", out.String())
+		}
+	})
+}
+
+// TestForwardTrae_StreamErrorEventTerminates: an `error` event from Trae must
+// still close the SSE stream with a finish chunk and the [DONE] sentinel, so a
+// client stops waiting instead of reading the close as a truncated answer.
+func TestForwardTrae_StreamErrorEventTerminates(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/chat_sessions"):
+			w.Header().Set("Content-Type", "application/json")
+			json.MarshalWrite(w, map[string]any{
+				"code": 0,
+				"data": map[string]any{"chat_session_id": "sess-err", "message_id": "msg-err"},
+			})
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/events"):
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "event: error\ndata: {\"code\":\"rate_limited\",\"message\":\"slow down\"}\n\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	cfg := &providers.ProviderConfig{BaseURL: upstream.URL}
+	body, _ := json.Marshal(map[string]any{
+		"model":    "auto",
+		"stream":   true,
+		"messages": []map[string]any{{"role": "user", "content": "hi"}},
+	})
+	rec := httptest.NewRecorder()
+	err := ForwardTrae(rec, &Request{
+		Ctx:      context.Background(),
+		Client:   upstream.Client(),
+		Config:   cfg,
+		APIKey:   "jwt-token",
+		Body:     body,
+		IsStream: true,
+	})
+	if err != nil {
+		t.Fatalf("ForwardTrae: %v", err)
+	}
+
+	got := rec.Body.String()
+	if !strings.Contains(got, "trae rate_limited: slow down") {
+		t.Errorf("missing error frame in output:\n%s", got)
+	}
+	if !strings.Contains(got, `"finish_reason":"stop"`) {
+		t.Errorf("missing terminal finish chunk in output:\n%s", got)
+	}
+	if !strings.HasSuffix(got, "data: [DONE]\n\n") {
+		t.Errorf("stream does not end with the [DONE] sentinel:\n%s", got)
 	}
 }

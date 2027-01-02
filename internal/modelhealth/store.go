@@ -3,6 +3,7 @@ package modelhealth
 
 import (
 	json "encoding/json/v2"
+	"fmt"
 	"strings"
 
 	"github.com/yanstd888/9routerx/internal/db"
@@ -33,21 +34,28 @@ func (s RepoStore) SetKV(scope, key, value string) error {
 
 // DisabledModels returns the current disabled list for one provider.
 //
-// The value is decoded leniently: a missing row is an empty list, and a
-// malformed one is treated as empty rather than as an error, because the loop
-// is about to overwrite it anyway and refusing to read it would stop the
-// loop from working.
+// A missing row is an empty list. A malformed row is an error, not an empty
+// list: callers do read-modify-write (disable/enable then save), so reporting
+// it as empty would persist nil plus one entry and silently drop every other
+// disabled model.
 func (s RepoStore) DisabledModels(provider string) ([]string, error) {
 	raw, err := s.GetKV("disabledModels", provider)
 	if err != nil {
 		return nil, err
 	}
+	return decodeDisabledModels(raw)
+}
+
+// decodeDisabledModels parses a stored disabled list. Empty is nil, and a
+// malformed value is returned as an error so a read-modify-write caller aborts
+// instead of overwriting the other entries.
+func decodeDisabledModels(raw string) ([]string, error) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, nil
 	}
 	var ids []string
 	if err := json.Unmarshal([]byte(raw), &ids); err != nil {
-		return nil, nil
+		return nil, fmt.Errorf("decode disabled models: %w", err)
 	}
 	return ids, nil
 }

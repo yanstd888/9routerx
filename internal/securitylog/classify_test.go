@@ -99,6 +99,90 @@ func TestClassifyProbeSignatures(t *testing.T) {
 	}
 }
 
+func TestLenientQueryUnescape(t *testing.T) {
+	tests := map[string]string{
+		"a%20b": "a b",
+		"a+b":   "a b",
+		"%zz":   "%zz",
+		"%2":    "%2",
+		"100%":  "100%",
+		"%2541": "%41",
+		"":      "",
+	}
+	for in, want := range tests {
+		if got := lenientQueryUnescape(in); got != want {
+			t.Errorf("lenientQueryUnescape(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestMatchProbeDecodeEvasion(t *testing.T) {
+	tests := []struct {
+		name      string
+		scope     string
+		wantMatch bool
+		wantLabel string
+	}{
+		{
+			name:      "single_encoded_sql_still_matches",
+			scope:     "?id=1%27%20OR%201=1",
+			wantMatch: true,
+			wantLabel: "SQL injection attempt",
+		},
+		{
+			name:      "malformed_escape_does_not_disable_decode",
+			scope:     "?q=%75nion%20%73elect%201%zz",
+			wantMatch: true,
+			wantLabel: "SQL injection attempt",
+		},
+		{
+			name:      "double_encoded_sql",
+			scope:     "?q=%2575nion%2520%2573elect",
+			wantMatch: true,
+			wantLabel: "SQL injection attempt",
+		},
+		{
+			name:      "triple_encoded_sql_at_bound",
+			scope:     "%252575nion",
+			wantMatch: true,
+			wantLabel: "SQL injection attempt",
+		},
+		{
+			name:      "double_encoded_path_traversal",
+			scope:     "/static/%252fproc%252fself",
+			wantMatch: true,
+			wantLabel: "Path traversal attempt",
+		},
+		{
+			name:      "malformed_prefix_preserved_then_decoded",
+			scope:     "?q=%zz%20%75nion",
+			wantMatch: true,
+			wantLabel: "SQL injection attempt",
+		},
+		{
+			name:      "plain_scope_no_match",
+			scope:     "/v1/models",
+			wantMatch: false,
+		},
+		{
+			name:      "lone_malformed_escape_no_match",
+			scope:     "/v1/models%zz",
+			wantMatch: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, label := MatchProbe(tt.scope)
+			if got != tt.wantMatch {
+				t.Fatalf("MatchProbe(%q) match = %v, want %v", tt.scope, got, tt.wantMatch)
+			}
+			if tt.wantLabel != "" && label != tt.wantLabel {
+				t.Errorf("MatchProbe(%q) label = %q, want %q", tt.scope, label, tt.wantLabel)
+			}
+		})
+	}
+}
+
 func TestClassifyEvents(t *testing.T) {
 	t.Run("auth_flow_detail_password_is_not_probe", func(t *testing.T) {
 		// In auth flows, detail mentions password without triggering probe

@@ -36,10 +36,11 @@ const oauthTokenBodyLimit = 4 << 10
 
 // OAuthTokenResponse is the JSON response from a token refresh endpoint.
 type OAuthTokenResponse struct {
-	AccessToken string `json:"access_token"`
-	ExpiresIn   int    `json:"expires_in"`
-	Scope       string `json:"scope,omitempty"`
-	TokenType   string `json:"token_type,omitempty"`
+	AccessToken  string `json:"access_token"`
+	RefreshToken string `json:"refresh_token,omitempty"` // rotated by some endpoints; empty means keep the stored one
+	ExpiresIn    int    `json:"expires_in"`
+	Scope        string `json:"scope,omitempty"`
+	TokenType    string `json:"token_type,omitempty"`
 }
 
 // KnownOAuthConfigs maps provider IDs to their OAuth client configuration for token refresh.
@@ -289,10 +290,23 @@ func ParseRefreshResponse(body []byte) (*OAuthTokenResponse, error) {
 	return &resp, nil
 }
 
+// defaultOAuthTokenLifetime bounds a refreshed token whose endpoint omitted
+// expires_in. OAuth 2.0 makes expires_in optional, so a zero value means the
+// lifetime is unknown, not that the token expires now.
+const defaultOAuthTokenLifetime = time.Hour
+
 // BuildConnectionUpdate builds a partial ConnectionData map for DB update.
 func (r *OAuthTokenResponse) BuildConnectionUpdate() map[string]any {
-	return map[string]any{
-		"accessToken": r.AccessToken,
-		"expiresAt":   time.Now().Add(time.Duration(r.ExpiresIn) * time.Second).Format(time.RFC3339),
+	lifetime := time.Duration(r.ExpiresIn) * time.Second
+	if r.ExpiresIn <= 0 {
+		lifetime = defaultOAuthTokenLifetime
 	}
+	m := map[string]any{
+		"accessToken": r.AccessToken,
+		"expiresAt":   time.Now().Add(lifetime).Format(time.RFC3339),
+	}
+	if r.RefreshToken != "" {
+		m["refreshToken"] = r.RefreshToken
+	}
+	return m
 }

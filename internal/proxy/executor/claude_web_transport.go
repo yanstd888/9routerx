@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	fhttp "github.com/bogdanfinn/fhttp"
@@ -106,6 +107,28 @@ var claudeTransportFactory = func() (claudeDoer, error) {
 	return &claudeTLSDoer{client: client}, nil
 }
 
+// claudeWebClient memoizes the transport: one client (and its connection pool
+// and cookie jar) per process, not one per request.
+var (
+	claudeTransportOnce sync.Once
+	claudeTransportDoer claudeDoer
+	claudeTransportErr  error
+)
+
+func claudeWebClient() (claudeDoer, error) {
+	claudeTransportOnce.Do(func() {
+		claudeTransportDoer, claudeTransportErr = claudeTransportFactory()
+	})
+	return claudeTransportDoer, claudeTransportErr
+}
+
+// claudeResetTransport drops the memoized client; tests use it after
+// swapping the factory or the plain-HTTP env.
+func claudeResetTransport() {
+	claudeTransportOnce = sync.Once{}
+	claudeTransportDoer, claudeTransportErr = nil, nil
+}
+
 func claudeWebPlainHTTP() bool {
 	return os.Getenv("CLAUDE_WEB_PLAIN_HTTP") == "1"
 }
@@ -114,7 +137,7 @@ func claudeWebPlainHTTP() bool {
 // lane request carries. The cookie header is supplied by the caller; it is
 // never logged.
 func claudeWebDo(ctx context.Context, method, url string, headers map[string]string, body []byte) (*http.Response, error) {
-	doer, err := claudeTransportFactory()
+	doer, err := claudeWebClient()
 	if err != nil {
 		return nil, err
 	}

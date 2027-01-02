@@ -10,7 +10,7 @@
 
 - يقلّل استهلاك رموز مخرجات الأدوات بنسبة **20–40%**.
 - يؤتمت التحويل الاحتياطي على مستويات (**اشتراك ← اقتصادي ← مجاني**).
-- يوجّه الطلبات إلى **<!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> مدخل مزوّد ذكاء اصطناعي** و**<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> نموذجًا مجانيًا** دون عبء بيئة تشغيل Node.js.
+- يوجّه الطلبات إلى **<!-- GEN:PROVIDERCOUNT total -->417<!-- /GEN --> مدخل مزوّد ذكاء اصطناعي** و**<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> نموذجًا مجانيًا** دون عبء بيئة تشغيل Node.js.
 
 ## البدء السريع
 
@@ -91,7 +91,7 @@ curl http://127.0.0.1:20128/v1/chat/completions \
 
 ## كتالوج مزوّدي الذكاء الاصطناعي المجانيين والنماذج دون مفتاح
 
-يدعم 9RouterX **<!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> مدخل مزوّد ذكاء اصطناعي** و**<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> نموذجًا مجانيًا** (<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> منها دون مفتاح). يمكن استخدام النماذج المجانية دون مفتاح API مدفوع — وهي مفيدة لتجربة البوابة دون تكلفة.
+يدعم 9RouterX **<!-- GEN:PROVIDERCOUNT total -->417<!-- /GEN --> مدخل مزوّد ذكاء اصطناعي** و**<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> نموذجًا مجانيًا** (<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> منها دون مفتاح). يمكن استخدام النماذج المجانية دون مفتاح API مدفوع — وهي مفيدة لتجربة البوابة دون تكلفة.
 
 افتح **Free Providers** في لوحة التحكم لعرض الكتالوج الكامل، أو راجع قسم [Free AI Providers and Keyless Models Catalog](../../../README.md#free-ai-providers-and-keyless-models-catalog) في README الإنجليزي.
 

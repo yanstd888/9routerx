@@ -57,9 +57,14 @@ func RequireApiKey(repo *db.Repo) func(http.Handler) http.Handler {
 			var err error
 			cacheHit := false
 			if cached, ok := cache.Get(lookup); ok {
-				apiKeyObj = cached.(*models.APIKey)
-				cacheHit = true
-			} else {
+				// A typed-nil (or otherwise foreign) entry must not count as a
+				// hit: it would skip both the verify step and the nil check.
+				if cachedKey, ok := cached.(*models.APIKey); ok && cachedKey != nil {
+					apiKeyObj = cachedKey
+					cacheHit = true
+				}
+			}
+			if !cacheHit {
 				apiKeyObj, err = resolveApiKey(repo, lookup, apiKeyString)
 				if err != nil {
 					log.Error("auth", "DB lookup error", "error", err)

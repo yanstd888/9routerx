@@ -194,6 +194,10 @@ func ForwardGithubClaudeMessages(w http.ResponseWriter, req *Request, model stri
 	}
 	resp, err := proxy.DoRequest(ctx, req.Client, "POST", url, headers, body)
 	if err != nil {
+		var ue *proxy.UpstreamError
+		if errors.As(err, &ue) && ue.StatusCode == http.StatusBadRequest {
+			normalizeGithubContextError(ue)
+		}
 		return fmt.Errorf("ForwardGithubClaudeMessages upstream: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()

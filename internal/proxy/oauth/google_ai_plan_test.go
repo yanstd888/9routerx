@@ -88,6 +88,42 @@ func newGoogleAiPlanPSD(key *DPoPKey) map[string]string {
 	return map[string]string{"dpopJwk": key.PSDFields()["dpopJwk"]}
 }
 
+// TestGoogleAiPlanClientConfigUsesEnvOverrides proves the refresh path reads
+// the same env overrides as the sign-in handler: a deployment configured only
+// by environment must renew with the credentials it signed in with.
+func TestGoogleAiPlanClientConfigUsesEnvOverrides(t *testing.T) {
+	t.Setenv("GOOGLE_AI_PLAN_OAUTH_CLIENT_ID", "env-client-id")
+	t.Setenv("GOOGLE_AI_PLAN_OAUTH_CLIENT_SECRET", "env-client-secret")
+
+	clientID, clientSecret := googleAiPlanClientConfig()
+	if clientID != "env-client-id" || clientSecret != "env-client-secret" {
+		t.Errorf("googleAiPlanClientConfig() = (%q, %q), want the env overrides", clientID, clientSecret)
+	}
+}
+
+// TestGoogleAiPlanClientConfigFallsBackToKnownConfig covers the map entry as
+// the fallback when the environment carries nothing.
+func TestGoogleAiPlanClientConfigFallsBackToKnownConfig(t *testing.T) {
+	t.Setenv("GOOGLE_AI_PLAN_OAUTH_CLIENT_ID", "")
+	t.Setenv("GOOGLE_AI_PLAN_OAUTH_CLIENT_SECRET", "")
+	orig, had := providers.KnownOAuthConfigs["google-ai-plan"]
+	providers.KnownOAuthConfigs["google-ai-plan"] = providers.OAuthClientConfig{
+		ClientID: "map-client-id", ClientSecret: "map-client-secret",
+	}
+	t.Cleanup(func() {
+		if had {
+			providers.KnownOAuthConfigs["google-ai-plan"] = orig
+			return
+		}
+		delete(providers.KnownOAuthConfigs, "google-ai-plan")
+	})
+
+	clientID, clientSecret := googleAiPlanClientConfig()
+	if clientID != "map-client-id" || clientSecret != "map-client-secret" {
+		t.Errorf("googleAiPlanClientConfig() = (%q, %q), want the KnownOAuthConfigs entry", clientID, clientSecret)
+	}
+}
+
 // TestGoogleAiPlanRefreshSignsEveryRequest proves the DPoP binding: without a
 // verifiable proof on the wire the grant cannot be redeemed, and with one the
 // endpoint's tokens come back unchanged.

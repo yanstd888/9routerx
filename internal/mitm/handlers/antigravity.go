@@ -69,6 +69,9 @@ func HandleAntigravity(w http.ResponseWriter, r *http.Request, body []byte) {
 	if isStream || upstream.Header.Get("Content-Type") == "text/event-stream" {
 		_ = PipeSSE(upstream, w)
 	} else {
-		_ = PipeJSON(upstream, w)
+		if err := PipeJSON(upstream, w); err != nil {
+			SendError(w, http.StatusBadGateway, err.Error())
+			return
+		}
 	}
 }

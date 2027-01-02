@@ -3,6 +3,7 @@ package securitylog
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -164,7 +165,11 @@ func (r *Recorder) DroppedCount() uint64 {
 	return r.dropped.Load()
 }
 
+// errClosed is returned by Flush once the recorder's worker has stopped.
+var errClosed = errors.New("securitylog recorder closed")
+
 // Flush blocks until all currently queued events are written to the database.
+// It returns errClosed if the recorder is closed while flushing.
 func (r *Recorder) Flush(ctx context.Context) error {
 	if r == nil {
 		return nil
@@ -177,9 +182,13 @@ func (r *Recorder) Flush(ctx context.Context) error {
 			return nil
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-r.doneCh:
+			return errClosed
 		}
 	case <-ctx.Done():
 		return ctx.Err()
+	case <-r.doneCh:
+		return errClosed
 	}
 }
 

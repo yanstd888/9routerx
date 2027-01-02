@@ -205,7 +205,35 @@ func isBlockedIpv6Groups(g []int) bool {
 }
 
 func normalizeHost(hostname string) string {
-	return strings.ToLower(strings.TrimRight(hostname, "."))
+	host := strings.ToLower(strings.TrimRight(hostname, "."))
+	// An IPv6 zone scopes a literal to an interface ("fe80::1%eth0", or
+	// "::1%25lo" in a URL, which url.Parse decodes to "::1%lo"). The zone is
+	// not part of the address, and net.ParseIP rejects it, so leaving it in
+	// makes the literal look like a DNS name and skips every address check.
+	if i := strings.IndexByte(host, '%'); i >= 0 {
+		host = host[:i]
+	}
+	return host
+}
+
+// looksLikeAddressLiteral reports whether host is shaped like an IP address
+// rather than a DNS name: it carries a colon (IPv6, including a zone) or only
+// digits, dots, hex digits and the "x" of an inet_aton form ("127.1",
+// "0x7f000001", "2130706433"). The literal parsers reject several of those
+// spellings, so a failed resolution of such a host must not be read as safe.
+func looksLikeAddressLiteral(host string) bool {
+	if strings.Contains(host, ":") {
+		return true
+	}
+	if host == "" {
+		return false
+	}
+	for _, c := range host {
+		if (c < '0' || c > '9') && c != '.' && c != 'x' && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func isBlockedHost(host string) bool {
@@ -382,6 +410,9 @@ func assertPublicURLHost(rawURL string) (string, error) {
 		return "", fmt.Errorf("blocked URL: empty host")
 	}
 	normalized := normalizeHost(host)
+	if normalized == "" {
+		return "", fmt.Errorf("blocked URL: empty host")
+	}
 	if isBlockedHost(normalized) {
 		return "", fmt.Errorf("blocked URL: internal host")
 	}
@@ -392,6 +423,13 @@ func assertPublicURLHost(rawURL string) (string, error) {
 // Returns an error if the URL is blocked (SSRF prevention).
 // Matches Next.js assertPublicUrl in src/shared/utils/ssrfGuard.js (hardened #3714).
 func AssertPublicURL(rawURL string) error {
+	return AssertPublicURLContext(context.Background(), rawURL)
+}
+
+// AssertPublicURLContext is AssertPublicURL with a caller context for the DNS
+// lookup, so a redirect or probe stops resolving when the request deadline
+// expires or the client disconnects.
+func AssertPublicURLContext(ctx context.Context, rawURL string) error {
 	normalized, err := assertPublicURLHost(rawURL)
 	if err != nil {
 		return err
@@ -404,9 +442,16 @@ func AssertPublicURL(rawURL string) error {
 	// Non-literal hostname: DNS resolve and check all returned addresses so
 	// DNS-rebinding / wildcard DNS hostnames pointing at private IPs are
 	// rejected too.
-	addrs, err := ResolvePublicAddrs(context.Background(), normalized)
+	addrs, err := ResolvePublicAddrs(ctx, normalized)
 	if err != nil {
-		// Resolution failure isn't an SSRF signal by itself — let subsequent fetch fail with clearer error
+		// An address-shaped host that neither parsed as a literal nor
+		// resolved cannot be judged by anyone downstream, and a dialer may
+		// still accept a spelling the parsers reject, so refuse it. A plain
+		// DNS name is different: resolution failure isn't an SSRF signal by
+		// itself, and the subsequent fetch fails with a clearer error.
+		if looksLikeAddressLiteral(normalized) {
+			return fmt.Errorf("blocked URL: address-like host did not resolve")
+		}
 		return nil
 	}
 	for _, ip := range addrs {

@@ -63,12 +63,13 @@ const (
 
 // Server is the MITM TLS proxy server.
 type Server struct {
-	baseDir  string
-	listener net.Listener
-	mu       sync.Mutex
-	running  bool
-	conns    sync.WaitGroup        // tracks in-flight handleConn goroutines
-	active   map[net.Conn]struct{} // connections closed on Stop (guarded by mu)
+	baseDir    string
+	listener   net.Listener
+	mu         sync.Mutex
+	running    bool
+	acceptDone chan struct{}         // closed when the current accept loop exits
+	conns      sync.WaitGroup        // tracks in-flight handleConn goroutines
+	active     map[net.Conn]struct{} // connections closed on Stop (guarded by mu)
 }
 
 // NewServer creates a MITM server with root CA in the given base directory.
@@ -128,31 +129,42 @@ func (s *Server) Start() error {
 
 	s.listener = listener
 	s.running = true
+	done := make(chan struct{})
+	s.acceptDone = done
 
-	go s.acceptLoop()
+	go s.acceptLoop(listener, done)
 
 	log.Info("mitm", "TLS proxy listening")
 	return nil
 }
 
-func (s *Server) acceptLoop() {
+func (s *Server) acceptLoop(listener net.Listener, done chan struct{}) {
+	defer close(done)
 	for {
-		conn, err := s.listener.Accept()
+		conn, err := listener.Accept()
 		if err != nil {
-			if !s.isRunning() {
+			if !s.ownsListener(listener) {
 				return
 			}
 			log.Error("mitm", "accept error", "error", err)
 			continue
 		}
-		s.conns.Add(1)
 		s.mu.Lock()
+		// The loop may have accepted this connection just before Stop closed
+		// the listener. Check ownership before Add: a positive Add racing
+		// WaitGroup.Wait is a misuse, and a new Start must not inherit an old
+		// loop's connection.
+		if !s.running || s.listener != listener {
+			s.mu.Unlock()
+			_ = conn.Close()
+			return
+		}
 		if len(s.active) >= maxConnections {
 			s.mu.Unlock()
-			s.conns.Done()
 			_ = conn.Close()
 			continue
 		}
+		s.conns.Add(1)
 		s.active[conn] = struct{}{}
 		s.mu.Unlock()
 		go func() {
@@ -167,11 +179,13 @@ func (s *Server) acceptLoop() {
 	}
 }
 
-// isRunning reads s.running under the mutex (acceptLoop runs on Stop's caller).
-func (s *Server) isRunning() bool {
+// ownsListener reports whether listener still belongs to the running server.
+// An old accept loop must not spin on a closed listener after a fast
+// Stop-then-Start replaced it.
+func (s *Server) ownsListener(listener net.Listener) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.running
+	return s.running && s.listener == listener
 }
 
 func (s *Server) handleConn(conn net.Conn) {
@@ -230,8 +244,12 @@ func (s *Server) handleConn(conn net.Conn) {
 func (s *Server) Stop() {
 	s.mu.Lock()
 	s.running = false
-	if s.listener != nil {
-		_ = s.listener.Close()
+	listener := s.listener
+	s.listener = nil
+	done := s.acceptDone
+	s.acceptDone = nil
+	if listener != nil {
+		_ = listener.Close()
 	}
 	for conn := range s.active {
 		_ = conn.Close()
@@ -239,6 +257,11 @@ func (s *Server) Stop() {
 	s.mu.Unlock()
 
 	s.conns.Wait()
+	// Join the accept loop so a fast Stop-then-Start cannot leave two loops
+	// (or a loop from the previous run) alive.
+	if done != nil {
+		<-done
+	}
 }
 
 // IsRunning returns whether the server is active.

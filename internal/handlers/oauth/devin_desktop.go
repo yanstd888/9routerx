@@ -44,7 +44,10 @@ func (h *OAuthHandler) HandleDevinAuthorize(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	verifier := base64.RawURLEncoding.EncodeToString(raw[:])
-	state := randomString(32)
+	state := randomStringOr500(w, 32)
+	if state == "" {
+		return
+	}
 	devinLogin.Lock()
 	for key, session := range devinLogin.sessions {
 		if time.Since(session.created) > 10*time.Minute {

@@ -383,7 +383,7 @@ func (l *chanListener) Addr() net.Addr { return &net.TCPAddr{} }
 func TestAcceptLoopCapsConnections(t *testing.T) {
 	l := newChanListener()
 	s := &Server{baseDir: t.TempDir(), listener: l, active: make(map[net.Conn]struct{}), running: true}
-	go s.acceptLoop()
+	go s.acceptLoop(l, make(chan struct{}))
 
 	const maxConns = 64
 	const extra = 50

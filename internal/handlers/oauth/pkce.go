@@ -210,16 +210,23 @@ func (h *OAuthHandler) HandlePKCEAuthorize(w http.ResponseWriter, r *http.Reques
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "unsupported provider (want claude|codex|xai|gitlab)")
 		return
 	}
-	redirectURI := callbackRedirectURIFor(cfg, r)
-	state := r.URL.Query().Get("state")
+	redirectURI := callbackRedirectURIFor(cfg, r, h.settingsRaw())
+	state := queryOrRandomState(w, r)
 	if state == "" {
-		state = randomString(32)
+		return
 	}
-	verifier := pkceVerifier()
+	verifier, err := pkceVerifier()
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to generate PKCE verifier")
+		return
+	}
 	challenge := sha256Base64(verifier)
 	nonce := ""
 	if cfg.nonce {
-		nonce = randomString(32)
+		nonce = randomStringOr500(w, 32)
+		if nonce == "" {
+			return
+		}
 	}
 	// The loopback proxy start must present this pair back, so it is kept
 	// server-side rather than trusted from the caller (X-fb59c8c620). The
@@ -347,7 +354,7 @@ func exchangeFail(status int, format string, args ...any) *exchangeError {
 // resolvePKCEExchange validates the request and fills in the provider's
 // endpoints. The only network I/O is xAI's OIDC discovery; everything else is
 // pure validation so a bad request never reaches the token endpoint.
-func resolvePKCEExchange(body pkceExchangeBody, r *http.Request) (*pkceExchange, *exchangeError) {
+func resolvePKCEExchange(body pkceExchangeBody, r *http.Request, raw ...map[string]any) (*pkceExchange, *exchangeError) {
 	cfg := pkceLookup(body.Provider)
 	if cfg == nil {
 		return nil, exchangeFail(http.StatusBadRequest, "unsupported provider (want claude|codex|chatgpt|xai|gitlab)")
@@ -373,7 +380,7 @@ func resolvePKCEExchange(body pkceExchangeBody, r *http.Request) (*pkceExchange,
 		codeVerifier: body.CodeVerifier,
 		state:        body.State,
 		name:         body.Name,
-		redirectURI:  exchangeRedirectURIFor(cfg, r, body.RedirectURI, body.RedirectUri),
+		redirectURI:  exchangeRedirectURIFor(cfg, r, body.RedirectURI, body.RedirectUri, firstRaw(raw)),
 		clientID:     cfg.clientID,
 		clientSecret: body.ClientSecret,
 		tokenURL:     cfg.tokenURL,
@@ -679,7 +686,7 @@ func (h *OAuthHandler) HandlePKCEExchange(w http.ResponseWriter, r *http.Request
 	if !readOptionalJSONBody(w, r, &body) {
 		return
 	}
-	ex, fail := resolvePKCEExchange(body, r)
+	ex, fail := resolvePKCEExchange(body, r, h.settingsRaw())
 	if fail != nil {
 		handlerutil.WriteJSONError(w, fail.status, fail.message)
 		return
@@ -695,13 +702,14 @@ func (h *OAuthHandler) HandlePKCEExchange(w http.ResponseWriter, r *http.Request
 	})
 }
 
-// pkceVerifier generates a PKCE code verifier (unreserved chars only).
-func pkceVerifier() string {
+// pkceVerifier generates a PKCE code verifier (unreserved chars only). It
+// fails closed: a crypto/rand error is returned instead of a weaker value.
+func pkceVerifier() (string, error) {
 	b := make([]byte, 48)
 	if _, err := rand.Read(b); err != nil {
-		return randomString(64)
+		return "", fmt.Errorf("generate PKCE verifier: %w", err)
 	}
-	return base64.RawURLEncoding.EncodeToString(b)
+	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
 type oidcEndpoints struct{ authorizeURL, tokenURL string }

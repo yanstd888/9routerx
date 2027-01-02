@@ -260,7 +260,7 @@
       >
         <span class="text-[11px] font-semibold text-green-700 dark:text-amber-400 flex items-center gap-1">
           <span class="material-symbols-outlined text-[14px]">arrow_upward</span>
-          <span class="truncate">New version available: v{updateInfo.latestVersion}</span>
+          <span class="truncate">{t("New version available: v")}{updateInfo.latestVersion}</span>
         </span>
         <div class="flex items-center gap-1.5">
           <button
@@ -298,8 +298,8 @@
           <a
             href={TAB_ROUTES[entry.id]}
             onclick={(e) => handleNav(entry.id, e)}
-            title={iconRail ? undefined : entry.label}
-            data-tip={entry.label}
+            title={iconRail ? undefined : t(entry.label)}
+            data-tip={t(entry.label)}
             class="flex items-center {iconRail
               ? 'justify-center'
               : 'gap-2'} glyph-rail-tip px-3 py-1.5 rounded-lg transition-all group cursor-pointer {pinActive
@@ -312,7 +312,7 @@
                 : 'group-hover:text-primary transition-colors'}">{entry.icon}</span
             >
             {#if !iconRail}
-              <span class="text-[13px] flex-1">{entry.label}</span>
+              <span class="text-[13px] flex-1">{t(entry.label)}</span>
             {/if}
             {#if pinBadge && !iconRail}
               <span
@@ -359,7 +359,7 @@
             aria-expanded={groupOpen}
               class="glyph-rail-hide w-full flex items-center gap-1.5 px-3 mb-2 text-text-muted/60 uppercase tracking-wider cursor-pointer"
             >
-              <span class="text-xs font-semibold">{group.label}</span>
+              <span class="text-xs font-semibold">{t(group.label)}</span>
               <span
                 class="material-symbols-outlined text-[16px] transition-transform duration-200 {groupOpen
                 ? ''
@@ -380,9 +380,9 @@
               type="button"
               onclick={() => toggleAccordion(entry.id)}
               aria-expanded={isOpen}
-              aria-label={entry.label}
-              title={iconRail ? undefined : entry.label}
-              data-tip={entry.label}
+              aria-label={t(entry.label)}
+              title={iconRail ? undefined : t(entry.label)}
+              data-tip={t(entry.label)}
               class="w-full flex items-center {iconRail
                 ? 'justify-center'
                 : 'gap-2'} glyph-rail-tip px-3 py-1.5 rounded-lg transition-all group cursor-pointer {accordionActive
@@ -391,7 +391,7 @@
             >
               <span class="material-symbols-outlined text-[20px]">{entry.icon}</span>
               {#if !iconRail}
-                <span class="text-[13px] flex-1 text-left">{entry.label}</span>
+                <span class="text-[13px] flex-1 text-left">{t(entry.label)}</span>
                 <span
                   class="glyph-rail-hide material-symbols-outlined text-[16px] transition-transform duration-200"
                   style:transform={isOpen ? 'rotate(180deg)' : 'rotate(0deg)'}
@@ -416,7 +416,7 @@
                     >
                       {child.icon}
                     </span>
-                    <span class="text-[13px]">{child.label}</span>
+                    <span class="text-[13px]">{t(child.label)}</span>
                   </a>
                 {/each}
               </div>
@@ -427,9 +427,9 @@
             <a
               href={TAB_ROUTES[entry.id]}
               onclick={(e) => handleNav(entry.id, e)}
-              aria-label={entry.label}
-              title={iconRail ? undefined : entry.label}
-              data-tip={entry.label}
+              aria-label={t(entry.label)}
+              title={iconRail ? undefined : t(entry.label)}
+              data-tip={t(entry.label)}
               class="flex items-center {iconRail
                 ? 'justify-center'
                 : 'gap-2'} glyph-rail-tip px-3 py-1.5 rounded-lg transition-all group cursor-pointer {active
@@ -444,7 +444,7 @@
                 {entry.icon}
               </span>
               {#if !iconRail}
-                <span class="text-[13px] flex-1">{entry.label}</span>
+                <span class="text-[13px] flex-1">{t(entry.label)}</span>
               {/if}
               {#if badge && !iconRail}
                 <span

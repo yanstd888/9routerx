@@ -230,6 +230,58 @@ data: [DONE]
 	}
 }
 
+func TestChatGPTWebStreamSkipsUserEchoAndResetsPerMessage(t *testing.T) {
+	SetWebExecutorsEnabled(true)
+	defer SetWebExecutorsEnabled(false)
+
+	// A user echo longer than every assistant snapshot must never be emitted,
+	// and each assistant message must start its own prefix length.
+	const userEcho = "long user echo that must never be emitted as assistant text"
+	frames := `data: {"message":{"id":"u1","author":{"role":"user"},"content":{"content_type":"text","parts":["` + userEcho + `"]}}}
+
+data: {"message":{"id":"a1","author":{"role":"assistant"},"content":{"content_type":"text","parts":["Hello"]}}}
+
+data: {"message":{"id":"a1","author":{"role":"assistant"},"content":{"content_type":"text","parts":["Hello world"]}}}
+
+data: {"message":{"id":"a2","author":{"role":"assistant"},"content":{"content_type":"text","parts":["Ok"]}}}
+
+data: [DONE]
+
+`
+
+	fakeClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) *http.Response {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(frames)),
+				Header:     http.Header{},
+			}
+		}),
+	}
+
+	req := &Request{
+		APIKey:   "test-session-token",
+		Client:   fakeClient,
+		IsStream: true,
+		Body:     []byte(`{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hi"}]}`),
+	}
+
+	rec := httptest.NewRecorder()
+	if err := ForwardChatGPTWeb(rec, req); err != nil {
+		t.Fatalf("ForwardChatGPTWeb: %v", err)
+	}
+
+	body := rec.Body.String()
+	if strings.Contains(body, userEcho) {
+		t.Errorf("user message text leaked into assistant output:\n%s", body)
+	}
+	for _, want := range []string{`"content":"Hello"`, `"content":" world"`, `"content":"Ok"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing assistant delta %s in:\n%s", want, body)
+		}
+	}
+}
+
 // roundTripFunc adapts a function into an http.RoundTripper.
 type roundTripFunc func(*http.Request) *http.Response
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -202,5 +203,16 @@ func TestHandleUsageDashboardEmptyDB(t *testing.T) {
 	}
 	if payload.Lifetime == nil || payload.Lifetime.TotalRequests != 0 || payload.Lifetime.CacheHitRate != nil {
 		t.Errorf("empty ledger must report zero lifetime totals and no cache rate: %+v", payload.Lifetime)
+	}
+}
+
+func TestRunUsageReadRecoversPanicIntoError(t *testing.T) {
+	var wg sync.WaitGroup
+	var err error
+	wg.Add(1)
+	go runUsageRead(&wg, "test-read", &err, func() { panic("boom") })
+	wg.Wait()
+	if err == nil {
+		t.Fatal("panic was not converted into an error")
 	}
 }

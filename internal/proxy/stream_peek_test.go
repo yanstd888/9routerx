@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 // readAll is the assertion every replay case needs: whatever Peek returns as
@@ -204,5 +205,97 @@ func TestPeekFirstStreamEvent_PropagatesReadError(t *testing.T) {
 type failingReader struct{ err error }
 
 func (f *failingReader) Read([]byte) (int, error) { return 0, f.err }
+
+// TestPeekFirstStreamEvent_CancelsAParkedRead pins that cancellation reaches a
+// Read already parked in the upstream. The ctx check at the top of Read cannot
+// fire while the read is in flight, so without an interruptible read the peek
+// blocks until the upstream (or a stall watchdog) gives up.
+func TestPeekFirstStreamEvent_CancelsAParkedRead(t *testing.T) {
+	cases := []struct {
+		name string
+		new  func() (io.Reader, func())
+	}{
+		{
+			name: "closable upstream",
+			new: func() (io.Reader, func()) {
+				pr, pw := io.Pipe()
+				return pr, func() { _ = pw.Close(); _ = pr.Close() }
+			},
+		},
+		{
+			name: "plain reader",
+			new: func() (io.Reader, func()) {
+				br := &blockingReader{unblock: make(chan struct{})}
+				return br, func() { close(br.unblock) }
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r, cleanup := tc.new()
+			defer cleanup()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			go func() {
+				time.Sleep(10 * time.Millisecond)
+				cancel()
+			}()
+
+			done := make(chan error, 1)
+			go func() {
+				_, _, err := PeekFirstStreamEvent(ctx, r, 0)
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("expected context.Canceled, got %T: %v", err, err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("PeekFirstStreamEvent stayed blocked after the context was canceled")
+			}
+		})
+	}
+}
+
+// TestPeekFirstStreamEvent_CancelableContextKeepsTheUpstreamOpen guards the
+// interrupt path's happy side: registering the cancellation close must not
+// close (or disturb) a stream whose peek finishes normally.
+func TestPeekFirstStreamEvent_CancelableContextKeepsTheUpstreamOpen(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	stream := "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n"
+	upstream := &closeSpy{Reader: strings.NewReader(stream)}
+
+	_, rest, err := PeekFirstStreamEvent(ctx, upstream, 0)
+	if err != nil {
+		t.Fatalf("expected a valid first event, got error: %v", err)
+	}
+	if upstream.closed {
+		t.Error("peek closed a live upstream")
+	}
+	if got := readAll(t, rest); got != stream {
+		t.Errorf("replay changed the stream\nwant %q\ngot  %q", stream, got)
+	}
+}
+
+type blockingReader struct{ unblock chan struct{} }
+
+func (b *blockingReader) Read([]byte) (int, error) {
+	<-b.unblock
+	return 0, io.EOF
+}
+
+type closeSpy struct {
+	io.Reader
+	closed bool
+}
+
+func (c *closeSpy) Close() error {
+	c.closed = true
+	return nil
+}
 
 var _ = bytes.MinRead

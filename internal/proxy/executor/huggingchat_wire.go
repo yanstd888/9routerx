@@ -184,7 +184,21 @@ func huggingchatForm(prompt, system, parent string) huggingchatFormBody {
 	return huggingchatFormBody{data: out.Bytes(), contentType: "multipart/form-data; boundary=" + boundary}
 }
 
-func huggingchatConvert(raw []byte, id, model string) (string, []byte) {
+func huggingchatErrorMessage(raw any) string {
+	switch value := raw.(type) {
+	case string:
+		if strings.TrimSpace(value) != "" {
+			return value
+		}
+	case map[string]any:
+		if message, ok := value["message"].(string); ok && strings.TrimSpace(message) != "" {
+			return message
+		}
+	}
+	return "HuggingChat generation failed"
+}
+
+func huggingchatConvert(raw []byte, id, model string) (string, []byte, error) {
 	var frames strings.Builder
 	var content, reasoning strings.Builder
 	emit := func(field, text string) {
@@ -205,6 +219,7 @@ func huggingchatConvert(raw []byte, id, model string) (string, []byte) {
 		}
 	}
 	sawToken := false
+	failure := ""
 	for _, line := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -212,6 +227,10 @@ func huggingchatConvert(raw []byte, id, model string) (string, []byte) {
 		}
 		var event map[string]any
 		if json.Unmarshal([]byte(line), &event) != nil {
+			continue
+		}
+		if rawError, ok := event["error"]; ok && rawError != nil {
+			failure = huggingchatErrorMessage(rawError)
 			continue
 		}
 		kind, _ := event["type"].(string)
@@ -239,10 +258,17 @@ func huggingchatConvert(raw []byte, id, model string) (string, []byte) {
 				emit("content", text)
 			}
 		case "status":
-			if status, _ := event["status"].(string); status == "finished" || status == "error" {
+			status, _ := event["status"].(string)
+			if status == "finished" || status == "error" {
 				sawToken = true
 			}
+			if status == "error" {
+				failure = huggingchatErrorMessage(event["error"])
+			}
 		}
+	}
+	if failure != "" {
+		return "", nil, fmt.Errorf("%s", failure)
 	}
 	finish := map[string]any{
 		"id": id, "object": "chat.completion.chunk", "created": time.Now().Unix(),
@@ -270,5 +296,5 @@ func huggingchatConvert(raw []byte, id, model string) (string, []byte) {
 			"prompt_tokens": tokens, "completion_tokens": tokens, "total_tokens": tokens * 2,
 		},
 	})
-	return frames.String(), completion
+	return frames.String(), completion, nil
 }

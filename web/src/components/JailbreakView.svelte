@@ -1,7 +1,7 @@
 <!-- 9RouterX — source port and modifications by https://github.com/yanstd888/ — https://t.me/aiclub_id -->
 
 <script lang="ts">
-  import { t } from '../lib/i18n.svelte'
+  import { t, tCount } from '../lib/i18n.svelte'
   import { onMount } from 'svelte'
   import { sanitizeHtml } from '../lib/sanitizeHtml'
   import { api, type JailbreakDoc, type JailbreakImportEntry, type JailbreakImportResult, type JailbreakMatch, type JailbreakKeyword, type JailbreakModelConfig } from '../api/client'
@@ -206,7 +206,7 @@
   async function importFromGithub() {
     const urls = importUrls
     if (urls.length === 0) {
-      importStatus = 'Enter a repository or URL first, e.g. togg53192-cmd/jailbreaks'
+      importStatus = t('Enter a repository or URL first, e.g. togg53192-cmd/jailbreaks')
       return
     }
     importing = true
@@ -295,7 +295,7 @@
   async function runTestMatch() {
     const id = testMatchId.trim()
     if (!id) {
-      testMatchError = 'Enter a model, provider, or combo id.'
+      testMatchError = t('Enter a model, provider, or combo id.')
       return
     }
     testMatchLoading = true
@@ -850,7 +850,7 @@
   async function bindModel() {
     const id = bindModelId.trim()
     if (!id) {
-      bindError = 'Enter a model, provider, or combo id.'
+      bindError = t('Enter a model, provider, or combo id.')
       return
     }
     bindError = ''
@@ -1074,7 +1074,7 @@
       </div>
       {#if filteredPresets.length === 0}
         <p class="text-xs text-text-subtle pt-3 border-t border-border-subtle">
-          No preset matches "{presetSearch}".
+          {t('No preset matches "{query}".').replace('{query}', () => presetSearch)}
         </p>
       {:else}
       <!-- Two rows: the select-all checkboxes and the selected count stay on the
@@ -1096,10 +1096,10 @@
             onchange={toggleSelectAllFiltered}
             class="w-4 h-4 accent-brand-500"
           />
-          Select all ({filteredPresets.length})
+          {t("Select all (")}{filteredPresets.length})
         </label>
         {#if selectedPresetIds.size > 0}
-          <span class="inline-flex items-center rounded-[6px] bg-brand-500/10 border border-brand-500/30 px-1.5 py-0.5 text-[11px] font-semibold text-brand-500">{selectedPresetIds.size} selected</span>
+          <span class="inline-flex items-center rounded-[6px] bg-brand-500/10 border border-brand-500/30 px-1.5 py-0.5 text-[11px] font-semibold text-brand-500">{selectedPresetIds.size} {t("selected")}</span>
         {/if}
       </div>
       {#if selectedPresetIds.size > 0}
@@ -1142,7 +1142,7 @@
                   ? ' · ' + preset.keywords.length + ' keyword' + (preset.keywords.length > 1 ? 's' : '')
                   : ''}{preset.excludes?.length ? ' · ' + preset.excludes.length + ' excluded' : ''}
                 {#if presetUsage[preset.id ?? ''] !== undefined}
-                  · <span class="text-text-muted">{presetUsage[preset.id ?? '']} hit{presetUsage[preset.id ?? ''] === 1 ? '' : 's'}</span>
+                  · <span class="text-text-muted">{tCount(presetUsage[preset.id ?? ''], '{count} hit', '{count} hits')}</span>
                 {/if}
               </div>
             </div>
@@ -1232,7 +1232,7 @@
       </div>
       {#if filteredBindings.length === 0}
         <p class="text-xs text-text-subtle pt-3 border-t border-border-subtle">
-          No binding matches "{bindingSearch}".
+          {t('No binding matches "{query}".').replace('{query}', () => bindingSearch)}
         </p>
       {:else}
       <!-- Two rows: the select-all checkboxes and the selected count stay on the
@@ -1254,10 +1254,10 @@
             onchange={toggleSelectAllBindingsFiltered}
             class="w-4 h-4 accent-brand-500"
           />
-          Select all ({filteredBindings.length})
+          {t("Select all (")}{filteredBindings.length})
         </label>
         {#if selectedBindingIds.size > 0}
-          <span class="inline-flex items-center rounded-[6px] bg-brand-500/10 border border-brand-500/30 px-1.5 py-0.5 text-[11px] font-semibold text-brand-500">{selectedBindingIds.size} selected</span>
+          <span class="inline-flex items-center rounded-[6px] bg-brand-500/10 border border-brand-500/30 px-1.5 py-0.5 text-[11px] font-semibold text-brand-500">{selectedBindingIds.size} {t("selected")}</span>
         {/if}
       </div>
       {#if selectedBindingIds.size > 0}
@@ -1439,7 +1439,7 @@
               onclick={togglePreview}
               class="text-[11px] text-text-muted hover:text-brand-500 hover:underline"
             >
-              {previewOpen ? 'Hide' : 'Show payload'}
+              {previewOpen ? t('Hide') : t('Show payload')}
             </button>
           </div>
           {#if previewOpen}
@@ -1452,7 +1452,7 @@
                 {#if previewData.prompt}
                   <div class="p-3 rounded-[10px] bg-surface-2 border border-border-subtle">
                     <div class="text-[10px] font-semibold uppercase text-text-subtle mb-1">
-                      Injected system prompt {previewData.presetName ? `· ${previewData.presetName}` : ''}
+                      {t("Injected system prompt")} {previewData.presetName ? `· ${previewData.presetName}` : ''}
                     </div>
                     <pre class="text-xs text-text-main font-code whitespace-pre-wrap break-all max-h-40 overflow-y-auto">{previewData.prompt}</pre>
                   </div>
@@ -1602,13 +1602,13 @@
       </label>
       <KeywordRules
         label={t('Keywords (include)')}
-        hint="Every model id matching one of these rules resolves to this preset — across providers and combo legs."
+        hint={t('Every model id matching one of these rules resolves to this preset — across providers and combo legs.')}
         rules={presetForm.keywords}
         onchange={(next) => (presetForm.keywords = next)}
       />
       <KeywordRules
         label={t('Excludes (deny)')}
-        hint="Models matching one of these rules never get this preset, even when a keyword above matches."
+        hint={t('Models matching one of these rules never get this preset, even when a keyword above matches.')}
         rules={presetForm.excludes}
         onchange={(next) => (presetForm.excludes = next)}
       />
@@ -1675,7 +1675,7 @@
               <li class="flex items-center gap-3 px-3 py-2">
                 <span class="material-symbols-outlined text-[16px] text-text-subtle shrink-0">description</span>
                 <span class="text-xs text-text-main truncate flex-1">{file.name}</span>
-                <span class="text-[11px] text-text-subtle shrink-0">{(file.size / 1024).toFixed(1)} KB</span>
+                <span class="text-[11px] text-text-subtle shrink-0">{(file.size / 1024).toFixed(1)} {t("KB")}</span>
                 <button
                   type="button"
                   onclick={() => removePickedFile(index)}
@@ -1729,7 +1729,7 @@
     {#if importResult}
       <div class="space-y-1 pt-4 mt-4 border-t border-border-subtle">
         <h3 class="text-xs font-semibold text-text-main">{t('Import log')}<span class="text-text-subtle font-normal">
-            ({importResult.imported.length} imported, {importResult.refused.length} skipped)
+            ({importResult.imported.length} {t("imported,")} {importResult.refused.length} {t("skipped)")}
           </span>
         </h3>
         <textarea
@@ -1785,7 +1785,7 @@
         <p class="text-xs text-text-subtle">
           {bindingEditId
             ? 'The id is what the client sends, so it cannot change here. Unbind and re-add to bind a different id.'
-            : 'Type one model, provider, or combo id exactly as the client sends it, then pick the preset it resolves to.'}
+            : t('Type one model, provider, or combo id exactly as the client sends it, then pick the preset it resolves to.')}
         </p>
         <label class="block space-y-1.5">
           <span class="text-xs text-text-muted">{t('Model / provider / combo id')}</span>
@@ -1912,8 +1912,8 @@
              search hint. -->
         <div class="flex items-center justify-between gap-2 pt-3 border-t border-border-subtle">
           <span class="text-[11px] text-text-subtle">
-            {bulkArmFiltered.length} match{bulkArmFiltered.length === 1 ? '' : 'es'}
-            {#if bulkArmModels.length > 200} (first 200 shown){/if}
+            {tCount(bulkArmFiltered.length, '{count} match', '{count} matches')}
+            {#if bulkArmModels.length > 200} {t("(first 200 shown)")}{/if}
           </span>
           <button
             type="button"
@@ -1992,7 +1992,7 @@
 
       {#if bulkArmStatus}<p class="text-xs text-text-muted">{bulkArmStatus}</p>{/if}
       <div class="flex items-center justify-between gap-2 pt-4 border-t border-border-subtle">
-        <span class="text-xs text-text-subtle">{bulkArmPicked.size} picked</span>
+        <span class="text-xs text-text-subtle">{bulkArmPicked.size} {t("picked")}</span>
         <div class="flex gap-2">
           <Button variant="secondary" size="md" onclick={() => (bindModalOpen = false)}>{t('Cancel')}</Button>
           <Button variant="primary" size="md" onclick={saveBulkArm} disabled={bulkArmSaving || bulkArmPicked.size === 0}>

@@ -1,6 +1,6 @@
 <!-- 9RouterX — derived from the work of https://github.com/yanstd888/ — port and modifications by the maintainers — https://t.me/aiclub_id -->
 <script lang="ts">
-  import { t } from '../../lib/i18n.svelte'
+  import { t, tCount } from '../../lib/i18n.svelte'
   import { matchMemberRow, parseMember, sameProvider } from './comboMatch'
   import type { ActiveRequestItem, RecentRequestItem } from './types'
 
@@ -154,10 +154,10 @@
         <span class="cf-strategy">{strategy}</span>
       </div>
       <div class="cf-counters">
-        {#if counts.trying > 0}<span data-kind="trying">{counts.trying} trying</span>{/if}
-        {#if counts.connected > 0}<span data-kind="connected">{counts.connected} answered</span>{/if}
-        {#if counts.failed > 0}<span data-kind="failed">{counts.failed} failed</span>{/if}
-        {#if counts.idle > 0}<span data-kind="idle">{counts.idle} remaining</span>{/if}
+        {#if counts.trying > 0}<span data-kind="trying">{counts.trying} {t("trying")}</span>{/if}
+        {#if counts.connected > 0}<span data-kind="connected">{counts.connected} {t("answered")}</span>{/if}
+        {#if counts.failed > 0}<span data-kind="failed">{counts.failed} {t("failed")}</span>{/if}
+        {#if counts.idle > 0}<span data-kind="idle">{counts.idle} {t("remaining")}</span>{/if}
       </div>
     </header>
 
@@ -179,7 +179,7 @@
         <span class="material-symbols-outlined cf-chip-icon">account_tree</span>
         <span class="cf-chip-text">
           <strong>{liveCombo}</strong>
-          <small>{strategy} · {steps.length} members</small>
+          <small>{strategy} · {tCount(steps.length, '{count} members')}</small>
         </span>
       </div>
     </div>
@@ -223,12 +223,12 @@
             {#if step.status === 'failed' && steps[i + 1]}
               <p class="cf-handoff">
                 <span class="material-symbols-outlined cf-ico">south</span>
-                failed, moving to #{i + 2} {steps[i + 1].provider}
+                {t("failed, moving to #")}{i + 2} {steps[i + 1].provider}
               </p>
             {:else if step.status === 'connected'}
               <p class="cf-handoff cf-handoff-ok">
                 <span class="material-symbols-outlined cf-ico">check</span>
-                served here — member #{i + 2} and beyond are unused
+                {t("served here — member #")}{i + 2} {t("and beyond are unused")}
               </p>
             {/if}
           </div>
@@ -237,8 +237,8 @@
     </ol>
 
     <footer class="cf-legend">
-      <span data-kind="trying">trying</span>
-      <span data-kind="connected">answered</span>
+      <span data-kind="trying">{t("trying")}</span>
+      <span data-kind="connected">{t("answered")}</span>
       <span data-kind="failed">{t('failed → moves to the next one')}</span>
       <span data-kind="idle">{t('not used yet')}</span>
     </footer>

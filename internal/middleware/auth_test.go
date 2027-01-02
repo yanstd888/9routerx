@@ -504,3 +504,26 @@ func TestRequireApiKeyBatchesUsageCounter(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+func TestRequireApiKey_TypedNilCacheEntry(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	cache := keikey.DefaultAuthCache()
+	cache.Clear()
+	t.Cleanup(cache.Clear)
+	cache.Set(keikey.LookupHash("ghost-token"), (*models.APIKey)(nil))
+
+	handler := RequireApiKey(db.NewRepo(database))(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	req := httptest.NewRequest("GET", "http://example.com/v1/chat/completions", nil)
+	req.Header.Set("Authorization", "Bearer ghost-token")
+	rec := httptest.NewRecorder()
+
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("typed-nil cache entry = %d, want 401", rec.Code)
+	}
+}

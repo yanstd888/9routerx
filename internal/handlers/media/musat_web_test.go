@@ -12,6 +12,7 @@ import (
 	json "encoding/json/v2"
 
 	"github.com/yanstd888/9routerx/internal/db"
+	"github.com/yanstd888/9routerx/internal/handlers/chat"
 	"github.com/yanstd888/9routerx/internal/proxy/executor"
 )
 
@@ -145,6 +146,38 @@ func TestMusatMediaErrorMapping(t *testing.T) {
 			}
 			if !strings.Contains(rec.Body.String(), tc.code) {
 				t.Errorf("body %q missing %q", rec.Body.String(), tc.code)
+			}
+		})
+	}
+}
+
+// TestMusatWeb_InvalidBody_400 pins triage 177: a malformed body or a missing
+// prompt is a client error answered here, not a 502 from the dispatch fallback.
+func TestMusatWeb_InvalidBody_400(t *testing.T) {
+	handler, _, _, _ := setupMusatMediaHandler(t)
+	tests := []struct {
+		name string
+		call func(w http.ResponseWriter, r *http.Request, body []byte, modelInfo *chat.ModelInfo) error
+		body string
+		want string
+	}{
+		{"image malformed", handler.handleMusatWebImage, `{"prompt":`, "invalid JSON body"},
+		{"video malformed", handler.handleMusatWebVideo, `{"prompt":`, "invalid JSON body"},
+		{"image missing prompt", handler.handleMusatWebImage, `{"model":"musat-web/muse-image"}`, "missing required field: prompt"},
+		{"video missing prompt", handler.handleMusatWebVideo, `{"model":"musat-web/muse-video"}`, "missing required field: prompt"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tc.body))
+			rec := httptest.NewRecorder()
+			if err := tc.call(rec, req, []byte(tc.body), nil); err != nil {
+				t.Fatalf("handler returned error instead of a 400: %v", err)
+			}
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400: %s", rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), tc.want) {
+				t.Errorf("body %q missing %q", rec.Body.String(), tc.want)
 			}
 		})
 	}

@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
@@ -16,11 +15,6 @@ import (
 	"github.com/yanstd888/9routerx/internal/providers"
 	"github.com/yanstd888/9routerx/internal/proxy/aws"
 )
-
-// bedrockConnectTimeout bounds dialling a Bedrock runtime host. It is not a whole-request
-// deadline: DoRequest replays the signed request on transient upstream failures, and a
-// stalled dial must not eat the client's whole timeout budget.
-const bedrockConnectTimeout = 30 * time.Second
 
 // ForwardBedrock calls the Amazon Bedrock runtime.
 //
@@ -105,10 +99,10 @@ func ForwardBedrock(ctx context.Context, client *http.Client, cfg *providers.Pro
 		return nil, fmt.Errorf("sign bedrock request: %w", err)
 	}
 
-	connectCtx, cancel := context.WithTimeout(ctx, bedrockConnectTimeout)
-	defer cancel()
-
-	resp, err := DoRequest(connectCtx, client, http.MethodPost, endpoint, headers, payload)
+	// No request-scoped timeout here: the transport dialer already bounds connecting,
+	// and a context deadline would be cancelled when this helper returns, killing the
+	// streaming body the caller is still reading.
+	resp, err := DoRequest(ctx, client, http.MethodPost, endpoint, headers, payload)
 	if err != nil {
 		return nil, fmt.Errorf("forward to %s: %w", endpoint, err)
 	}

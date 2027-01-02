@@ -6,6 +6,7 @@ import (
 	json "encoding/json/v2"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -150,7 +151,10 @@ func ForwardKimchi(ctx context.Context, client *http.Client, cfg *providers.Prov
 // and the profile ARN travels in `x-amzn-codewhisperer-profile-arn`.
 func ForwardKiro(ctx context.Context, client *http.Client, cfg *providers.ProviderConfig, apiKey string, body []byte, isStream bool, psd map[string]any) (*http.Response, error) {
 	clean := cleanKiroBody(body)
-	endpoints := kiroEndpoints(cfg, psd)
+	endpoints, err := kiroEndpoints(cfg, psd)
+	if err != nil {
+		return nil, err
+	}
 
 	var lastErr error
 	for idx, endpoint := range endpoints {
@@ -222,14 +226,23 @@ func kiroEndpointFallbackStatus(status int) bool {
 		status == http.StatusNotFound
 }
 
+// awsRegionPattern guards the region interpolated into the AWS hosts below.
+// It covers every AWS partition naming shape: commercial (us-east-1),
+// GovCloud (us-gov-west-1), China (cn-north-1), ISO (us-iso-east-1) and
+// European Sovereign (eusc-de-east-1). Only letters, digits and inner hyphens
+// match, so URL authority syntax (@, :, /, ?) can never reach the host.
+var awsRegionPattern = regexp.MustCompile(`^[a-z]{2,4}(-[a-z]+)+-[0-9]+$`)
+
 // kiroEndpoints returns the ordered gateway list: Amazon surfaces first (q.*
 // before the legacy codewhisperer host), then the Kiro IDE gateway, with the
 // AWS hosts regionalized to the account's own region.
-func kiroEndpoints(cfg *providers.ProviderConfig, psd map[string]any) []string {
+func kiroEndpoints(cfg *providers.ProviderConfig, psd map[string]any) ([]string, error) {
 	region, _ := psd["region"].(string)
-	region = strings.TrimSpace(region)
+	region = strings.ToLower(strings.TrimSpace(region))
 	if region == "" {
 		region = "us-east-1"
+	} else if !awsRegionPattern.MatchString(region) {
+		return nil, fmt.Errorf("kiro: invalid region %q", region)
 	}
 	regionalize := func(endpoint string) string {
 		if region == "us-east-1" || !strings.Contains(endpoint, "amazonaws.com") {
@@ -258,12 +271,12 @@ func kiroEndpoints(cfg *providers.ProviderConfig, psd map[string]any) []string {
 	ordered := []string{q, codewhisperer}
 	if override := strings.TrimSpace(cfg.BaseURL); override != "" && !strings.Contains(override, "amazonaws.com") {
 		// A configured non-Amazon base URL (self-hosted mirror) is the only one.
-		return []string{override}
+		return []string{override}, nil
 	}
 	if override := strings.TrimSpace(cfg.BaseURL); override != "" {
 		ordered = []string{regionalize(override), codewhisperer}
 	}
-	return append(ordered, kiroGateway)
+	return append(ordered, kiroGateway), nil
 }
 
 const (

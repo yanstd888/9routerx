@@ -22,7 +22,7 @@ an embedded dashboard and no runtime dependencies.
 |---|---|---|
 | Runtime | Single native Go binary | TypeScript / Node.js |
 | Install | One binary / npm wrapper / Docker | npm / Docker / pnpm |
-| Providers | <!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> registry entries | <!-- GEN:COMP:omniroute:providers -->516<!-- /GEN --> (per its README) |
+| Providers | <!-- GEN:PROVIDERCOUNT total -->417<!-- /GEN --> registry entries | <!-- GEN:COMP:omniroute:providers -->516<!-- /GEN --> (per its README) |
 | Free models | <!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> across <!-- GEN:PROVIDERCOUNT freeProviders -->37<!-- /GEN --> providers (<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> keyless) | <!-- GEN:COMP:omniroute:freeModels -->304<!-- /GEN --> free models (per its README) |
 | Dashboard | Svelte 5, embedded in the binary | Desktop / PWA |
 | Caching | Semantic + prompt + sticky-TTL | Yes |

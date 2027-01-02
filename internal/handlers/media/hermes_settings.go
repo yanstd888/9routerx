@@ -450,13 +450,51 @@ func writeHermesConfig(home hermesHome, yaml string) error {
 		_ = os.Chmod(home.Dir, 0o700)
 	}
 	// GS-05: config.yaml is a de-facto credential file (it may carry a literal
-	// api_key); write it 0600 and tighten an existing loose file.
-	if err := os.WriteFile(home.ConfigPath, []byte(yaml), 0o600); err != nil {
+	// api_key); write it 0600 via an atomic replace, which also tightens an
+	// existing loose file.
+	if err := writeFileAtomic(home.ConfigPath, []byte(yaml)); err != nil {
 		return fmt.Errorf("writeHermesConfig %s: %w", home.ConfigPath, err)
 	}
-	if err := os.Chmod(home.ConfigPath, 0o600); err != nil {
-		return fmt.Errorf("writeHermesConfig chmod %s: %w", home.ConfigPath, err)
+	return nil
+}
+
+// writeTempData is the temp-file write step. A test can replace it to force a
+// partial write.
+var writeTempData = func(f *os.File, data []byte) error {
+	_, err := f.Write(data)
+	return err
+}
+
+// writeFileAtomic replaces path with data atomically: the data goes to a 0600
+// temp file in the same directory, is synced, and is renamed over the target.
+// A crash or a failed write therefore leaves the old file intact instead of a
+// truncated one, and the rename replaces a loose target mode with 0600.
+func writeFileAtomic(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
 	}
+	tmp := f.Name() // CreateTemp creates the file 0600.
+	defer func() {
+		if tmp == "" {
+			return
+		}
+		_ = f.Close()
+		_ = os.Remove(tmp)
+	}()
+	if err := writeTempData(f, data); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	tmp = "" // renamed: nothing left to clean up
 	return nil
 }
 
@@ -487,11 +525,8 @@ func writeHermesEnv(home hermesHome, apiKey string) error {
 		return err
 	}
 	env := upsertEnvVar(current, hermesAPIKeyEnv, apiKey)
-	if err := os.WriteFile(home.EnvPath, []byte(env), 0o600); err != nil {
+	if err := writeFileAtomic(home.EnvPath, []byte(env)); err != nil {
 		return fmt.Errorf("writeHermesEnv %s: %w", home.EnvPath, err)
-	}
-	if err := os.Chmod(home.EnvPath, 0o600); err != nil {
-		return fmt.Errorf("writeHermesEnv chmod %s: %w", home.EnvPath, err)
 	}
 	return nil
 }

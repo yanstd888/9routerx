@@ -28,7 +28,7 @@ OpenRouter is a hosted cloud service you call over the internet.
 logs stay on your machine, you bring your own provider keys, and there is no
 third-party billing meter. OpenRouter handles everything for you, at a price. See the feature-by-feature [9RouterX vs OpenRouter](vs-openrouter.html) table.
 ## 5. How does it compare to OmniRoute?
-OmniRoute ships a larger provider catalog (<!-- GEN:COMP:omniroute:providers -->516<!-- /GEN --> entries vs our <!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN -->) and more
+OmniRoute ships a larger provider catalog (<!-- GEN:COMP:omniroute:providers -->516<!-- /GEN --> entries vs our <!-- GEN:PROVIDERCOUNT total -->417<!-- /GEN -->) and more
 free models. 9RouterX is lighter: one native Go binary with an embedded
 dashboard and no Node.js runtime dependency. Both are MIT-licensed and
 OpenAI-compatible. The trade is scale versus weight. [9RouterX vs OmniRoute](vs-omniroute.html) lays out both catalogs side by side.

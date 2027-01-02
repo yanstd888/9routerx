@@ -12,6 +12,51 @@ import (
 	"github.com/yanstd888/9routerx/internal/proxy"
 )
 
+// TestForwardGithubClaudeMessagesContextOverflowNormalization pins the Claude
+// Messages path (/v1/messages via proxy.DoRequest): DoRequest turns a non-200
+// into an *proxy.UpstreamError, so the error branch must normalize Copilot's
+// 400 invalid_request_body context-overflow payload just like its sibling paths.
+func TestForwardGithubClaudeMessagesContextOverflowNormalization(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"code":"invalid_request_body","message":"Your input exceeds the context window of this model."}}`))
+	}))
+	defer server.Close()
+
+	rec := httptest.NewRecorder()
+	req := &Request{
+		Ctx:       t.Context(),
+		Client:    server.Client(),
+		Provider:  "github",
+		Config:    &providers.ProviderConfig{BaseURL: server.URL, NoAuth: true},
+		Endpoint:  server.URL,
+		ModelName: "claude-3-7-sonnet",
+		Body:      []byte(`{"model":"claude-3-7-sonnet","messages":[]}`),
+	}
+
+	err := ForwardGithubClaudeMessages(rec, req, "claude-3-7-sonnet")
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+
+	var ue *proxy.UpstreamError
+	if !errors.As(err, &ue) {
+		t.Fatalf("expected UpstreamError, got %T: %v", err, err)
+	}
+
+	var parsed struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(ue.Body, &parsed); err != nil {
+		t.Fatalf("unmarshal error body: %v", err)
+	}
+	if parsed.Error.Code != ContextLengthExceededCode {
+		t.Errorf("expected code %q, got %q", ContextLengthExceededCode, parsed.Error.Code)
+	}
+}
+
 func TestForwardGithubContextOverflowNormalization(t *testing.T) {
 	cases := []struct {
 		name         string

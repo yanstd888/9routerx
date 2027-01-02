@@ -32,9 +32,12 @@ func HandleCodex(w http.ResponseWriter, r *http.Request, body []byte) {
 	}
 	defer func() { _ = upstream.Body.Close() }()
 
-	if upstream.Header.Get("Content-Type") == "text/event-stream" {
+	if strings.HasPrefix(strings.ToLower(upstream.Header.Get("Content-Type")), "text/event-stream") {
 		_ = PipeSSE(upstream, w)
 	} else {
-		_ = PipeJSON(upstream, w)
+		if err := PipeJSON(upstream, w); err != nil {
+			SendError(w, http.StatusBadGateway, err.Error())
+			return
+		}
 	}
 }

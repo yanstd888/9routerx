@@ -128,9 +128,17 @@ func fileToDataURI(fh *multipart.FileHeader) (string, error) {
 	}
 	defer func() { _ = f.Close() }()
 
-	data, err := io.ReadAll(f)
+	// Cap at the same per-item ceiling guardMediaInput enforces downstream
+	// (MediaMaxItemBytes, OpenAI's 25MB per-file limit): this lane serves
+	// gpt-image and other providers past DALL-E 2's 4MB, so a tighter cap
+	// would refuse legitimate edits, but reading uncapped buffered a whole
+	// upload into memory before the guard ever saw it.
+	data, err := io.ReadAll(io.LimitReader(f, MediaMaxItemBytes+1))
 	if err != nil {
 		return "", err
+	}
+	if int64(len(data)) > MediaMaxItemBytes {
+		return "", fmt.Errorf("image exceeds %d bytes", MediaMaxItemBytes)
 	}
 
 	mimeType := fh.Header.Get("Content-Type")

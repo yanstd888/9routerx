@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -352,6 +354,53 @@ func TestMusatBrowserTurnMedia(t *testing.T) {
 	}
 	if res.Media == nil || res.Media.B64 != "QUJD" || res.Media.Mime != "image/png" || res.Media.Width != 10 || res.Media.Height != 20 {
 		t.Errorf("media = %+v, want QUJD image/png 10x20", res.Media)
+	}
+}
+
+// TestMusatSeedCookieParams pins how seeded muse.ai cookies are scoped: the
+// __Host- prefix forbids a Domain attribute, so those must be host-only (origin
+// URL, no Domain) or Chrome drops them, while ordinary cookies stay
+// subdomain-wide. A jar keeps the host-only one off subdomains.
+func TestMusatSeedCookieParams(t *testing.T) {
+	host := musatCookieParams("__Host-hatch_sess", "s")
+	if host.Domain != "" || host.URL != musatSite {
+		t.Errorf("__Host- cookie domain/url = %q/%q, want no domain and url %q", host.Domain, host.URL, musatSite)
+	}
+	if host.Path != "/" || host.Secure == nil || !*host.Secure {
+		t.Errorf("__Host- cookie must keep Path=/ and Secure: %+v", host)
+	}
+	plain := musatCookieParams("hatch_sess", "s")
+	if plain.Domain != ".muse.ai" || plain.URL != "" {
+		t.Errorf("plain cookie domain/url = %q/%q, want .muse.ai and no url", plain.Domain, plain.URL)
+	}
+
+	site, err := url.Parse(musatSite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jar.SetCookies(site, []*http.Cookie{
+		{Name: host.Name, Value: host.Value, Domain: host.Domain, Path: host.Path, Secure: true},
+		{Name: plain.Name, Value: plain.Value, Domain: plain.Domain, Path: plain.Path, Secure: true},
+	})
+	names := func(u *url.URL) []string {
+		var got []string
+		for _, c := range jar.Cookies(u) {
+			got = append(got, c.Name)
+		}
+		slices.Sort(got)
+		return got
+	}
+	if got := names(site); !slices.Equal(got, []string{"__Host-hatch_sess", "hatch_sess"}) {
+		t.Errorf("cookies for muse.ai = %v, want both", got)
+	}
+	sub := *site
+	sub.Host = "api." + site.Host
+	if got := names(&sub); !slices.Equal(got, []string{"hatch_sess"}) {
+		t.Errorf("cookies for subdomain = %v, want only hatch_sess", got)
 	}
 }
 

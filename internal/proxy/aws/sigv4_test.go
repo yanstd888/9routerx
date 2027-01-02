@@ -287,6 +287,26 @@ func TestCanonicalHeaders(t *testing.T) {
 	}
 }
 
+// A header map can hold the same name in several cases: a caller's "Host" next to the
+// signer's own "host". HTTP treats those as one header, so the canonical request must
+// too: one SignedHeaders entry, and the canonical lowercase spelling wins on the value.
+func TestCanonicalHeadersDeduplicatesCaseVariants(t *testing.T) {
+	headers := map[string]string{
+		"Host": "caller.example.com",
+		"host": "signer.example.com",
+	}
+
+	for range 100 {
+		canonical, signed := canonicalHeaders(headers)
+		if signed != "host" {
+			t.Fatalf("SignedHeaders = %q, want %q", signed, "host")
+		}
+		if want := "host:signer.example.com\n"; canonical != want {
+			t.Fatalf("canonicalHeaders = %q, want %q", canonical, want)
+		}
+	}
+}
+
 func TestRedactSignedHeaders(t *testing.T) {
 	opts := bedrockSignOptions()
 	opts.Credentials.SessionToken = "FwoGZXIvYXdzEExample"

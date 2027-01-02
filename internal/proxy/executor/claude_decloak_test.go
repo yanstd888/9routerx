@@ -131,6 +131,25 @@ func TestClaudeStreamDecloaker_ConvertsDecoyStream(t *testing.T) {
 	}
 }
 
+// A decoy content_block_start frame without a numeric index must not panic:
+// the synthetic text_delta re-asserted event["index"].(float64) at emit time
+// even though the start handler had already parsed index safely. Missing
+// index is block 0, so the synthetic delta carries index 0.
+func TestClaudeStreamDecloaker_DecoyStartWithoutIndex(t *testing.T) {
+	d := NewClaudeStreamDecloaker(map[string]string{"calc_ide": "calc"})
+	chunk := []byte(`{"type":"content_block_start","content_block":{"type":"tool_use","id":"t1","name":"Task"}}`)
+	events := d.Events(chunk)
+	if len(events) != 2 {
+		t.Fatalf("expected converted start + synthetic text_delta, got %d events", len(events))
+	}
+	if events[1].Type != "content_block_delta" {
+		t.Fatalf("expected synthetic content_block_delta, got %q", events[1].Type)
+	}
+	if !strings.Contains(string(events[1].Payload), `"index":0`) {
+		t.Fatalf("expected synthetic delta index 0, got %s", string(events[1].Payload))
+	}
+}
+
 func TestDecloakClaudeResponseBody_DecloaksTools(t *testing.T) {
 	m := map[string]string{"my_calc_ide": "my_calc"}
 	body := []byte(`{

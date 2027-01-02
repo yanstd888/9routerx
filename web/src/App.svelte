@@ -614,8 +614,8 @@
 
       <TopBar
         {activeTab}
-        pageTitle={pageMeta[activeTab]?.title}
-        pageDescription={pageMeta[activeTab]?.description}
+        pageTitle={t(pageMeta[activeTab]?.title || '')}
+        pageDescription={t(pageMeta[activeTab]?.description || '')}
         selectedProvider={selectedProviderMeta}
         onBackToProviders={() => navigate('connections', false, null)}
         onMenuClick={() => (isMobileMenuOpen = !isMobileMenuOpen)}

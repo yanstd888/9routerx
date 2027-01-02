@@ -360,3 +360,153 @@ func TestDailyCostLimitEndToEnd(t *testing.T) {
 		t.Fatalf("status after rollover = %d, want 200 (lazy daily reset)", rec.Code)
 	}
 }
+
+func TestDailyCostLimitReservesZeroEstimate(t *testing.T) {
+	day := time.Date(2026, 11, 5, 13, 0, 0, 0, time.UTC)
+	p := NewKeyPolicy(&fakeCostReader{spend: map[string]float64{}})
+	p.now = fixedClock(day)
+	key := &models.APIKey{ID: "k-zero-reserve", DailyCostLimit: 1.0}
+
+	// Malformed JSON cannot be priced, so the estimate is 0.
+	const body = `{"model":`
+
+	entered := make(chan struct{})
+	unblock := make(chan struct{})
+	handler := p.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		<-unblock
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	firstRec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+		handler.ServeHTTP(firstRec, req.WithContext(withAPIKey(req, key)))
+	}()
+	<-entered
+
+	second := runKeyPolicyReq(t, p, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body)), key)
+	if second.Code != http.StatusTooManyRequests {
+		t.Errorf("second zero-estimate request status = %d, want 429 (the first holds the remaining headroom)", second.Code)
+	}
+
+	close(unblock)
+	<-done
+	if firstRec.Code != http.StatusOK {
+		t.Fatalf("first request status = %d, want 200", firstRec.Code)
+	}
+
+	third := runKeyPolicyReq(t, p, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body)), key)
+	if third.Code != http.StatusOK {
+		t.Errorf("post-completion request status = %d, want 200 (the hold must be released)", third.Code)
+	}
+}
+
+// TestDailyCostLimitBodylessRequestNotBlocked: a bodyless request (GET
+// /v1/models, file listing, batch poll) carries no billable cost and must not
+// be refused or hold the reservation headroom while a priced request is in
+// flight.
+func TestDailyCostLimitBodylessRequestNotBlocked(t *testing.T) {
+	day := time.Date(2026, 11, 5, 13, 0, 0, 0, time.UTC)
+	p := NewKeyPolicy(&fakeCostReader{spend: map[string]float64{"k-bodyless|2026-11-05": 9.0}})
+	p.now = fixedClock(day)
+	key := &models.APIKey{ID: "k-bodyless", DailyCostLimit: 10.0}
+
+	const body = `{"model":"gpt-4o","max_tokens":60000,"messages":[{"role":"user","content":"hi"}]}`
+	entered := make(chan struct{})
+	unblock := make(chan struct{})
+	handler := p.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		<-unblock
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	firstRec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+		handler.ServeHTTP(firstRec, req.WithContext(withAPIKey(req, key)))
+	}()
+	<-entered
+
+	rest := runKeyPolicyReq(t, p, httptest.NewRequest(http.MethodGet, "/v1/models", nil), key)
+	if rest.Code != http.StatusOK {
+		t.Errorf("bodyless GET while a priced request is in flight = %d, want 200", rest.Code)
+	}
+
+	// Even the request that holds the whole headroom must not block a
+	// bodyless GET.
+	close(unblock)
+	<-done
+
+	zero := p.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		<-unblock
+		w.WriteHeader(http.StatusOK)
+	}))
+	entered = make(chan struct{})
+	unblock = make(chan struct{})
+	done = make(chan struct{})
+	zeroRec := httptest.NewRecorder()
+	go func() {
+		defer close(done)
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":`))
+		zero.ServeHTTP(zeroRec, req.WithContext(withAPIKey(req, key)))
+	}()
+	<-entered
+
+	rest = runKeyPolicyReq(t, p, httptest.NewRequest(http.MethodGet, "/v1/models", nil), key)
+	if rest.Code != http.StatusOK {
+		t.Errorf("bodyless GET while an unpriced request holds headroom = %d, want 200", rest.Code)
+	}
+	close(unblock)
+	<-done
+}
+
+// TestDailyCostLimitContentionRetryShort: when spent is below the limit and
+// only an in-flight reservation blocks admission, the 429 must advertise a
+// short retry, not the rest of the UTC day.
+func TestDailyCostLimitContentionRetryShort(t *testing.T) {
+	day := time.Date(2026, 11, 5, 13, 0, 0, 0, time.UTC)
+	p := NewKeyPolicy(&fakeCostReader{spend: map[string]float64{"k-contend|2026-11-05": 9.0}})
+	p.now = fixedClock(day)
+	key := &models.APIKey{ID: "k-contend", DailyCostLimit: 10.0}
+
+	const body = `{"model":"gpt-4o","max_tokens":60000,"messages":[{"role":"user","content":"hi"}]}`
+	entered := make(chan struct{})
+	unblock := make(chan struct{})
+	handler := p.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		<-unblock
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	firstRec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+		handler.ServeHTTP(firstRec, req.WithContext(withAPIKey(req, key)))
+	}()
+	<-entered
+
+	second := runKeyPolicyReq(t, p, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body)), key)
+	close(unblock)
+	<-done
+
+	if second.Code != http.StatusTooManyRequests {
+		t.Fatalf("second concurrent request status = %d, want 429", second.Code)
+	}
+	if got, want := second.Header().Get("Retry-After"), "1"; got != want {
+		t.Errorf("Retry-After = %q, want %q for in-flight reservation contention", got, want)
+	}
+	if got, want := second.Header().Get("X-Cost-Limit"), "reserved"; got != want {
+		t.Errorf("X-Cost-Limit = %q, want %q", got, want)
+	}
+	if !strings.Contains(second.Body.String(), "temporarily reserved") {
+		t.Errorf("body = %s, want a transient reservation message", second.Body.String())
+	}
+}

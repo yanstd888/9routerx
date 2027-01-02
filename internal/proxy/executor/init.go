@@ -39,6 +39,7 @@ func RegisterAll() {
 	Register("sumopod", func() Executor { return ForwardOpenAI })
 	Register("aimlapi", func() Executor { return ForwardOpenAI })
 	Register("martllm", func() Executor { return ForwardOpenAI })
+	Register("aiapi-network", func() Executor { return ForwardOpenAI })
 	Register("subq", func() Executor { return ForwardSubQ })
 	Register("groq", func() Executor { return ForwardOpenAI })
 	Register("nvidia", func() Executor { return ForwardNvidia })

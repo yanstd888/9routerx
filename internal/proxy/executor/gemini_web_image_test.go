@@ -62,3 +62,20 @@ func TestGeminiWebCollectImagesAcceptsWithinCaps(t *testing.T) {
 		t.Fatalf("collected %d images, want 2", len(images))
 	}
 }
+
+func TestGeminiWebMultipartBodySanitizesHeaders(t *testing.T) {
+	body := geminiWebMultipartBody("BOUNDARY", geminiWebImage{
+		Data: []byte("x"),
+		MIME: "image/png\r\nX-Injected: 1",
+		Name: `a\`,
+	})
+	if strings.Contains(body, "\r\nX-Injected") {
+		t.Fatalf("multipart body carries an injected header: %q", body)
+	}
+	if !strings.Contains(body, "filename=\"a_\"") {
+		t.Fatalf("multipart filename is not escaped safely: %q", body)
+	}
+	if !strings.Contains(body, "Content-Type: image/png\r\n") {
+		t.Fatalf("multipart content type is not sanitized: %q", body)
+	}
+}

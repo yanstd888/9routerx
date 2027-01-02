@@ -26,13 +26,21 @@ func TestResolveMaxBodyBytes(t *testing.T) {
 }
 
 // TestResolveMaxBodyBytesNeverShrinksMedia pins that a configured JSON default
-// never drops the media ceiling below MediaMaxBodySize: the media rules are
-// absolute larger overrides applied after the default.
+// never drops a media ceiling: the media rules are absolute larger overrides
+// applied after the default. Most carry MediaMaxBodySize; the batch file rule
+// carries its handler's own smaller ceiling, still above the JSON default.
 func TestMaxBodyGlobalDoesNotLowerMediaRules(t *testing.T) {
 	rules := MediaBodyLimitRules()
 	for _, r := range rules {
-		if r.MaxBytes < MediaMaxBodySize {
-			t.Errorf("media rule %s = %d, below MediaMaxBodySize %d", r.Suffix, r.MaxBytes, MediaMaxBodySize)
+		want := int64(MediaMaxBodySize)
+		if r.Suffix == "/files" {
+			want = MediaMaxFileUploadBytes
+		}
+		if r.MaxBytes != want {
+			t.Errorf("media rule %s = %d, want %d", r.Suffix, r.MaxBytes, want)
+		}
+		if r.MaxBytes <= DefaultMaxBodySize {
+			t.Errorf("media rule %s = %d, not above the JSON default %d", r.Suffix, r.MaxBytes, DefaultMaxBodySize)
 		}
 	}
 }

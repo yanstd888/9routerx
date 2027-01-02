@@ -33,3 +33,18 @@ func TestGeminiStream_TranslatesScanStreamPayloads(t *testing.T) {
 		t.Errorf("Content-Type = %q, want text/event-stream", ct)
 	}
 }
+
+// Gemini-native SSE has no [DONE]; the OpenAI client reads until one, so the
+// stream must end with the synthesized terminal instead of the bare EOF.
+func TestGeminiStream_EndsWithDone(t *testing.T) {
+	upstream := "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hi\"}],\"role\":\"model\"},\"finishReason\":\"STOP\"}]}\n\n"
+
+	rec := httptest.NewRecorder()
+	if err := geminiStream(rec, strings.NewReader(upstream), context.Background(), nil); err != nil {
+		t.Fatalf("geminiStream: %v", err)
+	}
+
+	if out := rec.Body.String(); !strings.HasSuffix(out, "data: [DONE]\n\n") {
+		t.Fatalf("stream does not end with the [DONE] terminal; got: %q", out)
+	}
+}

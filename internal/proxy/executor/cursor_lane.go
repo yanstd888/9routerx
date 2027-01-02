@@ -450,16 +450,17 @@ func cursorForwardChat(w http.ResponseWriter, req *Request, body *cursorChatRequ
 
 // cursorChatAccumulator maps ChatService frames onto SSE chunks.
 type cursorChatAccumulator struct {
-	emitter      *cursorSSEEmitter
-	responseID   string
-	created      int64
-	model        string
-	roleEmitted  bool
-	content      strings.Builder
-	thinking     strings.Builder
-	toolIndexes  map[string]int
-	protocolErr  string
-	finishReason string
+	emitter        *cursorSSEEmitter
+	responseID     string
+	created        int64
+	model          string
+	roleEmitted    bool
+	content        strings.Builder
+	thinking       strings.Builder
+	emittedVisible int
+	toolIndexes    map[string]int
+	protocolErr    string
+	finishReason   string
 }
 
 func (a *cursorChatAccumulator) onFrame(payload []byte) bool {
@@ -510,13 +511,15 @@ func (a *cursorChatAccumulator) onFrame(payload []byte) bool {
 	// package's composer thinking helper.
 	if isComposerModel(a.model) && res.Thinking != "" {
 		a.thinking.WriteString(res.Thinking)
-		if visible := visibleComposerContentFromThinking(a.thinking.String()); visible != "" {
-			delta := map[string]any{"content": visible}
+		visible := visibleComposerContentFromThinking(a.thinking.String())
+		if len(visible) > a.emittedVisible {
+			delta := map[string]any{"content": visible[a.emittedVisible:]}
 			if !a.roleEmitted {
 				delta["role"] = "assistant"
 				a.roleEmitted = true
 			}
 			a.emitChunk(delta)
+			a.emittedVisible = len(visible)
 		}
 	}
 	return true

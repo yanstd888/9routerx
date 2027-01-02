@@ -116,11 +116,15 @@ func (h *OAuthHandler) HandleGoogleAiPlanAuthorize(w http.ResponseWriter, r *htt
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing or invalid redirectUri")
 		return
 	}
-	state := r.URL.Query().Get("state")
+	state := queryOrRandomState(w, r)
 	if state == "" {
-		state = randomString(32)
+		return
 	}
-	verifier := pkceVerifier()
+	verifier, err := pkceVerifier()
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to generate PKCE verifier")
+		return
+	}
 	challenge := sha256Base64(verifier)
 	nonce := googleAiPlanNonce(challenge)
 

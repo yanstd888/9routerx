@@ -72,6 +72,11 @@ func ParseResponsesUsage(body []byte) *OpenAIUsage {
 	}
 	if reasoning > 0 {
 		out.CompletionTokensDetails = &CompletionTokensDetails{ReasoningTokens: reasoning}
+		// Both wire forms nest reasoning inside the completion count:
+		// Responses output_tokens and the Chat completion_tokens fallback
+		// alike. Excluding it here keeps pricing.CalculateCost, which
+		// charges ReasoningTokens separately, from double-charging.
+		out.CompletionTokens = max(out.CompletionTokens-reasoning, 0)
 	}
 	return out
 }

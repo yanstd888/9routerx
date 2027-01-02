@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -69,5 +71,116 @@ func TestForwardGigaChatExchangesAndCachesToken(t *testing.T) {
 	}
 	if chatCalls != 2 {
 		t.Errorf("chat calls = %d, want 2", chatCalls)
+	}
+}
+
+func TestGigachatAccessDoesNotSerializeDifferentKeys(t *testing.T) {
+	slowBasic := fmt.Sprintf("triage-297-slow-%d", time.Now().UnixNano())
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseSlow := func() { releaseOnce.Do(func() { close(release) }) }
+	authServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Basic "+slowBasic {
+			close(entered)
+			<-release
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"access_token":"giga-parallel-token","expires_at":%d}`, time.Now().Add(time.Hour).UnixMilli())
+	}))
+	defer authServer.Close()
+	defer releaseSlow()
+
+	slowDone := make(chan error, 1)
+	go func() {
+		_, err := gigachatAccess(context.Background(), &Request{
+			Ctx: context.Background(), APIKey: slowBasic, Client: authServer.Client(),
+			ConnData: map[string]any{"authUrl": authServer.URL},
+		}, slowBasic)
+		slowDone <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("slow token exchange never started")
+	}
+
+	fastBasic := fmt.Sprintf("triage-297-fast-%d", time.Now().UnixNano())
+	fastDone := make(chan error, 1)
+	go func() {
+		_, err := gigachatAccess(context.Background(), &Request{
+			Ctx: context.Background(), APIKey: fastBasic, Client: authServer.Client(),
+			ConnData: map[string]any{"authUrl": authServer.URL},
+		}, fastBasic)
+		fastDone <- err
+	}()
+	select {
+	case err := <-fastDone:
+		if err != nil {
+			t.Fatalf("fast exchange failed: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("gigachatAccess for a different key blocked by an in-flight token exchange")
+	}
+
+	releaseSlow()
+	if err := <-slowDone; err != nil {
+		t.Fatalf("slow exchange failed: %v", err)
+	}
+}
+
+func TestGigachatAccessCollapsesConcurrentExchanges(t *testing.T) {
+	basic := fmt.Sprintf("triage-804-same-key-%d", time.Now().UnixNano())
+	var calls atomic.Int32
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	authServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"access_token":"giga-collapsed-token","expires_at":%d}`, time.Now().Add(time.Hour).UnixMilli())
+	}))
+	defer authServer.Close()
+
+	const waiters = 8
+	var wg sync.WaitGroup
+	errs := make(chan error, waiters)
+	for i := 0; i < waiters; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := gigachatAccess(context.Background(), &Request{
+				Ctx: context.Background(), APIKey: basic, Client: authServer.Client(),
+				ConnData: map[string]any{"authUrl": authServer.URL},
+			}, basic)
+			errs <- err
+		}()
+	}
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("token exchange never started")
+	}
+	// Wait until every waiter has either joined the flight or (in the broken
+	// fan-out) reached the token endpoint, so the count is not timing-based.
+	deadline := time.Now().Add(2 * time.Second)
+	for calls.Load() < waiters && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	close(release)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent exchange failed: %v", err)
+		}
+	}
+	if got := calls.Load(); got != 1 {
+		t.Errorf("token exchanges = %d, want 1 (same-key burst must collapse)", got)
 	}
 }

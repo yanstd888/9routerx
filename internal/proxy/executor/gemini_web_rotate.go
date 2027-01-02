@@ -105,7 +105,13 @@ type geminiWebRotateResult struct {
 // The second path is the fallback rather than a choice: the site answers a
 // second call within the same minute with HTTP 429, so calling both at once
 // is self-defeating.
-func geminiWebRotate(ctx context.Context, session *geminiWebSession, credential string) geminiWebRotateResult {
+//
+// It is a variable so a test can stand in for the site.
+var geminiWebRotate = func(
+	ctx context.Context,
+	session *geminiWebSession,
+	credential string,
+) geminiWebRotateResult {
 	result := geminiWebRotateResult{Cookie: credential, NextInterval: geminiWebRotateDefaultInterval}
 	if session == nil || session.stealth == nil {
 		return result

@@ -109,6 +109,34 @@ func TestCursorAgentRunFrameParity(t *testing.T) {
 	}
 }
 
+// TestCursorAgentRunFrameKeepsTrailingToolTurn pins triage 271: a
+// tool-continuation request ends with the tool result, not a user message,
+// so everything after the last user message must still reach the model.
+func TestCursorAgentRunFrameKeepsTrailingToolTurn(t *testing.T) {
+	msgs := []cursorChatMessage{
+		{Role: "user", Content: "Read main.go"},
+		{
+			Role: "assistant",
+			ToolCalls: []cursorToolCall{{
+				ID:   "call-1",
+				Type: "function",
+				Function: struct {
+					Name      string `json:"name"`
+					Arguments string `json:"arguments"`
+				}{Name: "Read", Arguments: `{"path":"main.go"}`},
+			}},
+		},
+		{Role: "tool", ToolCallID: "call-1", Content: "package main"},
+	}
+	got := cursorBuildAgentRunFrame(msgs, "grok-4.6", nil, "", cursorNewUUID)
+	if !bytes.Contains(got, []byte("[tool_call id=call-1")) {
+		t.Errorf("frame dropped the assistant tool call: %q", got)
+	}
+	if !bytes.Contains(got, []byte("[tool_result id=call-1]")) || !bytes.Contains(got, []byte("package main")) {
+		t.Errorf("frame dropped the tool result: %q", got)
+	}
+}
+
 // TestCursorFrameCodecRoundTrip exercises the 5-byte envelope: plain,
 // gzip-flagged, and trailer-flagged frames survive a decode round trip.
 func TestCursorFrameCodecRoundTrip(t *testing.T) {
@@ -263,6 +291,23 @@ func TestCursorAgentValueRoundTrip(t *testing.T) {
 	}
 	if nested["null"] != nil {
 		t.Errorf("null = %v", nested["null"])
+	}
+}
+
+// TestCursorAgentValueRoundTripNumberAndEmptyString guards the google.protobuf.Value
+// decoder: a number payload is IEEE-754 bits (not an integer bit pattern), and a
+// present-but-empty string must decode as "" rather than null.
+func TestCursorAgentValueRoundTripNumberAndEmptyString(t *testing.T) {
+	in := map[string]any{"n": 42.5, "s": ""}
+	got, ok := cursorDecodeAgentValue(cursorAgentValue(in)).(map[string]any)
+	if !ok {
+		t.Fatalf("decoded type %T, want map", got)
+	}
+	if n, ok := got["n"].(float64); !ok || n != 42.5 {
+		t.Errorf("n = %T %v, want float64 42.5", got["n"], got["n"])
+	}
+	if s, ok := got["s"].(string); !ok || s != "" {
+		t.Errorf("s = %T %v, want empty string", got["s"], got["s"])
 	}
 }
 

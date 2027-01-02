@@ -359,7 +359,7 @@
   // read-back the Usage panel list does, so "Custom" means the same thing here.
   let navPreset = $derived(activeNavPreset(hiddenNav))
   let navPresetHint = $derived(
-    NAV_PRESETS.find((preset) => preset.id === navPreset)?.hint ?? 'A selection of your own'
+    t(NAV_PRESETS.find((preset) => preset.id === navPreset)?.hint ?? 'A selection of your own')
   )
   // A visibility change is not saved until the operator presses Save, so the
   // button is offered on its own for a few seconds after a change.
@@ -768,7 +768,7 @@
         headers: { ...getAuthHeaders(), 'x-9r-password': password },
       })
       if (!res.ok) {
-        throw new Error(await responseErrorMessage(res, 'Failed to export database'))
+        throw new Error(await responseErrorMessage(res, t('Failed to export database')))
       }
       const blob = await res.blob()
       const url = URL.createObjectURL(blob)
@@ -831,7 +831,7 @@
         })
       }
       if (!res.ok) {
-        throw new Error(await responseErrorMessage(res, 'Failed to import database'))
+        throw new Error(await responseErrorMessage(res, t('Failed to import database')))
       }
       const result = (await res.json().catch(() => null)) as
         | { vaultRestore?: { fromBackup?: boolean; needsSourceKey?: boolean; plaintextCount?: number } }
@@ -917,7 +917,7 @@
   }
 
   async function handlePrune() {
-    if (!confirm('Prune expired request details according to retention settings?')) return
+    if (!confirm(t('Prune expired request details according to retention settings?'))) return
     try {
       isPruning = true
       const res = await api.pruneDatabase()
@@ -938,7 +938,7 @@
       isPruningUsage = true
       const preview = await api.pruneUsageHistory({ days: effectiveDays, dryRun: true })
       const oldest = dbStats?.usageHistoryOldestTimestamp ? ` (oldest row: ${dbStats.usageHistoryOldestTimestamp.slice(0, 10)})` : ''
-      const prompt = `Prune usage history older than ${daysLabel}${oldest}?\n\nThis will permanently delete ${preview.wouldDelete?.toLocaleString() ?? 0} request records before ${preview.cutoff.slice(0, 10)}. Per-key token budgets will be carried over.\n\nType "PRUNE" to confirm:`
+      const prompt = `${t('Prune usage history older than')} ${daysLabel}${oldest}?\n\n${t('This will permanently delete')} ${preview.wouldDelete?.toLocaleString() ?? 0} ${t('request records before')} ${preview.cutoff.slice(0, 10)}. ${t('Per-key token budgets will be carried over.')}\n\n${t('Type "PRUNE" to confirm:')}`
       const answer = window.prompt(prompt)
       if (answer !== 'PRUNE') return
 
@@ -946,7 +946,7 @@
       notifications.success(`Pruned ${res.pruned?.toLocaleString() ?? 0} ledger record(s). ${res.carriedTokens?.toLocaleString() ?? 0} tokens carried into per-key budgets.`)
       await loadDbStats()
     } catch (err) {
-      notifications.error(`Failed to prune usage history: ${err instanceof Error ? err.message : String(err)}`)
+      notifications.error(`${t('Failed to prune usage history:')} ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       isPruningUsage = false
     }
@@ -983,7 +983,7 @@
         </div>
         <div>
           <h1 class="font-headline text-2xl sm:text-3xl font-bold text-text-main tracking-tight flex items-center gap-2">
-            Settings & Profile
+            {t('Settings & Profile')}
           </h1>
           <p class="font-body text-xs sm:text-sm text-text-muted">{t('System configuration, authentication credentials, and local data storage')}</p>
         </div>
@@ -1114,9 +1114,9 @@
           bind:value={mintTokenScope}
           class="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-sm text-text-main focus:outline-none focus:border-brand-500"
         >
-          <option value="read">read</option>
-          <option value="write">write</option>
-          <option value="admin">admin</option>
+          <option value="read">{t("read")}</option>
+          <option value="write">{t("write")}</option>
+          <option value="admin">{t("admin")}</option>
         </select>
         <button
           type="button"
@@ -1129,7 +1129,7 @@
           {:else}
             <KeySquare class="w-4 h-4" />
           {/if}
-          Mint token
+          {t("Mint token")}
         </button>
       </div>
       {#if mintedToken}
@@ -1164,7 +1164,7 @@
             <div class="flex items-center gap-2 rounded-lg border border-border px-3 py-2">
               <span class="text-sm text-text-main">{token.name}</span>
               <span class="rounded bg-surface-2 px-1.5 py-0.5 text-[11px] font-medium text-text-muted">{token.scope}</span>
-              <span class="text-[11px] text-text-muted">minted {token.createdAt?.slice(0, 10)}</span>
+              <span class="text-[11px] text-text-muted">{t("minted")} {token.createdAt?.slice(0, 10)}</span>
               <button
                 type="button"
                 onclick={() => handleRevokeToken(token.id, token.name)}
@@ -1181,7 +1181,7 @@
       <div class="flex items-center justify-between pb-2 border-b border-border">
         <div class="flex items-center gap-2">
           <Shield class="w-4 h-4 text-brand-500" />
-          <h2 class="text-sm font-bold text-text-main">Security & Password</h2>
+          <h2 class="text-sm font-bold text-text-main">{t('Security & Password')}</h2>
         </div>
         <Toggle
           checked={requireLogin}
@@ -1737,7 +1737,7 @@
       <div class="flex items-center justify-between pb-2 border-b border-border">
         <div class="flex items-center gap-2">
           <Zap class="w-4 h-4 text-brand-500" />
-          <h2 class="text-sm font-bold text-text-main">Observability & Storage Retention</h2>
+          <h2 class="text-sm font-bold text-text-main">{t('Observability & Storage Retention')}</h2>
         </div>
         <Toggle
           checked={enableObservability}
@@ -1849,7 +1849,7 @@
               >
               {#if dbStats?.usageHistoryOldestTimestamp}
                 <span class="text-[10px] text-text-subtle font-mono ml-1"
-                  >(since {dbStats.usageHistoryOldestTimestamp.slice(0, 10)})</span
+                  >{t("(since")} {dbStats.usageHistoryOldestTimestamp.slice(0, 10)})</span
                 >
               {/if}
             </div>
@@ -1867,7 +1867,7 @@
             <div
               class="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-500"
             >
-              <span>Storage stats unavailable — {dbStatsError}</span>
+              <span>{t("Storage stats unavailable —")} {dbStatsError}</span>
               <button
                 type="button"
                 onclick={loadDbStats}
@@ -1883,7 +1883,7 @@
               disabled={isPruning}
               class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-2 hover:bg-surface-3 border border-border text-xs text-text-main font-medium transition cursor-pointer disabled:opacity-50"
             >
-              <span>{isPruning ? 'Pruning...' : 'Prune Expired Records'}</span>
+              <span>{isPruning ? t('Pruning...') : t('Prune Expired Records')}</span>
             </button>
             <button
               type="button"
@@ -1891,7 +1891,7 @@
               disabled={isPruningUsage || (dbStats !== null && (dbStats.usageHistoryCount ?? 0) === 0)}
               class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-2 hover:bg-surface-3 border border-border text-xs text-text-main font-medium transition cursor-pointer disabled:opacity-50"
             >
-              <span>{isPruningUsage ? 'Pruning Ledger...' : 'Prune Usage History'}</span>
+              <span>{isPruningUsage ? t('Pruning Ledger...') : t('Prune Usage History')}</span>
             </button>
             <button
               type="button"
@@ -1899,7 +1899,7 @@
               disabled={isVacuuming}
               class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand-500/10 hover:bg-brand-500/20 border border-brand-500/30 text-xs text-brand-500 font-semibold transition cursor-pointer disabled:opacity-50"
             >
-              <span>{isVacuuming ? 'Compacting...' : 'Compact Database (VACUUM)'}</span>
+              <span>{isVacuuming ? t('Compacting...') : t('Compact Database (VACUUM)')}</span>
             </button>
           </div>
         </div>
@@ -1911,7 +1911,7 @@
       <div class="flex items-center justify-between pb-2 border-b border-border">
         <div class="flex items-center gap-2">
           <Shield class="w-4 h-4 text-brand-500" />
-          <h2 class="text-sm font-bold text-text-main">Global System Prompt &amp; Anti-Poisoning</h2>
+          <h2 class="text-sm font-bold text-text-main">{t("Global System Prompt & Anti-Poisoning")}</h2>
         </div>
         <Toggle
           checked={enableSystemPrompt}
@@ -2130,14 +2130,14 @@
           class="shrink-0 rounded-lg border border-border bg-bg px-2 py-1 text-xs text-text-main focus:outline-none focus:border-brand-500 cursor-pointer"
         >
           {#each ANIMATION_LEVELS as option (option.id)}
-            <option value={option.id}>{option.label}</option>
+            <option value={option.id}>{t(option.label)}</option>
           {/each}
         </select>
       </div>
       <div class="flex items-center justify-between gap-3 border-t border-border pt-3">
         <div class="min-w-0">
           <p class="text-xs font-semibold text-text-main">{t('Language / Bahasa')}</p>
-          <p class="text-[11px] text-text-subtle">{t('Interface language for the dashboard (en / id / zh)')}</p>
+          <p class="text-[11px] text-text-subtle">{t('Interface language for the dashboard (en / id / ru / zh)')}</p>
         </div>
         <select
           value={activeLocale}
@@ -2168,7 +2168,7 @@
               class="w-full px-3 py-2 rounded-lg bg-bg border border-border text-xs text-text-main focus:outline-none focus:border-brand-500"
             >
               {#each CURRENCY_CATALOG as option (option.code)}
-                <option value={option.code}>{option.code} — {option.label}</option>
+                <option value={option.code}>{option.code} — {t(option.label)}</option>
               {/each}
             </select>
           </div>
@@ -2261,7 +2261,7 @@
                  one's own is a state to read, not one to pick. -->
             <option value="custom" disabled>{t('Custom')}</option>
             {#each NAV_PRESETS as preset (preset.id)}
-              <option value={preset.id} title={preset.hint}>{preset.label}</option>
+              <option value={preset.id} title={t(preset.hint)}>{t(preset.label)}</option>
             {/each}
           </select>
           <p class="text-[11px] text-text-subtle">{navPresetHint}</p>
@@ -2294,14 +2294,14 @@
                 ondragstart={(event) => startRowDrag(event, 'nav', entry.id)}
                 ondragend={endRowDrag}>drag_indicator</span
               >
-              <p class="min-w-0 truncate text-xs text-text-main">{entry.label}</p>
+              <p class="min-w-0 truncate text-xs text-text-main">{t(entry.label)}</p>
             </div>
             <div class="flex items-center gap-2">
               <div class="flex items-center gap-0.5">
                 <button
                   type="button"
                   title={t('Move up')}
-                  aria-label="Move {entry.label} up"
+                  aria-label={`Move ${t(entry.label)} up`}
                   disabled={index === 0}
                   onclick={() =>
                     markLayoutEdit(() => (navOrder = moveNavEntry(navOrder, entry.id, -1)))}
@@ -2312,7 +2312,7 @@
                 <button
                   type="button"
                   title={t('Move down')}
-                  aria-label="Move {entry.label} down"
+                  aria-label={`Move ${t(entry.label)} down`}
                   disabled={index === siblings.length - 1}
                   onclick={() =>
                     markLayoutEdit(() => (navOrder = moveNavEntry(navOrder, entry.id, 1)))}
@@ -2325,10 +2325,10 @@
                 checked={!hiddenNav.includes(entry.id)}
                 disabled={ALWAYS_VISIBLE_NAV_IDS.includes(entry.id)}
                 title={ALWAYS_VISIBLE_NAV_IDS.includes(entry.id)
-                  ? 'Always visible: this is the page the panel lives on'
-                  : 'Show or hide this entry in the sidebar'}
+                  ? t('Always visible: this is the page the panel lives on')
+                  : t('Show or hide this entry in the sidebar')}
                 size="sm"
-                label="{entry.label} in the sidebar"
+                label={t(entry.label) + ' ' + t('in the sidebar')}
                 onChange={(val: boolean) => {
                   markLayoutEdit(() => (hiddenNav = setNavVisible(hiddenNav, entry.id, val)))
                 }}
@@ -2341,7 +2341,7 @@
           <div class="space-y-1">
             {#if group.label}
               <p class="text-[10px] font-semibold uppercase tracking-wider text-text-subtle">
-                {group.label}
+                {t(group.label)}
               </p>
             {/if}
             {#each group.entries as entry (entry.id)}
@@ -2470,7 +2470,7 @@
                       <button
                         type="button"
                         title={fixed ?? 'Move up'}
-                        aria-label="Move {item?.label} up"
+                        aria-label={t('Move up') + (item?.label ? ' — ' + t(item.label) : '')}
                         disabled={Boolean(fixed) || index === 0}
                         onclick={() => markLayoutEdit(() => movePanel(group.id, itemId, -1))}
                         class="rounded p-0.5 text-text-muted transition-colors hover:text-text-main disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
@@ -2479,8 +2479,8 @@
                       </button>
                       <button
                         type="button"
-                        title={fixed ?? 'Move down'}
-                        aria-label="Move {item?.label} down"
+                        title={fixed ?? t('Move down')}
+                        aria-label={t('Move down') + (item?.label ? ' — ' + t(item.label) : '')}
                         disabled={Boolean(fixed) || index === panelOrder(group.id).length - 1}
                         onclick={() => markLayoutEdit(() => movePanel(group.id, itemId, 1))}
                         class="rounded p-0.5 text-text-muted transition-colors hover:text-text-main disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"

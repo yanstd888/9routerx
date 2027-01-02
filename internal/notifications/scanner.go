@@ -47,11 +47,15 @@ func (s *ConditionScanner) notify(ctx context.Context, at, dedupeKey, typ, sever
 
 // ConditionScanner inspects system and key health to populate the notification feed.
 type ConditionScanner struct {
-	repo   *db.Repo
-	now    func() time.Time
-	stopCh chan struct{}
-	doneCh chan struct{}
-	mu     sync.Mutex
+	repo     *db.Repo
+	now      func() time.Time
+	stopCh   chan struct{}
+	doneCh   chan struct{}
+	mu       sync.Mutex
+	ctx      context.Context
+	cancel   context.CancelFunc
+	started  bool
+	stopOnce sync.Once
 }
 
 // NewScanner constructs a condition scanner.
@@ -73,36 +77,63 @@ func (s *ConditionScanner) SetClock(nowFn func() time.Time) {
 
 // Start launches a periodic background scan with a 5-minute interval plus random jitter.
 func (s *ConditionScanner) Start() {
+	s.mu.Lock()
+	if s.started {
+		s.mu.Unlock()
+		return
+	}
+	s.started = true
+	s.ctx, s.cancel = context.WithCancel(context.Background())
+	ctx := s.ctx
+	s.mu.Unlock()
+
 	go func() {
 		defer close(s.doneCh)
 		// Initial scan shortly after boot
-		time.Sleep(time.Duration(1+rand.Intn(5)) * time.Second)
-		_, _ = s.Scan(context.Background())
+		select {
+		case <-time.After(time.Duration(1+rand.Intn(5)) * time.Second):
+		case <-ctx.Done():
+			return
+		}
+		_, _ = s.Scan(ctx)
 
 		ticker := time.NewTicker(5 * time.Minute)
 		defer ticker.Stop()
 
 		for {
 			select {
-			case <-s.stopCh:
+			case <-ctx.Done():
 				return
 			case <-ticker.C:
 				// Apply up to 30s jitter
 				jitter := time.Duration(rand.Intn(30)) * time.Second
 				select {
-				case <-s.stopCh:
+				case <-ctx.Done():
 					return
 				case <-time.After(jitter):
 				}
-				_, _ = s.Scan(context.Background())
+				_, _ = s.Scan(ctx)
 			}
 		}
 	}()
 }
 
-// Stop shuts down the background scanner.
+// Stop shuts down the background scanner. It is safe before Start and safe to
+// call more than once; a scan in flight is cancelled through the context.
 func (s *ConditionScanner) Stop() {
-	close(s.stopCh)
+	s.mu.Lock()
+	started := s.started
+	cancel := s.cancel
+	s.mu.Unlock()
+	if !started {
+		return
+	}
+	s.stopOnce.Do(func() {
+		close(s.stopCh)
+		if cancel != nil {
+			cancel()
+		}
+	})
 	<-s.doneCh
 }
 

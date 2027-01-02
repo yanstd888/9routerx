@@ -105,14 +105,21 @@ func refreshMiniMaxCode(ctx context.Context, p *Params) (*TokenResult, error) {
 		"audience":      {miniMaxCodeAudience},
 	}
 
-	res, err, _ := minimaxCodeFlight.Do(key, func() (any, error) {
+	ch := minimaxCodeFlight.DoChan(key, func() (any, error) {
 		// Another caller may have completed the refresh between the lookup
 		// above and the start of this flight, so the answer is re-checked
 		// here: the spent token must never be posted twice.
 		if cached := miniMaxCodeCachedRefresh(key); cached != nil {
 			return cached, nil
 		}
-		result, err := doFormRefresh(ctx, minimaxCodeClient(p.Client), tokenURL, vals)
+		// The flight is SHARED, so it must not run under the first caller's
+		// ctx: that caller's cancellation would fail the mint for every
+		// waiter, whose own requests may still be alive. WithoutCancel keeps
+		// the values and drops the cancellation; the timeout still bounds a
+		// stalled token endpoint (and the client bounds the HTTP exchange).
+		flightCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refreshTimeout)
+		defer cancel()
+		result, err := doFormRefresh(flightCtx, minimaxCodeClient(p.Client), tokenURL, vals)
 		if err != nil {
 			// A spent token is reported as 400 invalid_grant, which the shared
 			// OAuthRefreshError already carries; anything else (5xx, transport)
@@ -133,6 +140,17 @@ func refreshMiniMaxCode(ctx context.Context, p *Params) (*TokenResult, error) {
 		miniMaxCodeStoreRefresh(key, result)
 		return result, nil
 	})
+
+	// Each caller waits on its OWN ctx: a caller that is cancelled returns
+	// right away, while the detached flight keeps running for the others.
+	var res any
+	var err error
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case out := <-ch:
+		res, err = out.Val, out.Err
+	}
 	if err != nil {
 		return nil, err
 	}

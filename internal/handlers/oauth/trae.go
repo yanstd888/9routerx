@@ -77,26 +77,28 @@ func traeStr(m map[string]any, path ...string) string {
 	return ""
 }
 
-// traeAllowedLoginOrigin reports whether raw names one of the Trae origins the
-// login guidance may point at. The guidance reply is upstream-controlled and
-// its host becomes the URL the operator's browser opens, so an unlisted origin
-// is a phishing redirect carrying the gateway callback URL.
-func traeAllowedLoginOrigin(raw string) bool {
+// traeAllowedLoginOrigin returns the canonical Trae origin raw names, if any.
+// The guidance reply is upstream-controlled and its host becomes the URL the
+// operator's browser opens, so an unlisted origin is a phishing redirect
+// carrying the gateway callback URL. Callers must build the browser URL from
+// the returned origin, never from raw: validation sees the parsed Host while a
+// raw concatenation would keep userinfo, path or backslash tricks.
+func traeAllowedLoginOrigin(raw string) (string, bool) {
 	host := strings.TrimSpace(raw)
 	if !strings.HasPrefix(host, "http") {
 		host = "https://" + strings.TrimLeft(host, "/")
 	}
 	u, err := url.Parse(host)
 	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return false
+		return "", false
 	}
 	origin := "https://" + u.Host
 	for _, allowed := range traeAPIOrigins {
 		if strings.EqualFold(origin, allowed) {
-			return true
+			return allowed, true
 		}
 	}
-	return false
+	return "", false
 }
 
 // HandleTraeAuthorize returns the browser verification URL.
@@ -104,10 +106,16 @@ func traeAllowedLoginOrigin(raw string) bool {
 func (h *OAuthHandler) HandleTraeAuthorize(w http.ResponseWriter, r *http.Request) {
 	traceID := r.URL.Query().Get("state")
 	if traceID == "" {
-		traceID = randomUUID()
+		id, err := randomUUID()
+		if err != nil {
+			handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to generate login trace id")
+			return
+		}
+		traceID = id
 	}
-	redirectURI := callbackRedirectURI(r)
+	redirectURI := callbackRedirectURI(r, h.settingsRaw())
 	loginHost := ""
+	loginOrigin := ""
 	var lastErr string
 	guidanceBody := map[string]string{"loginTraceID": traceID, "login_trace_id": traceID}
 	for _, u := range traeGuidanceURLs {
@@ -132,24 +140,26 @@ func (h *OAuthHandler) HandleTraeAuthorize(w http.ResponseWriter, r *http.Reques
 			}
 		}
 		if loginHost != "" {
-			if !traeAllowedLoginOrigin(loginHost) {
+			origin, ok := traeAllowedLoginOrigin(loginHost)
+			if !ok {
 				lastErr = u + " LoginHost is not an allowed Trae origin"
 				loginHost = ""
 				continue
 			}
+			loginOrigin = origin
 			break
 		}
 		lastErr = u + " missing LoginHost"
 	}
-	if loginHost == "" {
+	if loginOrigin == "" {
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, fmt.Sprintf("Trae GetLoginGuidance failed: %s", lastErr))
 		return
 	}
-	host := loginHost
-	if !strings.HasPrefix(host, "http") {
-		host = "https://" + strings.TrimLeft(host, "/")
+	machineID, err := randomUUID()
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to generate machine id")
+		return
 	}
-	machineID := randomUUID()
 	p := url.Values{
 		"login_version": {"1"}, "auth_from": {"trae"}, "login_channel": {"native_ide"},
 		"plugin_version": {"local"}, "auth_type": {"local"}, "client_id": {traeClientID},
@@ -158,7 +168,7 @@ func (h *OAuthHandler) HandleTraeAuthorize(w http.ResponseWriter, r *http.Reques
 		"x_device_brand": {"unknown"}, "x_device_type": {"unknown"}, "x_os_version": {"unknown"},
 		"x_env": {""}, "x_app_version": {"3.5.54"}, "x_app_type": {"stable"},
 	}
-	authURL := strings.TrimSuffix(host, "/") + traeAuthPath + "?" + p.Encode()
+	authURL := loginOrigin + traeAuthPath + "?" + p.Encode()
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{
 		"url": authURL, "authUrl": authURL, "state": traceID, "loginTraceId": traceID,
 		"loginHost": loginHost, "redirectUri": redirectURI,
@@ -364,12 +374,12 @@ func trimTokenPrefix(s string) string {
 	return s
 }
 
-func randomUUID() string {
+func randomUUID() (string, error) {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
-		return randomString(32)
+		return "", fmt.Errorf("generate UUID: %w", err)
 	}
 	b[6] = (b[6] & 0x0f) | 0x40
 	b[8] = (b[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
 }

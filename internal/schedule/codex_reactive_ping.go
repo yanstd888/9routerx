@@ -242,11 +242,13 @@ func (s *CodexReactiveScheduler) RunTick(
 
 		s.mu.Lock()
 		cachedReset, hasCached := s.resetCache[acc.ID]
-		s.resetCache[acc.ID] = resetAt
 		s.mu.Unlock()
 
-		// Rule 4: Do not ping on the first resetAt observation
+		// Rule 4: Do not ping on the first resetAt observation, but remember it as the baseline.
 		if !hasCached || cachedReset == "" {
+			s.mu.Lock()
+			s.resetCache[acc.ID] = resetAt
+			s.mu.Unlock()
 			continue
 		}
 
@@ -294,7 +296,10 @@ func (s *CodexReactiveScheduler) RunTick(
 			}
 		}
 
+		// Advance the baseline only after the ping was actually sent, so a gate that
+		// skipped this tick cannot swallow the slide for the rest of the window.
 		s.mu.Lock()
+		s.resetCache[acc.ID] = resetAt
 		delete(s.failureCache, acc.ID)
 		s.mu.Unlock()
 

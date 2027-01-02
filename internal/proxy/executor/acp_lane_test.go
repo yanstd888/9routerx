@@ -7,12 +7,17 @@ package executor
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"os"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yanstd888/9routerx/internal/translator"
 )
@@ -92,6 +97,17 @@ func runACPHelper() {
 					if resp.Result.Outcome.OptionID != "" {
 						outcome += ":" + resp.Result.Outcome.OptionID
 					}
+				}
+			}
+			if n, _ := strconv.Atoi(os.Getenv("ACP_TEST_CHUNKS")); n > 0 {
+				for i := 0; i < n; i++ {
+					_ = enc.Encode(map[string]any{
+						"jsonrpc": "2.0", "method": "session/update",
+						"params": map[string]any{"sessionId": "s1", "update": map[string]any{
+							"sessionUpdate": "agent_message_chunk",
+							"content":       map[string]any{"type": "text", "text": "pad"},
+						}},
+					})
 				}
 			}
 			_ = enc.Encode(map[string]any{
@@ -177,6 +193,48 @@ func TestForwardACPNonStream(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Fatalf("body %q missing %q", body, want)
 		}
+	}
+}
+
+// failingWriter accepts the first SSE write and fails every write after it,
+// like a client that disconnects mid-stream.
+type failingWriter struct {
+	*httptest.ResponseRecorder
+	writes int
+}
+
+func (w *failingWriter) Write(p []byte) (int, error) {
+	w.writes++
+	if w.writes > 1 {
+		return 0, errors.New("client disconnected")
+	}
+	return w.ResponseRecorder.Write(p)
+}
+
+// TestACPStreamUnblocksTurnOnClientWriteError is the regression for the pipe
+// leak: acpStream returned without closing the pipe read end, so the turn
+// goroutine stayed blocked in a pw write (holding writeMu) and the deferred ACP
+// client.Close never ran.
+func TestACPStreamUnblocksTurnOnClientWriteError(t *testing.T) {
+	lane := helperLane(t, "devin-cli")
+	t.Setenv("ACP_TEST_CHUNKS", "200")
+
+	req := &Request{Ctx: context.Background()}
+	if err := acpStream(&failingWriter{ResponseRecorder: httptest.NewRecorder()}, req, lane, "m", "hi"); err == nil {
+		t.Fatal("acpStream: want client write error, got nil")
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		buf := make([]byte, 1<<20)
+		n := runtime.Stack(buf, true)
+		if !bytes.Contains(buf[:n], []byte("io.(*pipe).write")) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("turn goroutine still blocked writing to the ACP pipe after the client stream ended")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

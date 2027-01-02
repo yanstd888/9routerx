@@ -1066,8 +1066,11 @@ type gaipHeadResult struct {
 
 // gaipReadBounded reads at most len(buf) bytes, giving up after deadline. The
 // read runs in its own goroutine so a silent upstream cannot hold the
-// response forever; the fold goroutine keeps draining the body either way.
-func gaipReadBounded(r io.Reader, buf []byte, deadline time.Duration) (int, error) {
+// response forever; the fold goroutine keeps draining the body either way. On
+// timeout the read is still in flight, so the returned continuation serves its
+// result from buf before reading r again: a second reader would race it for
+// the next chunk.
+func gaipReadBounded(r io.Reader, buf []byte, deadline time.Duration) (int, io.Reader, error) {
 	ch := make(chan gaipHeadResult, 1)
 	go func() {
 		n, err := r.Read(buf)
@@ -1077,10 +1080,41 @@ func gaipReadBounded(r io.Reader, buf []byte, deadline time.Duration) (int, erro
 	defer timer.Stop()
 	select {
 	case res := <-ch:
-		return res.n, res.err
+		return res.n, nil, res.err
 	case <-timer.C:
-		return 0, errGaipHeadTimeout
+		return 0, &gaipPendingRead{ch: ch, buf: buf, src: r}, errGaipHeadTimeout
 	}
+}
+
+// gaipPendingRead serves the head read that outlived its deadline, then the
+// rest of the source. The abandoned read still owns the source, so reading it
+// directly would race that read for the next chunk.
+type gaipPendingRead struct {
+	ch  <-chan gaipHeadResult
+	buf []byte
+	src io.Reader
+	n   int
+	off int
+	err error
+	got bool
+}
+
+func (p *gaipPendingRead) Read(b []byte) (int, error) {
+	if !p.got {
+		res := <-p.ch
+		p.n, p.err, p.got = res.n, res.err, true
+	}
+	if p.off < p.n {
+		c := copy(b, p.buf[p.off:p.n])
+		p.off += c
+		return c, nil
+	}
+	if p.err != nil {
+		err := p.err
+		p.err = nil
+		return 0, err
+	}
+	return p.src.Read(b)
 }
 
 // errGaipHeadTimeout marks a first chunk that took longer than the head
@@ -1397,10 +1431,17 @@ func gaipClassifiedUpstreamError(err error) error {
 // reaches the client as an HTTP error instead of a 200 stream carrying it.
 func gaipStreamGemini(w http.ResponseWriter, body io.Reader, req *Request, model string) error {
 	source := newGaipFoldSource(body, model)
+	// The pipe reader is the fold's only way to learn that nobody will read it
+	// again: closing it makes a blocked pipe write fail so the fold goroutine
+	// (and its upstream body) is released when the stream writer stops early.
+	defer func() { _ = source.reader.Close() }()
 	var head []byte
 	buf := make([]byte, 32*1024)
+	var pending io.Reader
 	for len(head) == 0 {
-		n, err := gaipReadBounded(source.reader, buf, googleAiPlanHeadBufferMaxMS*time.Millisecond)
+		var n int
+		var err error
+		n, pending, err = gaipReadBounded(source.reader, buf, googleAiPlanHeadBufferMaxMS*time.Millisecond)
 		if n > 0 {
 			head = append(head, buf[:n]...)
 		}
@@ -1415,7 +1456,11 @@ func gaipStreamGemini(w http.ResponseWriter, body io.Reader, req *Request, model
 			break
 		}
 	}
-	return geminiStream(w, io.MultiReader(bytes.NewReader(head), source.reader), req.Ctx, req)
+	var stream io.Reader = source.reader
+	if pending != nil {
+		stream = pending
+	}
+	return geminiStream(w, io.MultiReader(bytes.NewReader(head), stream), req.Ctx, req)
 }
 
 // gaipSourceError maps a pipe error onto the upstream error the fallback

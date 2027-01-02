@@ -106,6 +106,13 @@ func TestGHECopilotRequestWireResponseMatrix(t *testing.T) {
 	}
 }
 
+func TestGHEAggregateMessagesMissingStartMessage(t *testing.T) {
+	raw := []byte("event: message_start\ndata: {\"type\":\"message_start\"}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n")
+	if _, err := gheAggregateMessages(raw); err == nil {
+		t.Fatal("expected graceful error for stream without message payload")
+	}
+}
+
 func TestGHEBodyNativeVisionAndTools(t *testing.T) {
 	body := []byte(`{"model":"claude-sonnet-4.6","system":[{"type":"text","text":"system","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"thought","signature":"signed"},{"type":"tool_use","id":"call-fixture","name":"lookup","input":{"q":"x"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-fixture","content":"ok"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}}]}],"tools":[{"name":"lookup","input_schema":{"type":"object","properties":{"q":{"type":"string"}}}}],"max_tokens":32}`)
 	cfg := providers.KnownProviders["ghe-copilot"]
@@ -124,5 +131,22 @@ func TestGHEBodyNativeVisionAndTools(t *testing.T) {
 	}
 	if strings.Contains(string(got), `"function"`) {
 		t.Fatal("native tools converted twice")
+	}
+}
+func TestGHEResponsesIncompleteIsTerminal(t *testing.T) {
+	upstream := strings.NewReader("event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp-fixture\",\"status\":\"in_progress\"}}\n\n" +
+		"event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"response\":{\"id\":\"resp-fixture\",\"object\":\"response\",\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"},\"output\":[{\"id\":\"item-fixture\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"truncated-ok\"}]}]}}\n\n")
+	req := &Request{Ctx: translator.WithClientFormat(t.Context(), translator.ClientFormatResponses)}
+	rec := httptest.NewRecorder()
+	if err := gheResponsesResponse(rec, req, upstream); err != nil {
+		t.Fatalf("gheResponsesResponse: %v", err)
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	for _, want := range []string{"resp-fixture", "max_output_tokens", "truncated-ok"} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("body missing %q: %s", want, rec.Body.String())
+		}
 	}
 }

@@ -1,6 +1,6 @@
 <!-- 9RouterX — this file is part of a port maintained by https://github.com/yanstd888/ — https://t.me/aiclub_id -->
 <script lang="ts">
-  import { t } from '../../lib/i18n.svelte'
+  import { t, tCount } from '../../lib/i18n.svelte'
   import { onMount } from 'svelte'
   import { api, getStoredAPIKey, responseErrorMessage, type APIKey, type ProviderConnection } from '../../api/client'
   import { copyToClipboard } from '../../lib/clipboard'
@@ -240,7 +240,7 @@
           {#if activeApiKey}
             {activeApiKey.slice(0, 8)}{'•'.repeat(Math.min(20, Math.max(0, activeApiKey.length - 8)))}
           {:else if connectionCount > 0}
-            <span class="text-text-muted italic">Using stored key(s) · {connectionCount} connection{connectionCount > 1 ? 's' : ''}</span>
+            <span class="text-text-muted italic">{t("Using stored key(s) ·")} {tCount(connectionCount, '{count} connection', '{count} connections')}</span>
           {:else}
             <span class="text-text-muted italic">{t('No key configured')}</span>
           {/if}
@@ -263,7 +263,7 @@
         />
         {#if audioFile}
           <span class="text-xs text-text-muted font-mono">
-            {audioFile.name} · {(audioFile.size / 1024).toFixed(1)} KB
+            {audioFile.name} · {(audioFile.size / 1024).toFixed(1)} {t("KB")}
           </span>
         {/if}
       </div>
@@ -345,9 +345,9 @@
             class="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary text-text-main"
           >
             <option value="">{t('provider default')}</option>
-            <option value="word">word</option>
-            <option value="character">character</option>
-            <option value="none">none</option>
+            <option value="word">{t("word")}</option>
+            <option value="character">{t("character")}</option>
+            <option value="none">{t("none")}</option>
           </select>
         </div>
       </div>
@@ -434,7 +434,7 @@
     <div class="mt-1">
       <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-1.5">
         <span class="text-xs font-semibold text-text-muted uppercase tracking-wider">
-          Response {#if result && latency}<span class="font-normal normal-case">⚡ {latency}ms</span>{/if}
+          {t("Response")} {#if result && latency}<span class="font-normal normal-case">⚡ {latency}{t("ms")}</span>{/if}
         </span>
         {#if result}
           <button

@@ -63,6 +63,11 @@ type mediaInputUse struct {
 // well inside it.
 const mediaProbeLen = 300
 
+// mediaSniffLen is how many leading bytes of a multipart part are kept for
+// classification: net/http's sniffer reads no more than this, and every
+// container signature it can name sits in the first 12 bytes.
+const mediaSniffLen = 512
+
 // measureMediaInput counts the media items in a request body.
 //
 // A media item is a multipart part with a filename (or a form field the lanes
@@ -108,6 +113,7 @@ func measureMultipartInput(contentType string, body []byte) (mediaInputUse, erro
 	}
 	var use mediaInputUse
 	mr := multipart.NewReader(bytes.NewReader(body), params["boundary"])
+	head := make([]byte, mediaSniffLen)
 	for {
 		part, err := mr.NextPart()
 		if errors.Is(err, io.EOF) {
@@ -121,8 +127,18 @@ func measureMultipartInput(contentType string, body []byte) (mediaInputUse, erro
 		}
 		// Read every part to completion so the reader advances; only media
 		// parts count, and the copy is discarded — the body is already in
-		// memory, so this costs no extra allocation.
+		// memory, so this costs no extra allocation. The leading bytes are
+		// kept first: a part with no filename and a generic Content-Type is
+		// classified by its payload, and the payload is gone after the copy.
+		nr, headErr := io.ReadFull(part, head)
+		if errors.Is(headErr, io.EOF) || errors.Is(headErr, io.ErrUnexpectedEOF) {
+			headErr = nil // a part shorter than the probe is not an error
+		}
 		n, err := io.Copy(io.Discard, part)
+		n += int64(nr)
+		if headErr != nil && err == nil {
+			err = headErr
+		}
 		// A media part is identified the way the lanes themselves identify it,
 		// which is not the same as "has a filename". antigravity_stt selects
 		// its audio by `FormName() == "file"` and reads FileName() only for a
@@ -130,7 +146,7 @@ func measureMultipartInput(contentType string, body []byte) (mediaInputUse, erro
 		// audio sent upstream — and counting by FileName() alone let it
 		// through every cap.
 		isMedia := part.FileName() != "" || formNameNamesMedia(part.FormName())
-		audioVideo := isMedia && partIsAudioVideo(part)
+		audioVideo := isMedia && partIsAudioVideo(part, head[:nr])
 		_ = part.Close()
 		if isMedia {
 			use.recordItem(n, audioVideo)
@@ -169,13 +185,49 @@ var audioVideoExts = map[string]bool{
 // partIsAudioVideo reports whether a multipart part is audio or video — the
 // two kinds MediaMaxItemBytes leaves out, because the documented workload for
 // each is a single large file.
-func partIsAudioVideo(part *multipart.Part) bool {
-	if mediaType, _, err := mime.ParseMediaType(part.Header.Get("Content-Type")); err == nil {
-		if isAudioVideoMIME(mediaType) {
-			return true
-		}
+//
+// head is the part's leading bytes. A part can arrive with no filename and a
+// generic Content-Type (application/octet-stream), which is what a bare
+// multipart upload or a browser recording sends; the payload is then the only
+// evidence of what it carries. Without reading it, a 60MB recording was
+// counted as an image and refused by the 25MB image cap it was exempt from.
+func partIsAudioVideo(part *multipart.Part, head []byte) bool {
+	mediaType, _, err := mime.ParseMediaType(part.Header.Get("Content-Type"))
+	if err == nil && isAudioVideoMIME(mediaType) {
+		return true
 	}
-	return audioVideoExts[strings.ToLower(filepath.Ext(part.FileName()))]
+	if audioVideoExts[strings.ToLower(filepath.Ext(part.FileName()))] {
+		return true
+	}
+	// A part labelled with a real media type is taken at its word: a caller
+	// that says image/png gets the image cap, whatever the bytes look like.
+	if !unlabelledMediaType(mediaType, err) {
+		return false
+	}
+	sniffed := http.DetectContentType(head)
+	return isAudioVideoMIME(sniffed) || sniffed == "application/ogg" || audioVideoMagic(head)
+}
+
+// unlabelledMediaType reports whether a part's Content-Type says nothing about
+// what it carries: absent, unparseable, or the generic octet-stream.
+func unlabelledMediaType(mediaType string, err error) bool {
+	return err != nil || mediaType == "" || mediaType == "application/octet-stream"
+}
+
+// audioVideoMagic covers the containers the media lanes accept that net/http's
+// sniffer does not name: FLAC, a bare MPEG audio frame (mp3 and ADTS AAC, which
+// carry no header beyond the sync word), and the MP4 brands that are audio
+// (M4A/M4B — what a phone records).
+func audioVideoMagic(head []byte) bool {
+	switch {
+	case bytes.HasPrefix(head, []byte("fLaC")):
+		return true
+	case len(head) > 1 && head[0] == 0xFF && head[1]&0xE0 == 0xE0:
+		return true
+	case len(head) > 10 && bytes.HasPrefix(head[4:], []byte("ftypM4")):
+		return true
+	}
+	return false
 }
 
 func isAudioVideoMIME(mediaType string) bool {

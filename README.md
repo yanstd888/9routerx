@@ -6,7 +6,7 @@
 
 **9RouterX is a self-hosted LLM gateway and token saver in a single Go binary that routes Claude Code, Cursor and Codex across hundreds of providers with automatic failover.**
 
-**<!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN -->** provider entries · **<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN -->** cataloged free models (**<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN -->** keyless) · **<!-- GEN:PROVIDERCOUNT mcpTools -->10<!-- /GEN -->** MCP tools · **<!-- GEN:PROVIDERCOUNT buildTargets -->5<!-- /GEN -->** build targets · MIT
+**<!-- GEN:PROVIDERCOUNT total -->417<!-- /GEN -->** provider entries · **<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN -->** cataloged free models (**<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN -->** keyless) · **<!-- GEN:PROVIDERCOUNT mcpTools -->10<!-- /GEN -->** MCP tools · **<!-- GEN:PROVIDERCOUNT buildTargets -->5<!-- /GEN -->** build targets · MIT
 
 <a href="https://trendshift.io/repositories/348263?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-348263" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/348263/daily?language=Go" alt="yanstd888%2F9routerx | Trendshift" width="250" height="55"/></a> <br>
 [![CI](https://github.com/yanstd888/9routerx/actions/workflows/ci.yml/badge.svg)](https://github.com/yanstd888/9routerx/actions/workflows/ci.yml)
@@ -20,14 +20,35 @@
 
 **Read this README in:** [English](README.md) • [Bahasa Indonesia](docs/i18n/id/README.md) • [Русский](docs/i18n/ru/README.md) • [中文](docs/i18n/zh-CN/README.md) • [日本語](docs/i18n/ja/README.md) • [Español](docs/i18n/es/README.md) • [Português](docs/i18n/pt-BR/README.md) • [Deutsch](docs/i18n/de/README.md) • [Français](docs/i18n/fr/README.md) • [Türkçe](docs/i18n/tr/README.md) • [العربية](docs/i18n/ar/README.md)
 
+<p align="center"><sub>Sponsored</sub></p>
+<p align="center"> <a href="https://browser302.com/?ref=9routerx&utm_source=github&utm_campaign=9routerx" rel="sponsored"> <picture> <source media="(prefers-color-scheme: dark)" srcset="https://browser302.com/assets/sponsors/github-sponsor-en-dark.png"> <source media="(prefers-color-scheme: light)" srcset="https://browser302.com/assets/sponsors/github-sponsor-en-light.png"> <img alt="Sponsored by Browser302 x Proxy302 — Cloud Chromium, 32-Tool Remote MCP & 1:1 Dedicated Residential IPs" src="https://browser302.com/assets/sponsors/github-sponsor-en-light.png" width="100%"> </picture> </a> </p>
+
 </div>
+
+## Sponsor Quickstart: Browser302 Cloud Browser
+
+<sub>Sponsored by Browser302 x Proxy302. This section is paid placement, not a technical endorsement by the 9RouterX maintainer.</sub>
+
+If your agent also needs a real browser, Browser302 offers a cloud Chromium workspace with a remote MCP server and dedicated residential IPs through Proxy302. Get an API key at [browser302.com](https://browser302.com/?ref=9routerx&utm_source=github&utm_campaign=9routerx), then connect it to Claude Code as a remote MCP server:
+
+```bash
+claude mcp add --transport http browser302 https://app.browser302.com/mcp --header "Authorization: Bearer <redacted>"
+```
+
+Or point Playwright/CDP at the cloud browser endpoint:
+
+```text
+wss://app.browser302.com/cdp/b302_YOUR_API_KEY/auto?country=US&humanize=guard
+```
+
+Replace `YOUR_API_KEY` with your own Browser302 key and keep it out of source control. See the [Browser302 site](https://browser302.com/?ref=9routerx&utm_source=github&utm_campaign=9routerx) for current pricing and terms.
 
 ## Built with SubQ Savant
 This repo is developed with a coding agent driven by SubQ Savant 1.4. Since December 8, 2026: 9.7B tokens, 99.1K requests, daily peak of 2.2B tokens (Dec 12), and 485 commits merged through the Savant API.
 
 ## What is 9RouterX?
 
-9RouterX is an open-source (MIT), self-hosted LLM gateway written in Go. One process serves OpenAI-compatible Chat Completions, Anthropic Messages, the Responses API, embeddings, model catalogs and Ollama-compatible chat on port `20128`, plus an MCP server and opt-in A2A routes. It is built for developers and small teams who run AI coding agents (Claude Code, Codex, Cursor, Cline, OpenCode and others) against more than one provider account. The registry holds <!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> built-in provider entries, and the static free catalog lists <!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> free models across <!-- GEN:PROVIDERCOUNT freeProviders -->37<!-- /GEN --> providers, including <!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> keyless models. The Svelte 5 dashboard and the SQLite database are embedded in the same binary.
+9RouterX is an open-source (MIT), self-hosted LLM gateway written in Go. One process serves OpenAI-compatible Chat Completions, Anthropic Messages, the Responses API, embeddings, model catalogs and Ollama-compatible chat on port `20128`, plus an MCP server and opt-in A2A routes. It is built for developers and small teams who run AI coding agents (Claude Code, Codex, Cursor, Cline, OpenCode and others) against more than one provider account. The registry holds <!-- GEN:PROVIDERCOUNT total -->417<!-- /GEN --> built-in provider entries, and the static free catalog lists <!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> free models across <!-- GEN:PROVIDERCOUNT freeProviders -->37<!-- /GEN --> providers, including <!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> keyless models. The Svelte 5 dashboard and the SQLite database are embedded in the same binary.
 
 <img src="docs/demo/9routerx.gif" alt="9RouterX demo: terminal version and status output, provider list, request-log failover, per-key usage charts." width="760" height="428">
 
@@ -117,9 +138,9 @@ Cost and account-protection controls ship **off by default** and change nothing 
 
 ## Providers and Models
 
-The <!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> built-in entries fall into these catalog categories (four credential groups plus one sponsored placement). These are catalog groupings, not authentication-flow counts: follow each provider's own credential form.
+The <!-- GEN:PROVIDERCOUNT total -->417<!-- /GEN --> built-in entries fall into these catalog categories (four credential groups plus one sponsored placement). These are catalog groupings, not authentication-flow counts: follow each provider's own credential form.
 
-- **<!-- GEN:PROVIDERCOUNT apikey -->323<!-- /GEN --> API-key entries:** OpenAI, Anthropic, Gemini, DeepSeek, Groq and other API services.
+- **<!-- GEN:PROVIDERCOUNT apikey -->324<!-- /GEN --> API-key entries:** OpenAI, Anthropic, Gemini, DeepSeek, Groq and other API services.
 - **<!-- GEN:PROVIDERCOUNT oauth -->41<!-- /GEN --> OAuth-category entries:** browser, device-code, token-import and some API-key forms (for example `muse`), so this is not a count of one-click logins.
 - **<!-- GEN:PROVIDERCOUNT freeAll -->37<!-- /GEN --> free-category entries:** <!-- GEN:PROVIDERCOUNT freeTier -->22<!-- /GEN --> `CategoryFreeTier` plus <!-- GEN:PROVIDERCOUNT free -->15<!-- /GEN --> `CategoryFree`. Quotas belong to the upstream service and can change.
 - **<!-- GEN:PROVIDERCOUNT webCookie -->14<!-- /GEN --> web-cookie entries:** browser-session lanes that stay off until enabled; see [Security and Privacy](#security-and-privacy).
@@ -230,7 +251,9 @@ On Windows, `9routerx stop` terminates the process without a graceful drain; use
 
 ## Performance and Benchmark
 
-The latest published gateway benchmark (2026-12-16, mock upstream, median of 3 runs, non-streaming; 9RouterX 1.8.4, OmniRoute 3.8.55, 9Router 0.6.3) found:
+The latest in-process audit (2027-01-01, 9RouterX 1.14.0, repeated and crosschecked) found the request and stream path healthy overall: rate-limiter acquire+release at ~18.3k ops/s, stream inter-token latency p50 5.21 ms with 0.40 ms jitter, 1 MB body parse p50 20.55 ms, and warm start 168-213 ms. Two items are BAD: the optional `caveman` token saver at ~0.5 s per 1 MB body (p50 493.00 ms), and stream peek holding the first client byte for 5114.79 ms on a pathological 100 ms-drip upstream (the fast path adds +0.95 ms). Large bodies are the next watch item: 10 MB parse ~170 ms and ~100-120 MB transient heap per 9 MB request. Full ranked table and fix list: [Gateway benchmark](https://9routerx.yanstd.dev/benchmark.html).
+
+The older cross-gateway comparison (2026-12-16, mock upstream, median of 3 runs, non-streaming; 9RouterX 1.8.4, OmniRoute 3.8.55, 9Router 0.6.3) is historical and has not been re-run:
 
 - **9RouterX** started fastest (993 ms versus 4457 ms and 4675 ms) and had the smallest install on disk (54 MB versus 2033 MB and 63 MB).
 - **9Router** sustained much higher throughput: 190 req/s at c10 versus 23.4 req/s for 9RouterX.
@@ -381,6 +404,20 @@ Yes: 9RouterX uses the same default port (`20128`) and the same SQLite schema (`
 <summary><strong>How do I run 9RouterX in Docker?</strong></summary>
 
 9RouterX publishes `ghcr.io/yanstd888/9routerx:latest`. Mount a data volume, set `DATA_DIR=/data`, set `HOST=0.0.0.0` so the published port is reachable (the default bind is `127.0.0.1`), and set `INITIAL_PASSWORD` because a remote login with the default password is refused. The full command is in [Deployment](#deployment).
+</details>
+
+<details>
+<summary><strong>What is the footer watermark, and can I turn it off or change its text?</strong></summary>
+
+9RouterX appends a small footer watermark to answers on the API-key completion lanes (Chat Completions, Claude Messages and OpenAI Responses, streaming and non-streaming alike) so every answer carries the community signpost. Turns that only call tools or reason carry no answer text and are left untouched. It is **enabled by default** with this text:
+
+```
+Support & Join our community :
+9RouterX - https://yanstd888.github.io/9routerx/
+Telegram - https://t.me/aiclub_id
+```
+
+To turn it off or change the text, open **Dashboard → Settings → Response Watermark**: flip **Enable Response Watermark** off to stop injecting the footer, or edit **Footer text** to use your own string (clearing the text also disables the footer). Changes land on the next response. The **Strip provider footers** toggle follows the watermark switch unless you set it explicitly. Disabling the watermark does not change any other behavior; it only stops appending the footer block, which is rendered after a blank line and a `---` rule.
 </details>
 
 ## Contributing

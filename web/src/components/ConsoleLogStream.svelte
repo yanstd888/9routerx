@@ -88,7 +88,7 @@
       await navigator.clipboard.writeText(toPlainText(visible))
       notifications.success(`Copied ${visible.length} log ${visible.length === 1 ? 'line' : 'lines'}`)
     } catch {
-      notifications.error('Clipboard is unavailable in this browser')
+      notifications.error(t('Clipboard is unavailable in this browser'))
     }
   }
 
@@ -194,10 +194,9 @@
         <p class="text-sm text-text-main">{t('Nothing matches the current filter')}</p>
         <p class="max-w-md text-xs text-text-muted">
           {#if mutedLevels.size > 0}
-            {[...mutedLevels].map((level) => LEVEL_META[level].label).join(', ')} rows are hidden by the level
-            chips.
+            {[...mutedLevels].map((level) => LEVEL_META[level].label).join(', ')} {t("rows are hidden by the level chips.")}
           {:else}
-            No line contains “{query.trim()}”.
+            {t('No line contains “{query}”.').replace('{query}', () => query.trim())}
           {/if}
         </p>
         <Button
@@ -208,7 +207,7 @@
             mutedLevels = new Set()
           }}
         >
-          Show all {entries.length} lines
+          {t("Show all")} {entries.length} {t("lines")}
         </Button>
       </div>
     {:else}
@@ -242,10 +241,10 @@
 
   <div class="flex items-center justify-between border-t border-border-subtle px-4 py-2 text-[11px] text-text-muted">
     <span class="tabular-nums">
-      Showing {visible.length} of {entries.length} buffered {entries.length === 1 ? 'line' : 'lines'}
+      {t("Showing")} {visible.length} {t("of")} {entries.length} {t("buffered")} {entries.length === 1 ? 'line' : 'lines'}
     </span>
     <span class="tabular-nums">
-      {counts.error} error · {counts.warn} warn · {counts.info} info · {counts.debug} debug
+      {counts.error} {t("error ·")} {counts.warn} {t("warn ·")} {counts.info} {t("info ·")} {counts.debug} debug
     </span>
   </div>
 </div>

@@ -104,6 +104,36 @@ func TestSweep_HarvestPoolDropsDeadURLAfterThreshold(t *testing.T) {
 	}
 }
 
+func TestSweep_PrunedHarvestURLDropsHealthEntry(t *testing.T) {
+	repo := &fakeRepo{pools: []map[string]any{{
+		"id":       "harvested",
+		"isActive": true,
+		"urls":     []any{"http://dead:1"},
+	}}}
+	s := newSweeper(repo, "http://dead:1")
+
+	for i := 0; i < 3; i++ {
+		s.Sweep(context.Background())
+	}
+	if got := poolURLs(repo.pool("harvested")); len(got) != 0 {
+		t.Fatalf("urls = %v, want the dead URL pruned", got)
+	}
+	health := healthMap(repo.pool("harvested"))
+	if e, ok := health["http://dead:1"]; ok {
+		t.Fatalf("pruned URL must not keep a health entry, got %v", e)
+	}
+
+	// Rediscovered URL must start clean, not inherit the old fails/disabled state.
+	repo.pool("harvested")["urls"] = []any{"http://dead:1"}
+	s.Probe = func(context.Context, string) bool { return true }
+	if stats := s.Sweep(context.Background()); stats.Disabled != 0 {
+		t.Fatalf("Disabled = %d, want 0", stats.Disabled)
+	}
+	if health := healthMap(repo.pool("harvested")); len(health) != 0 {
+		t.Fatalf("health = %v, want empty after one successful sweep", health)
+	}
+}
+
 func TestSweep_ManualPoolDisablesInsteadOfDropping(t *testing.T) {
 	repo := &fakeRepo{pools: []map[string]any{{
 		"id":       "manual",

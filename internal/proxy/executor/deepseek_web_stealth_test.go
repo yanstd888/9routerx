@@ -621,7 +621,7 @@ func TestDeepSeekStealthOffDoesNotPinSessions(t *testing.T) {
 // The per-account gate serializes a burst instead of letting it through. Two
 // turns of one account may run; the third waits.
 func TestDeepSeekStealthGateCapsConcurrencyPerAccount(t *testing.T) {
-	gate := &deepSeekGate{slots: map[string]chan struct{}{}}
+	gate := &deepSeekGate{}
 	ctx := context.Background()
 
 	first, err := gate.acquire(ctx, "account-a", 2, 0)
@@ -658,9 +658,55 @@ func TestDeepSeekStealthGateCapsConcurrencyPerAccount(t *testing.T) {
 	first()
 }
 
+// Two connections that carry the same credential may configure different
+// maxConcurrency values. The strictest cap wins: a connection that asks for
+// one at a time must not be admitted while two turns are already in flight,
+// and a connection that asks for three must not widen the cap once another has
+// narrowed it.
+func TestDeepSeekStealthGateKeepsTheStrictestCapacity(t *testing.T) {
+	gate := &deepSeekGate{}
+	ctx := context.Background()
+
+	first, err := gate.acquire(ctx, "account-shared", 3, 0)
+	if err != nil {
+		t.Fatalf("first slot: %v", err)
+	}
+	second, err := gate.acquire(ctx, "account-shared", 3, 0)
+	if err != nil {
+		t.Fatalf("second slot: %v", err)
+	}
+
+	// A connection that allows one request at a time narrows the account.
+	// It cannot run while two turns hold slots, even though the connection
+	// that created the gate allowed three.
+	if _, err := gate.acquire(ctx, "account-shared", 1, 0); err == nil {
+		t.Fatal("a narrower connection must not be admitted past its own cap")
+	}
+
+	first()
+	second()
+
+	narrow, err := gate.acquire(ctx, "account-shared", 1, 0)
+	if err != nil {
+		t.Fatalf("the narrowed account must serve one request: %v", err)
+	}
+	// The narrow cap is now the account's cap: the wider connection cannot
+	// raise it back.
+	if _, err := gate.acquire(ctx, "account-shared", 3, 0); err == nil {
+		t.Fatal("a wider connection must not widen a cap another connection narrowed")
+	}
+	narrow()
+
+	next, err := gate.acquire(ctx, "account-shared", 3, 0)
+	if err != nil {
+		t.Fatalf("the freed slot must be reusable: %v", err)
+	}
+	next()
+}
+
 // The gate must not leave a leaked slot when its context ends while waiting.
 func TestDeepSeekStealthGateReleasesOnContextCancel(t *testing.T) {
-	gate := &deepSeekGate{slots: map[string]chan struct{}{}}
+	gate := &deepSeekGate{}
 	held, err := gate.acquire(context.Background(), "account-c", 1, 0)
 	if err != nil {
 		t.Fatalf("slot: %v", err)
@@ -677,7 +723,7 @@ func TestDeepSeekStealthGateReleasesOnContextCancel(t *testing.T) {
 // A cancelled wait must also free the slot it was waiting for once the holder
 // releases it, so a burst does not permanently narrow the account.
 func TestDeepSeekStealthGateSlotSurvivesAFailedWait(t *testing.T) {
-	gate := &deepSeekGate{slots: map[string]chan struct{}{}}
+	gate := &deepSeekGate{}
 	held, err := gate.acquire(context.Background(), "account-d", 1, 0)
 	if err != nil {
 		t.Fatalf("slot: %v", err)
@@ -1073,7 +1119,7 @@ func TestDeepSeekTurnGapDrawsFromTheUpperHalf(t *testing.T) {
 // A zero gap frees the slot on the spot, and the freed slot must be usable
 // again: the quiet window narrows the account, it must not break it.
 func TestDeepSeekReleaseAfterTurnWithNoGapFreesTheSlot(t *testing.T) {
-	gate := &deepSeekGate{slots: map[string]chan struct{}{}}
+	gate := &deepSeekGate{}
 	release, err := gate.acquire(context.Background(), "account-gap", 1, 0)
 	if err != nil {
 		t.Fatalf("slot: %v", err)

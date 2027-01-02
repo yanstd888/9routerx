@@ -189,6 +189,38 @@ func TestStrictPoolTrafficNeverReachesTheProviderDirectly(t *testing.T) {
 	}
 }
 
+// TestLaxPoolTrafficNeverReachesTheProviderDirectly is the strict case without
+// the strict flag: a pool is an assigned egress path either way, so its dead
+// proxy must fail the request instead of being answered over the real IP.
+func TestLaxPoolTrafficNeverReachesTheProviderDirectly(t *testing.T) {
+	repo := setupProxyPools(t)
+	upstream, hits := directCounter(t)
+
+	pool, err := repo.InsertProxyPool(db.ProxyPoolData{
+		Name: "dead-lax", ProxyURL: "http://127.0.0.1:1", Type: "http",
+	})
+	if err != nil {
+		t.Fatalf("insert proxy pool: %v", err)
+	}
+	poolID, _ := pool["id"].(string)
+
+	h := &ChatHandler{Client: &http.Client{}, Repo: repo}
+	client, err := h.GetClientForConnection(&ConnectionData{ProxyPoolID: poolID})
+	if err != nil {
+		t.Fatalf("a usable pool must still hand out a client: %v", err)
+	}
+	if !internalproxy.ProxiesViaAssignment(client) {
+		t.Error("a pool-bound client must report an assigned proxy")
+	}
+
+	if _, err := internalproxy.DoRequest(t.Context(), client, http.MethodPost, upstream.URL, nil, []byte(`{}`)); err == nil {
+		t.Error("the pool's dead proxy must fail the request")
+	}
+	if *hits != 0 {
+		t.Errorf("the provider answered %d times: pool traffic escaped over the real IP", *hits)
+	}
+}
+
 // TestStrictAndLaxPoolsDoNotShareACachedClient guards the cache. Proxy clients
 // are pooled per URL, so a strict pool and an ordinary one pointing at the
 // same proxy must not share the instance — otherwise the second caller

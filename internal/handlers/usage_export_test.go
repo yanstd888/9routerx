@@ -46,6 +46,15 @@ func exportTestRepo(t *testing.T) (*db.Repo, func()) {
 	return repo, cleanup
 }
 
+// usageExportEnvelope is the JSON export's wire shape: the streamed rows plus
+// the export's own state, so a client can tell a complete file from a short one.
+type usageExportEnvelope struct {
+	Rows      []map[string]any `json:"rows"`
+	RowCount  int              `json:"row_count"`
+	Truncated bool             `json:"truncated"`
+	Error     string           `json:"error"`
+}
+
 func TestHandleUsageExport_CSV(t *testing.T) {
 	repo, cleanup := exportTestRepo(t)
 	defer cleanup()
@@ -105,14 +114,23 @@ func TestHandleUsageExport_JSON(t *testing.T) {
 	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
 		t.Errorf("Content-Type = %q, want application/json", ct)
 	}
-	var rows []map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil {
+	var env usageExportEnvelope
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
 		t.Fatalf("parse JSON: %v", err)
 	}
-	if len(rows) != 3 {
-		t.Fatalf("got %d rows, want 3", len(rows))
+	if len(env.Rows) != 3 {
+		t.Fatalf("got %d rows, want 3", len(env.Rows))
 	}
-	for _, row := range rows {
+	if env.RowCount != 3 {
+		t.Errorf("row_count = %d, want 3", env.RowCount)
+	}
+	if env.Truncated {
+		t.Error("truncated = true, want false for a complete export")
+	}
+	if env.Error != "" {
+		t.Errorf("error = %q, want empty for a complete export", env.Error)
+	}
+	for _, row := range env.Rows {
 		for _, key := range []string{"timestamp", "provider", "model", "status", "cost_usd"} {
 			if _, ok := row[key]; !ok {
 				t.Errorf("row missing %q: %v", key, row)
@@ -130,12 +148,12 @@ func TestHandleUsageExport_WindowNarrows(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/usage/export?format=json&period=24h", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
-	var rows []map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil {
+	var env usageExportEnvelope
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
 		t.Fatalf("parse JSON: %v", err)
 	}
-	if len(rows) != 2 {
-		t.Fatalf("got %d rows in a 24h window, want 2 (the 72h-old row excluded)", len(rows))
+	if len(env.Rows) != 2 {
+		t.Fatalf("got %d rows in a 24h window, want 2 (the 72h-old row excluded)", len(env.Rows))
 	}
 }
 
@@ -179,12 +197,77 @@ func TestHandleUsageExport_EmptyLedger(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("JSON status = %d, want 200", rec.Code)
 	}
-	var rows []map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil {
+	var env usageExportEnvelope
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
 		t.Fatalf("parse JSON: %v", err)
 	}
-	if len(rows) != 0 {
-		t.Errorf("got %d rows, want 0", len(rows))
+	if len(env.Rows) != 0 {
+		t.Errorf("got %d rows, want 0", len(env.Rows))
+	}
+}
+
+// TestHandleUsageExport_ReportsLedgerError proves a ledger failure after the
+// 200 and attachment headers are committed is still visible to the client: the
+// CSV ends with an explicit abort comment and the JSON envelope carries an
+// error, instead of both looking like a complete (but short) export.
+func TestHandleUsageExport_ReportsLedgerError(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+	handler := HandleUsageExport(repo)
+	// A closed database makes every page read fail.
+	if err := database.Close(); err != nil {
+		t.Fatalf("close database: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/usage/export?format=csv", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("CSV status = %d, want the already-committed 200", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "# export aborted after 0 rows") {
+		t.Errorf("CSV body lacks the abort marker: %q", rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/usage/export?format=json", nil))
+	var env usageExportEnvelope
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("parse JSON: %v (body %q)", err, rec.Body.String())
+	}
+	if env.Error == "" {
+		t.Error("JSON envelope has no error after a ledger failure")
+	}
+	if env.RowCount != 0 || len(env.Rows) != 0 {
+		t.Errorf("row_count = %d, rows = %d, want 0/0", env.RowCount, len(env.Rows))
+	}
+}
+
+// TestStreamRows_ReturnsPageError proves a page read that fails mid-export is
+// returned as an error, not reported as a normal short export.
+func TestStreamRows_ReturnsPageError(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+	if err := repo.InsertRequestDetail("req-1", "openai", "gpt-4o", "conn-1", "success", `{}`); err != nil {
+		t.Fatalf("InsertRequestDetail: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/usage/export", nil)
+	emitted := 0
+	written, truncated, err := streamRows(req, repo, "", func(db.RequestDetailListRow) error {
+		emitted++
+		// Break the ledger after the first row so the next page read fails.
+		_ = database.Close()
+		return nil
+	})
+	if err == nil {
+		t.Fatal("streamRows returned nil error after the page read failed")
+	}
+	if written != 1 || emitted != 1 {
+		t.Errorf("written = %d, emitted = %d, want 1/1", written, emitted)
+	}
+	if truncated {
+		t.Error("truncated = true, want false for an aborted export")
 	}
 }
 

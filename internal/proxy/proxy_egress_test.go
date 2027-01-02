@@ -75,6 +75,12 @@ func TestDoRequest_AmbientProxyStillFallsBackToDirect(t *testing.T) {
 	}
 }
 
+// assignedProxyTransport is the shape a wrapper outside this package takes:
+// it carries an assigned proxy it cannot express through *http.Transport.
+type assignedProxyTransport struct{ http.RoundTripper }
+
+func (assignedProxyTransport) AssignedProxy() bool { return true }
+
 func TestProxiesViaAssignment(t *testing.T) {
 	deadURL, err := url.Parse("http://127.0.0.1:1")
 	if err != nil {
@@ -104,6 +110,30 @@ func TestProxiesViaAssignment(t *testing.T) {
 			client:  &http.Client{Transport: NewFallbackTransport(nil)},
 			want:    false,
 			explain: "an ambient fallback wrapper carries no operator assignment",
+		},
+		{
+			name:    "wrapper reporting an assigned proxy",
+			client:  &http.Client{Transport: assignedProxyTransport{}},
+			want:    true,
+			explain: "a pool wrapper is an assigned egress path even though it is not an *http.Transport",
+		},
+		{
+			name:    "fallback transport with an assigned wrapper base",
+			client:  &http.Client{Transport: &FallbackTransport{Base: assignedProxyTransport{}}},
+			want:    true,
+			explain: "assignment must survive the fallback wrapper",
+		},
+		{
+			name:    "direct-replay-forbidden wrapper",
+			client:  ForbidDirectReplay(&http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(deadURL)}}),
+			want:    true,
+			explain: "a strict pool forbids the replay, so it is assigned egress",
+		},
+		{
+			name:    "relay transport",
+			client:  &http.Client{Transport: &relayTransport{}},
+			want:    true,
+			explain: "a relay is an operator-assigned egress path",
 		},
 	}
 

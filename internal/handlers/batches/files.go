@@ -40,9 +40,8 @@ func NewFileHandler(repo *db.Repo) *FileHandler {
 func (h *FileHandler) HandleCreateFile(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	const maxUpload = 32 << 20
-	r.Body = http.MaxBytesReader(w, r.Body, maxUpload)
-	err := r.ParseMultipartForm(maxUpload)
+	r.Body = http.MaxBytesReader(w, r.Body, middleware.MediaMaxFileUploadBytes)
+	err := r.ParseMultipartForm(middleware.MediaMaxFileUploadBytes)
 	if err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {

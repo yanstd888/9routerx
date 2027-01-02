@@ -79,6 +79,11 @@ func exportBundle(cCtx *cli.Context) error {
 	if outPath == "" {
 		return fmt.Errorf("usage: 9routerx export-bundle --out <file>")
 	}
+	// Refuse plaintext export outright: the bundle carries every provider
+	// credential, and a warning does not stop the file from leaking.
+	if !syncbundle.MasterKeyPresent() {
+		return fmt.Errorf("refusing to export a plaintext bundle: set ROUTER_MASTER_KEY first")
+	}
 	repo, closeRepo, err := openBundleRepo()
 	if err != nil {
 		return err
@@ -89,17 +94,10 @@ func exportBundle(cCtx *cli.Context) error {
 	if err != nil {
 		return fmt.Errorf("export failed: %w", err)
 	}
-
-	// Encrypted when a master key exists; plaintext otherwise, but said out
-	// loud — a file carrying provider credentials must never land quietly.
-	if syncbundle.MasterKeyPresent() {
-		if plain, err = syncbundle.Encrypt(plain); err != nil {
-			return fmt.Errorf("encrypt failed: %w", err)
-		}
-		fmt.Println("Bundle encrypted with ROUTER_MASTER_KEY.")
-	} else {
-		fmt.Println("[WARN] No ROUTER_MASTER_KEY configured: the bundle is PLAINTEXT and contains provider credentials. Store it securely or set the key and re-export.")
+	if plain, err = syncbundle.Encrypt(plain); err != nil {
+		return fmt.Errorf("encrypt failed: %w", err)
 	}
+	fmt.Println("Bundle encrypted with ROUTER_MASTER_KEY.")
 	if err := writeBundleFile(outPath, plain); err != nil {
 		return err
 	}

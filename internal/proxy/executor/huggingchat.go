@@ -117,7 +117,10 @@ func ForwardHuggingChat(w http.ResponseWriter, req *Request) error {
 		return proxy.UpstreamFailure(http.StatusBadGateway, "read HuggingChat response")
 	}
 	id := fmt.Sprintf("chatcmpl-huggingchat-%x", time.Now().UnixNano())
-	frames, completion := huggingchatConvert(stream, id, model)
+	frames, completion, err := huggingchatConvert(stream, id, model)
+	if err != nil {
+		return proxy.UpstreamFailure(http.StatusBadGateway, huggingchatError(err.Error()))
+	}
 	if req.IsStream {
 		return execSSEStream(w, strings.NewReader(frames), req)
 	}

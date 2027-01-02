@@ -205,3 +205,63 @@ func TestRecorderCloseIsIdempotentUnderConcurrency(t *testing.T) {
 	wg.Wait()
 	rec.Close()
 }
+
+// TestRecorderFlushAfterCloseReturnsError proves Flush does not block on the
+// worker's syncCh once the recorder is closed (F-385).
+func TestRecorderFlushAfterCloseReturnsError(t *testing.T) {
+	repo := openTestRepo(t)
+	rec := NewRecorder(repo, 100)
+	rec.Close()
+
+	done := make(chan error, 1)
+	go func() { done <- rec.Flush(context.Background()) }()
+
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("Flush after Close = nil, want an error")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Flush hung after Close")
+	}
+}
+
+// TestRecorderFlushUnblockedWhenAckAbandoned proves Flush waiting for its ack
+// is unblocked when the worker exits without closing it (F-385).
+func TestRecorderFlushUnblockedWhenAckAbandoned(t *testing.T) {
+	r := &Recorder{syncCh: make(chan chan struct{}), doneCh: make(chan struct{})}
+	ackSeen := make(chan chan struct{}, 1)
+	go func() { ackSeen <- <-r.syncCh }() // fake worker takes ack, never closes it
+
+	done := make(chan error, 1)
+	go func() { done <- r.Flush(context.Background()) }()
+	<-ackSeen
+	close(r.doneCh) // worker exits, abandoning the ack
+
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("Flush = nil, want an error")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Flush hung waiting for an abandoned ack")
+	}
+}
+
+// TestRecorderFlushRacingCloseAlwaysReturns proves a Flush racing with Close
+// is always unblocked (F-385).
+func TestRecorderFlushRacingCloseAlwaysReturns(t *testing.T) {
+	repo := openTestRepo(t)
+	for i := 0; i < 50; i++ {
+		rec := NewRecorder(repo, 100)
+		done := make(chan error, 1)
+		go func() { done <- rec.Flush(context.Background()) }()
+		rec.Close()
+
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("Flush hung racing with Close")
+		}
+	}
+}

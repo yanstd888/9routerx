@@ -186,25 +186,35 @@ func (p *ProbeToken) Release() {
 // the breaker to time the probe out. A nil token means the request was not a
 // probe.
 func (b *Breaker) AllowProbe() (bool, *ProbeToken) {
+	allowed, tok, opened := b.allowProbeLocked()
+	if opened {
+		fireOpen(b.name)
+	}
+	return allowed, tok
+}
+
+// allowProbeLocked is AllowProbe's body under mu. It reports whether the
+// breaker opened, so the caller can notify after releasing mu.
+func (b *Breaker) allowProbeLocked() (allowed bool, tok *ProbeToken, opened bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	switch b.state {
 	case StateClosed, StateDegraded:
-		return true, nil
+		return true, nil, false
 	case StateOpen:
 		if b.now().Sub(b.openedAt) >= b.effectiveTimeout() {
 			b.transition(StateHalfOpen)
 			b.halfOpenRemaining--
-			return true, &ProbeToken{breaker: b, cycle: b.halfOpenCycle}
+			return true, &ProbeToken{breaker: b, cycle: b.halfOpenCycle}, false
 		}
-		return false, nil
+		return false, nil, false
 	case StateHalfOpen:
 		if b.halfOpenRemaining > 0 {
 			b.halfOpenRemaining--
 			if b.halfOpenRemaining == 0 {
 				b.halfOpenAt = b.now()
 			}
-			return true, &ProbeToken{breaker: b, cycle: b.halfOpenCycle}
+			return true, &ProbeToken{breaker: b, cycle: b.halfOpenCycle}, false
 		}
 		// The admitted probe never reported an outcome (the caller returned
 		// early, or the process stalled mid-request). Without this the breaker
@@ -213,11 +223,11 @@ func (b *Breaker) AllowProbe() (bool, *ProbeToken) {
 		if b.now().Sub(b.halfOpenAt) >= b.effectiveTimeout() {
 			b.openCycleCount++
 			b.transition(StateOpen)
-			return false, nil
+			return false, nil, true
 		}
-		return false, nil
+		return false, nil, false
 	}
-	return true, nil
+	return true, nil, false
 }
 
 // RecordSuccess reports a successful request, closing the breaker after a probe
@@ -286,12 +296,16 @@ func (b *Breaker) RecordProbeSuccess(p *ProbeToken) {
 // IsProviderFailureStatus accepted, or a transport error.
 func (b *Breaker) RecordFailure() {
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.recordFailureLocked()
+	opened := b.recordFailureLocked()
+	b.mu.Unlock()
+	if opened {
+		fireOpen(b.name)
+	}
 }
 
-// recordFailureLocked applies failure accounting. Callers hold mu.
-func (b *Breaker) recordFailureLocked() {
+// recordFailureLocked applies failure accounting. Callers hold mu. It reports
+// whether the breaker opened, so the caller can notify after unlocking.
+func (b *Breaker) recordFailureLocked() (opened bool) {
 	b.failureCount++
 	b.successStreak = 0
 	b.lastFailure = b.now()
@@ -299,16 +313,16 @@ func (b *Breaker) recordFailureLocked() {
 	case StateHalfOpen:
 		// The probe failed: reopen and back off further.
 		b.openCycleCount++
-		b.transition(StateOpen)
-		return
+		return b.transition(StateOpen)
 	case StateOpen:
-		return
+		return false
 	}
 	if b.failureCount >= b.opts.FailureThreshold {
-		b.transition(StateOpen)
+		return b.transition(StateOpen)
 	} else if b.failureCount >= b.degradationThreshold() && b.state == StateClosed {
 		b.transition(StateDegraded)
 	}
+	return false
 }
 
 // RecordProbeFailure reports a failed HALF_OPEN probe. A failure from another
@@ -321,31 +335,32 @@ func (b *Breaker) RecordProbeFailure(p *ProbeToken) {
 		return
 	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if p.breaker != b {
+		b.mu.Unlock()
 		return
 	}
 	if b.state == StateHalfOpen && p.cycle != b.halfOpenCycle {
+		b.mu.Unlock()
 		return
 	}
-	b.recordFailureLocked()
+	opened := b.recordFailureLocked()
+	b.mu.Unlock()
+	if opened {
+		fireOpen(b.name)
+	}
 }
 
 // transition moves to a new state and applies its bookkeeping. Callers hold mu.
-func (b *Breaker) transition(next State) {
+// It reports whether the breaker opened, so the caller can fire the operator
+// notification after releasing mu (the hook may re-enter the breaker or block
+// on a DB/webhook, which would deadlock or stall every breaker operation).
+func (b *Breaker) transition(next State) (opened bool) {
 	b.state = next
 	switch next {
 	case StateOpen:
 		b.openedAt = b.now()
 		b.halfOpenRemaining = 0
-		// Operator-facing notification hook for a breaker opening (A6). It is a
-		// package var rather than a direct webhooks/telegram import to avoid an
-		// import cycle into the resilience package, and it is a no-op until the
-		// wiring sets it — so with no Telegram target configured this is silent
-		// (opt-in OFF).
-		if onOpen != nil {
-			onOpen(b.name, b.now())
-		}
+		return true
 	case StateHalfOpen:
 		b.halfOpenCycle++
 		b.halfOpenRemaining = b.opts.HalfOpenRequests
@@ -357,6 +372,7 @@ func (b *Breaker) transition(next State) {
 		b.openCycleCount = 0
 		b.openedAt = time.Time{}
 	}
+	return false
 }
 
 // onOpen is invoked when a breaker opens. It is a var so the wiring can attach
@@ -364,6 +380,15 @@ func (b *Breaker) transition(next State) {
 // (that would create an import cycle). nil by default = no notification, so the
 // breaker's own behavior is unchanged when the hook is not wired.
 var onOpen func(provider string, now time.Time)
+
+// fireOpen runs the operator notification for a breaker that just opened. It
+// must be called with b.mu released: the wired hook does synchronous DB/webhook
+// work and may re-enter the breaker.
+func fireOpen(provider string) {
+	if onOpen != nil {
+		onOpen(provider, time.Now())
+	}
+}
 
 // effectiveTimeout is the reset timeout scaled by how many failed probe
 // cycles have accumulated: every BackoffEscalationCount failures double it,

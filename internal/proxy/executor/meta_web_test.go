@@ -138,6 +138,41 @@ func TestFetchMetaAiFreshCookie_Caches(t *testing.T) {
 	}
 }
 
+// A failed Heisenberg refresh must not be cached: one transient error would
+// otherwise pin the stale cookie for the whole TTL and suppress every retry.
+func TestFetchMetaAiFreshCookie_RetriesAfterFailedRefresh(t *testing.T) {
+	resetMetaAiTokenCacheForTest()
+	defer resetMetaAiTokenCacheForTest()
+
+	var calls int
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{}`))
+			return
+		}
+		w.Header().Set("Set-Cookie", "ecto_1_sess=fresh; Path=/")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer upstream.Close()
+
+	client := upstream.Client()
+	client.Transport = rewriteHostTransport(upstream.URL, client.Transport)
+	ctx := context.Background()
+
+	if got := FetchMetaAiFreshCookie(ctx, client, "ecto_1_sess=stale"); got != "ecto_1_sess=stale" {
+		t.Fatalf("first fetch = %q, want the unchanged stale cookie", got)
+	}
+	if got := FetchMetaAiFreshCookie(ctx, client, "ecto_1_sess=stale"); got != "ecto_1_sess=fresh" {
+		t.Errorf("second fetch = %q, want a retried refresh", got)
+	}
+	if calls != 2 {
+		t.Errorf("upstream saw %d calls, want 2 (no cache after the failed refresh)", calls)
+	}
+}
+
 // The continuation cache maps a key to one meta.ai conversation. The key must
 // therefore name that conversation: the normalized history prefix and the
 // dispatching API key, not just the connection, model and assistant count.

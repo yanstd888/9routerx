@@ -287,6 +287,31 @@ var geminiWebSessionCarryingCookies = map[string]bool{
 	"__Secure-3PSIDTS": true,
 }
 
+// geminiWebCredentialHosts are the hosts the session's cookies may be copied
+// to, as a suffix match. The upload target is named by the server, so the
+// public http(s) check alone is not enough: any public host would pass it and
+// receive Google's session cookies. Google's own composer only ever carries
+// them to its upload service, so the copy stays inside Google.
+var geminiWebCredentialHosts = []string{"google.com", "googleapis.com"}
+
+// geminiWebCredentialTargetAllowed reports whether the session's cookies may
+// be copied to target: https, and a host under geminiWebCredentialHosts.
+//
+// Plain http is refused even for an allowed host: the cookies would travel in
+// cleartext, and no Google endpoint the site names is http.
+func geminiWebCredentialTargetAllowed(target *url.URL) bool {
+	if target == nil || target.Scheme != "https" {
+		return false
+	}
+	host := strings.ToLower(target.Hostname())
+	for _, allowed := range geminiWebCredentialHosts {
+		if host == allowed || strings.HasSuffix(host, "."+allowed) {
+			return true
+		}
+	}
+	return false
+}
+
 // shareCredentialTo copies the session's cookies to another host.
 //
 // The content-push service the image is uploaded to is a different host from
@@ -312,9 +337,13 @@ func (s *geminiWebStealthClient) shareCredentialTo(target string) {
 	if source.Host == destination.Host {
 		return
 	}
-	// The target is named by the server: do not hand the session's cookies to
-	// a host that is not a public http(s) endpoint. A refusal here is silent on
-	// purpose (the caller has no error path); the dial itself is guarded too.
+	// The target is named by the server: the session's cookies go only to a
+	// Google host over https, and only once the SSRF check has passed too. A
+	// refusal here is silent on purpose (the caller has no error path); the
+	// dial itself is guarded as well.
+	if !geminiWebCredentialTargetAllowed(destination) {
+		return
+	}
 	if geminiWebAssertServerURLAllowed(target) != nil {
 		return
 	}

@@ -129,7 +129,7 @@
         <span class="material-symbols-outlined text-[14px]">
           {copiedMap['main'] ? 'check' : 'content_copy'}
         </span>
-        <span>{copiedMap['main'] ? 'Copied!' : 'Copy prompt'}</span>
+        <span>{copiedMap['main'] ? t('Copied!') : t('Copy prompt')}</span>
       </button>
     </div>
   </div>
@@ -156,7 +156,7 @@
         <!-- Details -->
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2 flex-wrap">
-            <h3 class="font-semibold text-sm text-text-main">{skill.name}</h3>
+            <h3 class="font-semibold text-sm text-text-main">{t(skill.name)}</h3>
 
             {#if skill.isEntry}
               <span
@@ -173,7 +173,7 @@
             {/if}
           </div>
 
-          <p class="text-xs text-text-muted mt-1 leading-relaxed">{skill.description}</p>
+          <p class="text-xs text-text-muted mt-1 leading-relaxed">{t(skill.description)}</p>
 
           <a
             href={getSkillBlobUrl(skill.id)}
@@ -196,7 +196,7 @@
           <span class="material-symbols-outlined text-[13px]">
             {isCopied ? 'check' : 'content_copy'}
           </span>
-          <span>{isCopied ? 'Copied!' : 'Copy link'}</span>
+          <span>{isCopied ? t('Copied!') : t('Copy link')}</span>
         </button>
       </div>
     {/each}

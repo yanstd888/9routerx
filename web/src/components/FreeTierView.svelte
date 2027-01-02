@@ -100,13 +100,11 @@
           <span class="text-sm font-medium text-text-muted">{t('tokens / month')}</span>
         </p>
         <p class="text-xs text-text-muted mt-2 max-w-xl leading-relaxed">
-          Recurring tiers only, each capacity pool counted once at its largest
-          member. One-off credits and tiers without a published token cap are
-          left out rather than guessed. Request-day caps convert at
-          {TOKENS_PER_REQUEST_ASSUMPTION.toLocaleString()} tokens per request.
+          {t("Recurring tiers only, each capacity pool counted once at its largest member. One-off credits and tiers without a published token cap are left out rather than guessed. Request-day caps convert at")}
+          {TOKENS_PER_REQUEST_ASSUMPTION.toLocaleString()} {t("tokens per request.")}
         </p>
       </div>
-      <Badge tone="primary" size="lg">Curated {CATALOG_CURATED_AT}</Badge>
+      <Badge tone="primary" size="lg">{t("Curated")} {CATALOG_CURATED_AT}</Badge>
     </div>
   </Card>
 
@@ -139,7 +137,7 @@
                   <span class="inline-block size-2 shrink-0 rounded-full {tone === 'danger' ? 'bg-danger' : tone === 'warning' ? 'bg-warning' : tone === 'success' ? 'bg-success' : 'bg-text-subtle'}" aria-hidden="true"></span>
                   <span class="font-semibold text-text-main text-[13px]">{row.provider}</span>
                 </span>
-                <p class="text-text-muted mt-1 leading-relaxed max-w-[240px] line-clamp-2" title={row.notes}>{row.notes}</p>
+                <p class="text-text-muted mt-1 leading-relaxed max-w-[240px] line-clamp-2" title={t(row.notes)}>{t(row.notes)}</p>
               </td>
               <td data-label={t('Models')} class="py-3 pr-3 hidden md:table-cell">
                 <span class="inline-flex flex-wrap gap-1">
@@ -148,7 +146,7 @@
                 </span>
               </td>
               <td data-label={t('Est. tokens / month')} class="py-3 pr-3 font-mono font-bold text-text-main whitespace-nowrap">
-                {row.monthlyTokens > 0 ? formatTokenEstimate(row.monthlyTokens) : 'unpublished'}
+                {row.monthlyTokens > 0 ? formatTokenEstimate(row.monthlyTokens) : t('unpublished')}
               </td>
               <td data-label={t('Used this period')} class="py-3 pr-3 whitespace-nowrap">
                 {#if live}
@@ -185,9 +183,7 @@
   {/if}
 
   <p class="text-[11px] text-text-muted leading-relaxed">
-    Curated {CATALOG_CURATED_AT} — verify limits with the provider before relying
-    on them. Estimates convert published request caps at
-    {TOKENS_PER_REQUEST_ASSUMPTION.toLocaleString()} tokens per request; a tier
-    whose cap the provider does not publish shows no number at all. The
+    {t("Curated")} {CATALOG_CURATED_AT} {t("— verify limits with the provider before relying on them. Estimates convert published request caps at")}
+    {TOKENS_PER_REQUEST_ASSUMPTION.toLocaleString()} {t("tokens per request; a tier whose cap the provider does not publish shows no number at all. The")}
     <span class="font-code">{t('used this period')}</span>{t('column is tracked live by the gateway (60s refresh) and badges a tier that drops under 10% of its quota.')}</p>
 </div>

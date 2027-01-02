@@ -55,6 +55,7 @@ type ToolCallState struct {
 type OpenAIUsage struct {
 	PromptTokens             int                      `json:"prompt_tokens"`
 	CompletionTokens         int                      `json:"completion_tokens"`
+	TotalTokens              int                      `json:"total_tokens,omitempty"`
 	CachedTokens             int                      `json:"cached_tokens"`
 	CacheCreationInputTokens int                      `json:"cache_creation_input_tokens"`
 	PromptTokensDetails      *PromptTokensDetails     `json:"prompt_tokens_details,omitempty"`
@@ -88,6 +89,28 @@ func (u *OpenAIUsage) ReasoningTokens() int {
 		return u.CompletionTokensDetails.ReasoningTokens
 	}
 	return 0
+}
+
+// CompletionIncludesReasoning reports whether CompletionTokens already counts
+// the reasoning tokens. OpenAI-compatible payloads report total_tokens as
+// prompt + completion with completion reasoning-inclusive; some vendors (xAI)
+// report total_tokens as prompt + completion + reasoning, meaning completion
+// excludes reasoning. With no total_tokens to compare, assume the OpenAI
+// convention.
+func (u *OpenAIUsage) CompletionIncludesReasoning() bool {
+	reasoning := u.ReasoningTokens()
+	if reasoning <= 0 {
+		return false
+	}
+	if u.TotalTokens > 0 {
+		if u.TotalTokens == u.PromptTokens+u.CompletionTokens {
+			return true
+		}
+		if u.TotalTokens == u.PromptTokens+u.CompletionTokens+reasoning {
+			return false
+		}
+	}
+	return true
 }
 
 // OpenAIChunk represents a single SSE chunk from an OpenAI-compatible stream.

@@ -77,7 +77,7 @@
     <div class="relative w-full max-w-lg rounded-2xl border border-border bg-surface p-6 shadow-xl max-h-[85vh] flex flex-col">
       <div class="flex items-center justify-between pb-4 border-b border-border">
         <h3 class="text-base font-semibold text-text-main">
-          Export Keys — {providerName || providerId}
+          {t("Export Keys —")} {providerName || providerId}
         </h3>
         <button
           type="button"

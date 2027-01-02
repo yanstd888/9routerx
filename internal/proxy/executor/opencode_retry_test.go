@@ -190,6 +190,43 @@ func TestForwardOpenCodeDoesNotRetryOtherForbidden(t *testing.T) {
 	}
 }
 
+// A forbidden answer arriving while the overload loop is retrying is still a
+// refusal: it must surface as an error carrying the upstream status and body,
+// not be handed back as a successful response. The stealth forward returns
+// every status as a plain response, which is where this shape comes from.
+func TestForwardOpenCodeOverloadRetryReportsForbiddenRefusal(t *testing.T) {
+	restore := setOpenCodeRetryWaitForTest(func(context.Context, time.Duration) bool { return true })
+	defer restore()
+	calls := 0
+	resp, err := forwardOpenCode(context.Background(), func() (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader(`{"error":{"message":"temporarily overloaded"}}`))}, nil
+		}
+		return &http.Response{StatusCode: http.StatusForbidden, Body: io.NopCloser(strings.NewReader(`{"error":{"message":"insufficient credit"}}`))}, nil
+	}, func() (*http.Response, error) {
+		t.Fatal("overload retry must stay on the original egress")
+		return nil, nil
+	})
+	if err == nil {
+		resp.Body.Close()
+		t.Fatal("a 403 returned during overload retries must be reported, not returned as success")
+	}
+	var ue *proxy.UpstreamError
+	if !errors.As(err, &ue) {
+		t.Fatalf("error = %T, want an upstream error carrying the refusal", err)
+	}
+	if ue.StatusCode != http.StatusForbidden {
+		t.Errorf("reported status = %d, want the refusal's 403", ue.StatusCode)
+	}
+	if !strings.Contains(string(ue.Body), "insufficient credit") {
+		t.Errorf("body = %q, want the upstream 403 body", ue.Body)
+	}
+	if calls != 2 {
+		t.Errorf("attempts = %d, want 2 — initial 503 plus one overload retry", calls)
+	}
+}
+
 // A caller that forbade routing around its proxy must see the refusal, not a
 // silent direct replay that breaks its egress policy.
 func TestForwardOpenCodeSkipsDirectUnderStrictProxy(t *testing.T) {

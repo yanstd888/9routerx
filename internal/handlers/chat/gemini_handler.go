@@ -732,7 +732,7 @@ func (h *ChatHandler) handleGeminiNonStream(ctx context.Context, w http.Response
 		if gerr != nil {
 			return guardrailBlockedError()
 		}
-		return h.respondAsResponses(ctx, w, guarded)
+		return h.respondAsResponsesKeepingUsage(ctx, w, guarded)
 	}
 
 	if translateResp {

@@ -1,6 +1,6 @@
 <!-- 9RouterX — source port and modifications by https://github.com/yanstd888/ — https://t.me/aiclub_id -->
 <script lang="ts">
-  import { t } from '../lib/i18n.svelte'
+  import { t, tCount } from '../lib/i18n.svelte'
   // Pagination for a paged list: the page label on the left, the prev/next
   // pair on the right. Both lists on the jailbreak page used to carry this
   // markup twice, so a change to the button treatment had to be made twice.
@@ -16,7 +16,7 @@
 
 <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border-subtle">
   <span class="text-[11px] text-text-subtle">
-    Page {page} of {pageCount} · {total} {noun}{total === 1 ? '' : 's'}
+    {t("Page")} {page} {t("of")} {pageCount} · {tCount(total, `{count} ${noun}`, `{count} ${noun}s`)}
   </span>
   <div class="flex items-center gap-2">
     <!-- Pagination arrows (polish pass): the glyph surface buttons get their

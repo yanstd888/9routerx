@@ -24,7 +24,8 @@ func gheNativeMessagesStream(w http.ResponseWriter, req *Request, upstream io.Re
 			return false
 		}
 		if bytes.Equal(bytes.TrimSpace(event.Data), []byte("[DONE]")) {
-			return true
+			terminal = true
+			return false
 		}
 		var payload struct {
 			Type    string `json:"type"`
@@ -59,7 +60,7 @@ func gheNativeMessagesStream(w http.ResponseWriter, req *Request, upstream io.Re
 		if flusher != nil {
 			flusher.Flush()
 		}
-		return writeErr == nil && eventErr == nil
+		return !terminal && writeErr == nil && eventErr == nil
 	})
 	if writeErr != nil {
 		return writeErr
@@ -113,7 +114,9 @@ func gheAggregateMessages(raw []byte) ([]byte, error) {
 			eventErr = &proxy.UpstreamError{StatusCode: http.StatusBadGateway, Body: append([]byte(nil), ev.Data...)}
 			return false
 		case "message_start":
-			message = event.Message
+			if event.Message != nil {
+				message = event.Message
+			}
 			if existing, ok := message["usage"].(map[string]any); ok {
 				usage = existing
 			}

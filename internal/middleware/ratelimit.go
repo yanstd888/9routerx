@@ -680,11 +680,27 @@ func (rl *RateLimiter) tpmRetryAfter(keyID string, tpm int, tokens int) int {
 //
 // Must be called with rl.mu held.
 func (rl *RateLimiter) evictIfNeededLocked(keep string) {
-	if len(rl.windows) < rl.maxKeys {
+	if rl.keyStateSizeLocked() < rl.maxKeys {
 		return
 	}
 	target := rl.maxKeys * 9 / 10
+	keys := make(map[string]struct{}, rl.keyStateSizeLocked())
 	for k := range rl.windows {
+		keys[k] = struct{}{}
+	}
+	for k := range rl.tokens {
+		keys[k] = struct{}{}
+	}
+	for k := range rl.active {
+		keys[k] = struct{}{}
+	}
+	for k := range rl.queues {
+		keys[k] = struct{}{}
+	}
+	for k := range rl.windowTimers {
+		keys[k] = struct{}{}
+	}
+	for k := range keys {
 		// Never evict the key whose admit is in progress: its window is about
 		// to be stamped by the caller, and reclaiming it here would let the
 		// stamp land in a fresh window and over-admit.
@@ -708,10 +724,24 @@ func (rl *RateLimiter) evictIfNeededLocked(keep string) {
 			timer.Stop()
 			delete(rl.windowTimers, k)
 		}
-		if len(rl.windows) <= target {
+		if rl.keyStateSizeLocked() <= target {
 			break
 		}
 	}
+}
+
+// keyStateSizeLocked is the largest per-key map. Eviction must trigger on any
+// of them: a concurrency-only key touches active and a TPM-only key touches
+// tokens without ever creating a window entry, so a windows-only trigger would
+// let those maps grow without bound.
+func (rl *RateLimiter) keyStateSizeLocked() int {
+	size := len(rl.windows)
+	for _, n := range []int{len(rl.tokens), len(rl.active), len(rl.queues), len(rl.windowTimers)} {
+		if n > size {
+			size = n
+		}
+	}
+	return size
 }
 
 // keyBusy reports whether a key currently holds a concurrency slot. Must be

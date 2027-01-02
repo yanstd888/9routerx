@@ -248,23 +248,39 @@ func (p *KeyPolicy) refuseDailyCost(w http.ResponseWriter, r *http.Request, apiK
 		log.Warn("rate limit", "daily cost read failed; allowing", "key", apiKey.ID, "error", err)
 		return nil, false
 	}
-	if release, ok := reserveDailyCost(apiKey.ID, utcDayKey(now), apiKey.DailyCostLimit, spent, estimateRequestCost(r)); ok {
+	estimate, billable := estimateRequestCost(r)
+	release, ok, contention := reserveDailyCost(apiKey.ID, utcDayKey(now), apiKey.DailyCostLimit, spent, estimate, billable)
+	if ok {
 		return release, false
 	}
 
+	// A rejection caused only by in-flight reservations is transient: the
+	// spent accumulator is still below the limit and the holds release as
+	// soon as those requests finish. Do not tell the client to wait until
+	// UTC midnight in that case.
 	resetAt := nextUTCMidnight(now)
 	secs := int(resetAt.Sub(now).Seconds())
 	if secs < 1 {
 		secs = 1
 	}
+	costLimitHeader := "exceeded"
+	errMessage := "API key daily cost limit exceeded"
+	detail := fmt.Sprintf("Daily cost limit exceeded ($%v/$%v)", spent, apiKey.DailyCostLimit)
+	if contention {
+		secs = 1
+		resetAt = now.Add(time.Second)
+		costLimitHeader = "reserved"
+		errMessage = "API key daily cost limit temporarily reserved, retry shortly"
+		detail = fmt.Sprintf("Daily cost limit busy with in-flight requests ($%v/$%v)", spent, apiKey.DailyCostLimit)
+	}
 	clientIP := auth.LoginClientIP(r)
 	w.Header().Set("Retry-After", strconv.Itoa(secs))
-	w.Header().Set("X-Cost-Limit", "exceeded")
+	w.Header().Set("X-Cost-Limit", costLimitHeader)
 	w.Header().Set("X-Cost-Limit-Limit", strconv.FormatFloat(apiKey.DailyCostLimit, 'f', -1, 64))
 	w.Header().Set("X-Cost-Limit-Spent", strconv.FormatFloat(spent, 'f', -1, 64))
 	w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(resetAt.Unix(), 10))
 	log.Warn("rate limit", "daily cost limit exceeded", "key", apiKey.ID,
-		"spent", spent, "limit", apiKey.DailyCostLimit)
+		"spent", spent, "limit", apiKey.DailyCostLimit, "contention", contention)
 	observ.IncRateLimitReject("daily_cost", apiKey.ID)
 	securitylog.Record(securitylog.Entry{
 		Type:      "rate_limit_exceeded",
@@ -274,10 +290,10 @@ func (p *KeyPolicy) refuseDailyCost(w http.ResponseWriter, r *http.Request, apiK
 		Method:    r.Method,
 		Path:      r.URL.Path,
 		Status:    http.StatusTooManyRequests,
-		Detail:    fmt.Sprintf("Daily cost limit exceeded ($%v/$%v)", spent, apiKey.DailyCostLimit),
+		Detail:    detail,
 		UserAgent: r.UserAgent(),
 	})
-	handlerutil.WriteJSONError(w, http.StatusTooManyRequests, "API key daily cost limit exceeded")
+	handlerutil.WriteJSONError(w, http.StatusTooManyRequests, errMessage)
 	return nil, true
 }
 
@@ -301,12 +317,17 @@ var activeCostReservations = &costReservations{byKey: map[string]costReservation
 // reserveDailyCost atomically claims estimate against keyID's daily ceiling.
 // spent is the accumulator value the caller just read; the reservation covers
 // the requests between that read and this request's own realized cost. It
-// returns whether the request may proceed and, when it reserved something, the
-// release to run once the request finishes.
-func reserveDailyCost(keyID, day string, limit, spent, estimate float64) (release func(), ok bool) {
-	if estimate <= 0 {
-		// Nothing to reserve (unpriced model, no body): the plain check stands.
-		return nil, spent < limit
+// returns whether the request may proceed, and when it reserved something, the
+// release to run once the request finishes. contention reports a refusal
+// caused only by in-flight reservations while spent is still below limit, as
+// opposed to an exhausted daily budget. billable is false for bodyless
+// requests, which are never reserved against the ceiling.
+func reserveDailyCost(keyID, day string, limit, spent, estimate float64, billable bool) (release func(), ok bool, contention bool) {
+	if !billable {
+		// No request body means nothing can be billed (GET /v1/models, file
+		// listings, batch polls): do not hold or require reservation
+		// headroom, the plain spend check stands.
+		return nil, spent < limit, false
 	}
 	activeCostReservations.mu.Lock()
 	defer activeCostReservations.mu.Unlock()
@@ -315,11 +336,22 @@ func reserveDailyCost(keyID, day string, limit, spent, estimate float64) (releas
 		// Yesterday's holds belong to a closed accumulator.
 		res = costReservation{day: day}
 	}
-	if spent+res.reserved+estimate >= limit {
+	reserve := estimate
+	if estimate <= 0 {
+		// Nothing could be priced (unpriced model, unscannable body). Reserve
+		// the whole remaining headroom so at most one such request is in
+		// flight: without a hold a concurrent burst all reads the same
+		// accumulator and overshoots the cap by its whole size.
+		if spent >= limit || res.reserved > 0 {
+			activeCostReservations.byKey[keyID] = res
+			return nil, false, spent < limit && res.reserved > 0
+		}
+		reserve = limit - spent
+	} else if spent+res.reserved+estimate >= limit {
 		activeCostReservations.byKey[keyID] = res
-		return nil, false
+		return nil, false, spent < limit && res.reserved > 0 && spent+estimate < limit
 	}
-	res.reserved += estimate
+	res.reserved += reserve
 	activeCostReservations.byKey[keyID] = res
 	return func() {
 		activeCostReservations.mu.Lock()
@@ -328,13 +360,13 @@ func reserveDailyCost(keyID, day string, limit, spent, estimate float64) (releas
 		if cur.day != day {
 			return
 		}
-		cur.reserved -= estimate
+		cur.reserved -= reserve
 		if cur.reserved <= 1e-9 {
 			delete(activeCostReservations.byKey, keyID)
 		} else {
 			activeCostReservations.byKey[keyID] = cur
 		}
-	}, true
+	}, true, false
 }
 
 // costReserveDefaultCompletionTokens is the completion allowance for a request
@@ -346,15 +378,16 @@ const costReserveDefaultCompletionTokens = 4096
 
 // estimateRequestCost sizes one request for the daily-cost reservation: the
 // prompt tokens the TPM limiter already estimates plus the completion
-// allowance the body asks for, priced with the model table. An unpriced model
-// estimates 0, which leaves the plain spend check in charge.
-func estimateRequestCost(r *http.Request) float64 {
+// allowance the body asks for, priced with the model table. billable is false
+// only when there is no request body; an unscannable body or an unpriced model
+// is billable with an estimate of 0 so it still reserves headroom.
+func estimateRequestCost(r *http.Request) (estimate float64, billable bool) {
 	if r == nil {
-		return 0
+		return 0, false
 	}
 	body := readBodyForCost(r)
 	if len(body) == 0 {
-		return 0
+		return 0, false
 	}
 	var payload struct {
 		Model               string `json:"model"`
@@ -362,7 +395,9 @@ func estimateRequestCost(r *http.Request) float64 {
 		MaxCompletionTokens int    `json:"max_completion_tokens"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return 0
+		// A body that cannot be scanned is still a billable-shaped request:
+		// billable is true so it reserves headroom with a zero estimate.
+		return 0, true
 	}
 	completion := payload.MaxTokens
 	if payload.MaxCompletionTokens > completion {
@@ -374,7 +409,7 @@ func estimateRequestCost(r *http.Request) float64 {
 	return pricing.EstimateCost("", payload.Model, pricing.TokenCounts{
 		PromptTokens:     estimatePromptTokens(body),
 		CompletionTokens: completion,
-	})
+	}), true
 }
 
 // readBodyForCost reads up to maxTokenScanBody of the request body and puts it

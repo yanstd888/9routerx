@@ -46,15 +46,8 @@ const (
 // budget, whichever comes first), which is why a healthy stream costs one
 // round-trip's worth of buffering rather than the whole turn.
 func PeekFirstStreamEvent(ctx context.Context, r io.Reader, maxBytes int) ([]byte, io.Reader, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if maxBytes <= 0 {
-		maxBytes = DefaultPeekBytes
-	}
-	if maxBytes > MaxPeekBytes {
-		maxBytes = MaxPeekBytes
-	}
+	ctx = peekContext(ctx)
+	maxBytes = clampPeekBytes(maxBytes)
 
 	buf := &peekBuffer{limit: maxBytes}
 	lr := &peekReader{r: r, ctx: ctx, buf: buf}
@@ -87,21 +80,76 @@ func PeekFirstStreamEvent(ctx context.Context, r io.Reader, maxBytes int) ([]byt
 	})
 
 	peeked, replay := buf.finish(r)
-	switch {
-	case buf.refusal != nil:
+	if buf.refusal != nil {
 		return nil, nil, buf.refusal
-	case err != nil && !errors.Is(err, io.EOF):
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, nil, ctxErr
-		}
-		if lr.err != nil {
-			return nil, nil, lr.err
-		}
+	}
+	if err := peekStreamError(ctx, err, lr); err != nil {
 		return nil, nil, err
-	case !buf.carried && !buf.overflow:
+	}
+	if !buf.carried && !buf.overflow {
 		return nil, nil, UpstreamFailure(http.StatusBadGateway, NoCompletionInStream)
 	}
 	return peeked, replay, nil
+}
+
+// PeekStreamInbandError scans until the stream either carries a provider
+// in-band error or an answer, returning a reader that reproduces every byte
+// consumed. Unlike PeekFirstStreamEvent it does not reject an empty stream: it
+// only makes an in-band error reversible before the caller commits headers,
+// preserving every other stream shape byte for byte.
+func PeekStreamInbandError(ctx context.Context, r io.Reader, maxBytes int) (io.Reader, error) {
+	ctx = peekContext(ctx)
+	maxBytes = clampPeekBytes(maxBytes)
+
+	buf := &peekBuffer{limit: maxBytes}
+	lr := &peekReader{r: r, ctx: ctx, buf: buf}
+	var refusal error
+	err := ScanStreamEvents(lr, func(ev SSEEvent) bool {
+		if ev.Event == "error" || inbandErrorCarried(ev.Data) {
+			refusal = inbandEventError(ev)
+			return false
+		}
+		return !streamEventCarriesAnswer(ev.Data)
+	})
+
+	_, replay := buf.finish(r)
+	if refusal != nil {
+		return nil, refusal
+	}
+	if err := peekStreamError(ctx, err, lr); err != nil {
+		return nil, err
+	}
+	return replay, nil
+}
+
+func peekContext(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
+}
+
+func clampPeekBytes(maxBytes int) int {
+	if maxBytes <= 0 {
+		return DefaultPeekBytes
+	}
+	if maxBytes > MaxPeekBytes {
+		return MaxPeekBytes
+	}
+	return maxBytes
+}
+
+func peekStreamError(ctx context.Context, err error, lr *peekReader) error {
+	if err == nil || errors.Is(err, io.EOF) {
+		return nil
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	if lr != nil && lr.err != nil {
+		return lr.err
+	}
+	return err
 }
 
 // peekBuffer accumulates the raw bytes the scanner consumed and records
@@ -173,7 +221,7 @@ func (p *peekReader) Read(b []byte) (int, error) {
 	if len(b) > room {
 		b = b[:room]
 	}
-	n, err := p.r.Read(b)
+	n, err := p.read(b)
 	if n > 0 {
 		p.buf.raw.Write(b[:n])
 	}
@@ -185,6 +233,48 @@ func (p *peekReader) Read(b []byte) (int, error) {
 		p.done = true
 	}
 	return n, err
+}
+
+// read pulls one chunk from the upstream, but not past the caller's
+// cancellation. Checking ctx before the read is not enough: once Read is
+// parked inside the upstream, only closing the stream (or a deadline on it)
+// gets it back, and the peek runs before any header is written, so a client
+// that hung up would otherwise pin this goroutine until the upstream or a
+// stall watchdog gave up.
+func (p *peekReader) read(b []byte) (int, error) {
+	if p.ctx.Done() == nil {
+		return p.r.Read(b)
+	}
+	if c, ok := p.r.(io.Closer); ok {
+		// Closing the stream unblocks a parked Read, and every real caller
+		// hands us a closable one (http.Response.Body, behind the stall
+		// reader). context.AfterFunc performs the close on cancellation;
+		// stop() keeps it from firing after a read that already returned, so
+		// no goroutine is left behind.
+		stop := context.AfterFunc(p.ctx, func() { _ = c.Close() })
+		n, err := p.r.Read(b)
+		stop()
+		return n, err
+	}
+	// A plain io.Reader cannot be interrupted from the outside. Read into a
+	// private buffer (the scanner reuses b) and abandon the read on cancel;
+	// the single goroutine stays parked until the reader itself returns.
+	buf := make([]byte, len(b))
+	type readResult struct {
+		n   int
+		err error
+	}
+	done := make(chan readResult, 1)
+	go func() {
+		n, err := p.r.Read(buf)
+		done <- readResult{n: n, err: err}
+	}()
+	select {
+	case res := <-done:
+		return copy(b, buf[:res.n]), res.err
+	case <-p.ctx.Done():
+		return 0, p.ctx.Err()
+	}
 }
 
 // streamEventCarriesAnswer reports whether one event's payload holds something

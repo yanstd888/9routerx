@@ -3,11 +3,13 @@ package oauth
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/yanstd888/9routerx/internal/providers"
 )
@@ -336,6 +338,133 @@ func TestRefreshMiniMaxCode_CacheDoesNotCrossProviders(t *testing.T) {
 	}
 	if globalResult.AccessToken != "g2" {
 		t.Errorf("minimax-code-global AccessToken = %q, want g2", globalResult.AccessToken)
+	}
+}
+
+// The flight is shared, so the first caller's cancellation must not fail it
+// for a waiter whose own request is still alive: before the fix the leader's
+// ctx drove the HTTP exchange and cancelling it failed every waiter.
+func TestRefreshMiniMaxCode_WaiterSurvivesLeaderCancel(t *testing.T) {
+	arrived := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var hits atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		select {
+		case arrived <- struct{}{}:
+		default:
+		}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"a2","refresh_token":"r2","expires_in":3600}`))
+	}))
+	defer srv.Close()
+	pinMCodeSite(t, "minimax-code", srv.URL)
+
+	params := &Params{Client: srv.Client(), Provider: "minimax-code", RefreshToken: "leader-cancel-token"}
+	leaderCtx, cancelLeader := context.WithCancel(context.Background())
+	defer cancelLeader()
+	go func() {
+		// The leader's own answer is not the subject: it may return ctx.Err.
+		_, _ = refreshMiniMaxCode(leaderCtx, params)
+	}()
+
+	select {
+	case <-arrived:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request never reached the token endpoint")
+	}
+
+	type answer struct {
+		result *TokenResult
+		err    error
+	}
+	waiterDone := make(chan answer, 1)
+	go func() {
+		result, err := refreshMiniMaxCode(context.Background(), params)
+		waiterDone <- answer{result, err}
+	}()
+
+	cancelLeader()
+	close(release)
+
+	select {
+	case got := <-waiterDone:
+		if got.err != nil {
+			t.Fatalf("waiter refresh: %v (the leader's cancellation must not fail the shared flight)", got.err)
+		}
+		if got.result == nil || got.result.AccessToken != "a2" {
+			t.Errorf("waiter got %+v, want the shared a2 answer", got.result)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the waiter did not return after the flight completed")
+	}
+	if n := hits.Load(); n != 1 {
+		t.Errorf("token endpoint called %d times, want 1 (the waiter must join the flight, not spend the token again)", n)
+	}
+}
+
+// A caller that gives up must return its own ctx error at once instead of
+// blocking until the shared flight finishes.
+func TestRefreshMiniMaxCode_CancelledWaiterReturnsOwnCtxErr(t *testing.T) {
+	arrived := make(chan struct{}, 1)
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case arrived <- struct{}{}:
+		default:
+		}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"a2","refresh_token":"r2","expires_in":3600}`))
+	}))
+	defer srv.Close()
+	pinMCodeSite(t, "minimax-code", srv.URL)
+
+	params := &Params{Client: srv.Client(), Provider: "minimax-code", RefreshToken: "waiter-cancel-token"}
+	leaderDone := make(chan error, 1)
+	go func() {
+		_, err := refreshMiniMaxCode(context.Background(), params)
+		leaderDone <- err
+	}()
+	select {
+	case <-arrived:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request never reached the token endpoint")
+	}
+
+	waiterCtx, cancelWaiter := context.WithCancel(context.Background())
+	cancelWaiter()
+	waiterDone := make(chan error, 1)
+	go func() {
+		_, err := refreshMiniMaxCode(waiterCtx, params)
+		waiterDone <- err
+	}()
+
+	var waiterErr error
+	timedOut := false
+	select {
+	case waiterErr = <-waiterDone:
+	case <-time.After(2 * time.Second):
+		timedOut = true
+	}
+	close(release)
+	if timedOut {
+		t.Fatal("a cancelled waiter blocked on the shared flight instead of returning its own ctx error")
+	}
+	if !errors.Is(waiterErr, context.Canceled) {
+		t.Fatalf("waiter err = %v, want context.Canceled", waiterErr)
+	}
+	if err := <-leaderDone; err != nil {
+		t.Fatalf("leader refresh: %v", err)
 	}
 }
 

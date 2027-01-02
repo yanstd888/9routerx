@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -155,3 +156,47 @@ func TestCheckVeniceFreeAllowed(t *testing.T) {
 
 // futureUnix is an expiry the token pool must treat as fresh.
 func futureUnix() string { return fmt.Sprint(time.Now().Add(time.Hour).Unix()) }
+
+// TestVeniceTokenPoolMintDoesNotHoldLock proves the pool lock is free while a
+// mint is in flight on the network and that concurrent takes share one mint.
+func TestVeniceTokenPoolMintDoesNotHoldLock(t *testing.T) {
+	var mints atomic.Int32
+	started := make(chan struct{}, 2)
+	block := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mints.Add(1)
+		started <- struct{}{}
+		<-block
+		_, _ = w.Write([]byte(`{"expiresAt":` + futureUnix() + `,"tokens":[{"token":"t1"},{"token":"t2"}]}`))
+	}))
+	defer srv.Close()
+	oldURL := veniceMintURL
+	veniceMintURL = srv.URL
+	defer func() { veniceMintURL = oldURL }()
+	venicePool.invalidate()
+	defer venicePool.invalidate()
+
+	done := make(chan struct{}, 2)
+	for range 2 {
+		go func() {
+			defer func() { done <- struct{}{} }()
+			if _, err := venicePool.take(context.Background(), srv.Client()); err != nil {
+				t.Errorf("take: %v", err)
+			}
+		}()
+	}
+	<-started // one mint request is in flight
+	if !venicePool.mu.TryLock() {
+		close(block)
+		<-done
+		<-done
+		t.Fatal("take held the pool mutex across the mint network call")
+	}
+	venicePool.mu.Unlock()
+	close(block)
+	<-done
+	<-done
+	if got := mints.Load(); got != 1 {
+		t.Errorf("minted %d times for concurrent takes, want 1", got)
+	}
+}

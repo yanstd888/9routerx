@@ -82,7 +82,7 @@
   }
 
   function rateLabel(row: FreeProviderHealthRow): string {
-    if (row.successRatePct < 0) return 'no data'
+    if (row.successRatePct < 0) return t('no data')
     return `${Math.round(row.successRatePct)}%`
   }
 
@@ -104,10 +104,10 @@
       <ShieldCheck class="w-4 h-4 text-brand-500" aria-hidden="true" />
       <h2 class="text-sm font-semibold text-text-main">{t('Free Provider Health')}</h2>
       {#if loaded && coolingCount > 0}
-        <Badge tone="danger" dot>{coolingCount} cooling</Badge>
+        <Badge tone="danger" dot>{coolingCount} {t("cooling")}</Badge>
       {/if}
       {#if loaded && flakyCount > 0}
-        <Badge tone="warning" dot>{flakyCount} flaky</Badge>
+        <Badge tone="warning" dot>{flakyCount} {t("flaky")}</Badge>
       {/if}
     </div>
     <div class="flex items-center gap-2">
@@ -147,7 +147,7 @@
                   <span class={`inline-block w-2 h-2 rounded-full ${dotClass(row.status)}`} aria-hidden="true"></span>
                   <span class="font-medium text-text-main">{row.provider}</span>
                   {#if row.freeModels > 0}
-                    <span class="text-text-muted">({row.freeModels} free)</span>
+                    <span class="text-text-muted">({row.freeModels} {t("free)")}</span>
                   {/if}
                 </span>
               </td>
@@ -174,9 +174,9 @@
                 {#if row.status === 'cooling'}
                   <span class="text-red-400 font-medium">{coolingLabel(row)}</span>
                 {:else if row.status === 'flaky'}
-                  <span class="text-amber-400 font-medium">flaky</span>
+                  <span class="text-amber-400 font-medium">{t("flaky")}</span>
                 {:else}
-                  <span class="text-emerald-400">healthy</span>
+                  <span class="text-emerald-400">{t("healthy")}</span>
                 {/if}
               </td>
             </tr>

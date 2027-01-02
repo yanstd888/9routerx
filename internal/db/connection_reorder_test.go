@@ -2,6 +2,7 @@
 package db
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -27,6 +28,14 @@ func seedOrderedConnections(t *testing.T, repo *Repo, provider string, seedOrder
 		if err := repo.SetConnectionPriority(id, *priority); err != nil {
 			t.Fatalf("set priority %s: %v", id, err)
 		}
+	}
+	// updatedAt has second precision and the pool breaks priority ties by it
+	// (newest first), so seeding that straddles a second boundary silently
+	// flips tie order. Pin one timestamp for the whole seeded pool.
+	if _, err := repo.db.ExecContext(context.Background(),
+		`UPDATE providerConnections SET updatedAt = ? WHERE provider = ?`,
+		"2026-01-01T00:00:00Z", provider); err != nil {
+		t.Fatalf("normalize updatedAt: %v", err)
 	}
 }
 

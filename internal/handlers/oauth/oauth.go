@@ -9,7 +9,6 @@ import (
 	json "encoding/json/v2"
 	"fmt"
 	"io"
-	mathRand "math/rand"
 	"net/http"
 	"net/url"
 	"time"
@@ -90,7 +89,11 @@ func (h *OAuthHandler) HandleOAuthImport(w http.ResponseWriter, r *http.Request)
 		connName = provider + " import"
 	}
 
-	connID := provider + "-import-" + randomString(12)
+	connSuffix := randomStringOr500(w, 12)
+	if connSuffix == "" {
+		return
+	}
+	connID := provider + "-import-" + connSuffix
 
 	// Build data JSON with provider-specific fields
 	dataFields := map[string]any{
@@ -150,7 +153,10 @@ func (h *OAuthHandler) HandleOAuthKiroSocialAuthorize(w http.ResponseWriter, r *
 		return
 	}
 	codeChallenge := sha256Base64(codeVerifier)
-	state := randomString(32)
+	state := randomStringOr500(w, 32)
+	if state == "" {
+		return
+	}
 
 	idp := "Google"
 	if p == "github" {
@@ -170,6 +176,15 @@ func (h *OAuthHandler) HandleOAuthKiroSocialAuthorize(w http.ResponseWriter, r *
 		"provider":      p,
 	})
 }
+
+// kiroSocialHTTPClient bounds the social token exchange like the sibling
+// Kiro import clients; http.DefaultClient has no timeout, so a stalled
+// upstream would hang the handler until the browser disconnects.
+var kiroSocialHTTPClient = &http.Client{Timeout: 15 * time.Second}
+
+// kiroSocialExchangeURL is a var so handler tests can point the exchange at a
+// local upstream.
+var kiroSocialExchangeURL = "https://prod.us-east-1.auth.desktop.kiro.dev/oauth/token"
 
 // HandleOAuthKiroSocialExchange exchanges auth code for Kiro tokens.
 // POST /api/oauth/kiro/social-exchange
@@ -212,7 +227,7 @@ func (h *OAuthHandler) HandleOAuthKiroSocialExchange(w http.ResponseWriter, r *h
 		return
 	}
 	tokenReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost,
-		"https://prod.us-east-1.auth.desktop.kiro.dev/oauth/token",
+		kiroSocialExchangeURL,
 		bytes.NewReader(exchangePayload))
 	if err != nil {
 		log.Error("oauth", "kiro social token exchange request failed", "error", err)
@@ -220,7 +235,7 @@ func (h *OAuthHandler) HandleOAuthKiroSocialExchange(w http.ResponseWriter, r *h
 		return
 	}
 	tokenReq.Header.Set("Content-Type", "application/json")
-	tokenResp, err := http.DefaultClient.Do(tokenReq)
+	tokenResp, err := kiroSocialHTTPClient.Do(tokenReq)
 	if err != nil {
 		log.Error("oauth", "kiro social token exchange request failed", "error", err)
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, "token exchange failed")
@@ -250,7 +265,11 @@ func (h *OAuthHandler) HandleOAuthKiroSocialExchange(w http.ResponseWriter, r *h
 	}
 
 	// Save as kiro provider connection (upstream social-exchange parity).
-	connID := "kiro-oauth-" + randomString(12)
+	connSuffix := randomStringOr500(w, 12)
+	if connSuffix == "" {
+		return
+	}
+	connID := "kiro-oauth-" + connSuffix
 	expiresIn := tokenData.ExpiresIn
 	if expiresIn <= 0 {
 		expiresIn = 3600
@@ -320,7 +339,11 @@ func (h *OAuthHandler) HandleOAuthCodexBulkImport(w http.ResponseWriter, r *http
 		if name == "" {
 			name = "Codex import"
 		}
-		connID := "codex-bulk-" + randomString(12)
+		connSuffix := randomStringOr500(w, 12)
+		if connSuffix == "" {
+			return
+		}
+		connID := "codex-bulk-" + connSuffix
 		data, err := json.Marshal(map[string]string{"accessToken": t.AccessToken})
 		if err != nil {
 			log.Error("oauth", "marshal Codex bulk import failed", "error", err)
@@ -365,20 +388,59 @@ func currentTimestamp() string {
 	return time.Now().UTC().Format(time.RFC3339)
 }
 
-func randomString(n int) string {
+// randRead is crypto/rand.Read behind a variable so tests can force the
+// failure path. Production code never replaces it.
+var randRead = rand.Read
+
+// randomString returns n characters drawn uniformly from [a-zA-Z0-9] using
+// crypto/rand. Bytes above the largest multiple of the alphabet size are
+// rejected and resampled, so no character is more likely than another.
+//
+// It fails closed: a crypto/rand error is returned, never papered over with a
+// predictable math/rand value. These strings are OAuth state, nonces, PKCE
+// verifiers and connection ids, so a guessable value would let an attacker
+// forge or redeem a flow.
+func randomString(n int) (string, error) {
 	const letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		rng := mathRand.New(mathRand.NewSource(time.Now().UnixNano()))
-		for i := range b {
-			b[i] = letters[rng.Intn(len(letters))]
+	const limit = 256 - 256%len(letters) // drop the biased tail of the byte range
+	out := make([]byte, 0, n)
+	buf := make([]byte, n)
+	for len(out) < n {
+		if _, err := randRead(buf); err != nil {
+			return "", fmt.Errorf("generate random string: %w", err)
 		}
-		return string(b)
+		for _, b := range buf {
+			if int(b) >= limit {
+				continue
+			}
+			out = append(out, letters[int(b)%len(letters)])
+			if len(out) == n {
+				break
+			}
+		}
 	}
-	for i := range b {
-		b[i] = letters[int(b[i])%len(letters)]
+	return string(out), nil
+}
+
+// randomStringOr500 returns n random characters, or writes a 500 and returns
+// "". Callers treat "" as failure: randomString never returns it for n > 0.
+func randomStringOr500(w http.ResponseWriter, n int) string {
+	s, err := randomString(n)
+	if err != nil {
+		log.Error("oauth", "random string generation failed", "error", err)
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "failed to generate secure random value")
+		return ""
 	}
-	return string(b)
+	return s
+}
+
+// queryOrRandomState returns ?state= when the caller supplied one, else a fresh
+// 32-character state. It writes a 500 and returns "" when crypto/rand fails.
+func queryOrRandomState(w http.ResponseWriter, r *http.Request) string {
+	if s := r.URL.Query().Get("state"); s != "" {
+		return s
+	}
+	return randomStringOr500(w, 32)
 }
 
 // pkceCodeVerifier returns an RFC 7636 code verifier: 43 unreserved characters

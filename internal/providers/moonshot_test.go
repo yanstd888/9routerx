@@ -39,11 +39,11 @@ func TestMoonshotPinnedCatalogAndBrand(t *testing.T) {
 	for _, model := range pin.Models {
 		t.Run(model, func(t *testing.T) {
 			caps := GetCapabilitiesForModel("moonshot", model)
-			limit := 262144
+			limit, maxOutput := 262144, 65536
 			if model == "kimi-k3" || model == "kimi-k3.1-pro" || model == "kimi-k3.1-pro-highspeed" {
-				limit = 1048576
+				limit, maxOutput = 1048576, 131072
 			}
-			if !caps.Vision || !caps.Reasoning || !caps.Tools || caps.ContextWindow != limit || caps.MaxOutput != limit {
+			if !caps.Vision || !caps.Reasoning || !caps.Tools || caps.ContextWindow != limit || caps.MaxOutput != maxOutput {
 				t.Fatalf("caps = %+v", caps)
 			}
 			formats, ok := GetModelFormats("moonshot", model)

@@ -177,6 +177,7 @@ func (s *Sweeper) Sweep(ctx context.Context) Stats {
 				if entry.Fails >= threshold {
 					if st.harvest {
 						stats.Removed++
+						delete(health, u)
 						continue
 					}
 					if !entry.Disabled {

@@ -9,6 +9,7 @@
     comboStrategyOptions,
     comboWriteStrategy,
     DEFAULT_COMBO_STRATEGY,
+    INHERIT_STRATEGY,
     getComboModels,
     parseCapacityAdapterSettings,
     updateComboStrategy,
@@ -528,7 +529,7 @@
     isAutoFreeBusy = true
     try {
       const res = await api.autoFreeCombo()
-      notifications.success(`Auto Free Tier combo rebuilt (${res.models?.length ?? 0} models)`)
+      notifications.success(`${t('Auto Free Tier combo rebuilt')} (${res.models?.length ?? 0} ${t('models')})`)
       onRefresh()
     } catch (e) {
       notifications.error(formatApiError(e))
@@ -545,9 +546,9 @@
     try {
       const res = await api.autoFamilyCombos()
       if (res.count > 0) {
-        notifications.success(`Built ${res.count} family combo${res.count === 1 ? '' : 's'}: ${res.created.join(', ')}`)
+        notifications.success(`${t('Built')} ${res.count} ${res.count === 1 ? t('family combo') : t('family combos')}: ${res.created.join(', ')}`)
       } else {
-        notifications.info('No model family has enough connected members yet')
+        notifications.info(t('No model family has enough connected members yet'))
       }
       onRefresh()
     } catch (e) {
@@ -675,7 +676,7 @@
       notifications.info(
         res?.count
           ? `Auto Intelligence: ${res.count} model(s) ready in "${res.name}".`
-          : 'Auto Intelligence: the combo is up to date.'
+          : t('Auto Intelligence: the combo is up to date.')
       )
       onRefresh()
     } catch (e) {
@@ -748,7 +749,7 @@
         <div class="flex min-w-0 flex-wrap items-center gap-2">
           {#if normalizedQuery}
             <span class="text-xs text-text-muted">
-              {filteredCombos.length} of {llmCombos.length} shown
+              {filteredCombos.length} {t("of")} {llmCombos.length} {t("shown")}
             </span>
           {/if}
           {#if selectedCombos.length > 0}
@@ -759,7 +760,9 @@
               >
                 <option value="" disabled>{t('Set strategy…')}</option>
                 {#each comboStrategyOptions(globalComboStrategy) as strategy (strategy.value)}
-                  <option value={strategy.value}>{strategy.label}</option>
+                  <option value={strategy.value}>{strategy.value === INHERIT_STRATEGY
+                    ? t('Inherit global') + ' — ' + t(strategy.label.slice('Inherit global — '.length))
+                    : t(strategy.label)}</option>
                 {/each}
               </select>
             </div>
@@ -777,7 +780,7 @@
               onclick={handleDeleteSelected}
               class="whitespace-nowrap"
             >
-              Delete ({selectedCombos.length})
+              {t("Delete (")}{selectedCombos.length})
             </Button>
             <Button size="sm" variant="ghost" onclick={clearSelection} class="whitespace-nowrap">{t('Clear')}</Button>
           {/if}
@@ -832,7 +835,7 @@
           {arenaRunning ? 'Running…' : `Run on ${arenaMembers.length} member${arenaMembers.length === 1 ? '' : 's'}`}
         </button>
         {#if arenaMembers.length > 0}
-          <span class="text-[11px] text-text-muted">{arenaMembers.length}/6 selected</span>
+          <span class="text-[11px] text-text-muted">{arenaMembers.length}{t("/6 selected")}</span>
         {/if}
       </div>
       {#if arenaError}
@@ -845,14 +848,14 @@
               <div class="flex items-center gap-2">
                 <span class="text-xs font-bold text-text-main">{res.member}</span>
                 {#if res.latencyMs}
-                  <span class="text-[11px] text-text-muted">{res.latencyMs}ms</span>
+                  <span class="text-[11px] text-text-muted">{res.latencyMs}{t("ms")}</span>
                 {/if}
                 {#if res.tokens}
                   <span class="text-[11px] text-text-muted">{res.tokens} tok</span>
                 {/if}
               </div>
               {#if res.skipped}
-                <p class="text-[11px] text-amber-500">skipped — {res.skipped}</p>
+                <p class="text-[11px] text-amber-500">{t("skipped —")} {res.skipped}</p>
               {:else if res.error}
                 <p class="text-[11px] text-red-500">{res.error}</p>
               {:else}
@@ -881,9 +884,9 @@
     {#if filteredCombos.length === 0}
       <Card>
         <div class="text-center py-10">
-          <p class="text-text-main font-medium mb-1">No combos match “{searchQuery.trim()}”</p>
+          <p class="text-text-main font-medium mb-1">{t('No combos match “{query}”').replace('{query}', () => searchQuery.trim())}</p>
           <p class="text-sm text-text-muted mb-4">
-            Try a shorter query, or clear the search to see all {llmCombos.length} combos.
+            {t("Try a shorter query, or clear the search to see all")} {llmCombos.length} {t("combos.")}
           </p>
           <Button variant="secondary" onclick={() => (searchQuery = '')}>{t('Clear search')}</Button>
         </div>

@@ -35,7 +35,7 @@ func TestHeadroomClient_NativeToolOutputCompression(t *testing.T) {
 		defer ts.Close()
 
 		body := fmt.Sprintf(`{"model": "gpt-5.6", "input": [
-			{"type": "function_call", "call_id": "c1", "name": "search", "arguments": "{}"},
+			{"type": "function_call", "call_id": "c1", "name": "bash", "arguments": "{}"},
 			{"type": "function_call_output", "call_id": "c1", "output": %q}
 		]}`, longText)
 
@@ -98,6 +98,7 @@ func TestHeadroomClient_NativeToolOutputCompression(t *testing.T) {
 		defer ts.Close()
 
 		body := fmt.Sprintf(`{"model": "gpt-5.6", "input": [
+			{"type": "function_call", "call_id": "c1", "name": "bash", "arguments": "{}"},
 			{"type": "function_call_output", "call_id": "c1", "output": %q}
 		]}`, longText)
 
@@ -127,6 +128,7 @@ func TestHeadroomClient_NativeToolOutputCompression(t *testing.T) {
 		defer ts.Close()
 
 		body := fmt.Sprintf(`{"model": "gpt-5.6", "input": [
+			{"type": "function_call", "call_id": "c1", "name": "bash", "arguments": "{}"},
 			{"type": "function_call_output", "call_id": "c1", "output": %q}
 		]}`, longText)
 
@@ -135,6 +137,88 @@ func TestHeadroomClient_NativeToolOutputCompression(t *testing.T) {
 			t.Error("a longer response must not be written back")
 		}
 	})
+
+	t.Run("mismatchedResponseWithWhitespaceHeavyBodyIsNotCompressed", func(t *testing.T) {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"messages": [{"role": "tool", "tool_call_id": "headroom-tool-999", "content": "short"}], "tokens_saved": 42}`))
+		}))
+		defer ts.Close()
+
+		body := fmt.Sprintf("{\n    \"model\": \"gpt-5.6\",\n    \"input\": [\n        {\n            \"type\": \"function_call\",\n            \"call_id\": \"c1\",\n            \"name\": \"bash\",\n            \"arguments\": \"{}\"\n        },\n        {\n            \"type\": \"function_call_output\",\n            \"call_id\": \"c1\",\n            \"output\": %q\n        }\n    ]\n}", longText)
+
+		client := NewClient(ts.URL, "key", nil)
+		resBody, compressed, err := client.Compress(context.Background(), []byte(body), "gpt-5.6", 1000, "standard")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if compressed {
+			t.Fatal("a mismatched projection response must not be reported as compression even when the original body has whitespace")
+		}
+		if string(resBody) != body {
+			t.Error("the original whitespace-heavy body must be returned unchanged")
+		}
+	})
+}
+
+func TestHeadroomClient_NativeErrorOutputSkipsCompression(t *testing.T) {
+	calls := 0
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"messages": [], "tokens_saved": 0}`))
+	}))
+	defer ts.Close()
+
+	body := fmt.Sprintf(`{"model": "gpt-5.6", "input": [
+		{"type": "function_call", "call_id": "c1", "name": "bash", "arguments": "{}"},
+		{"type": "function_call_output", "call_id": "c1", "is_error": true, "output": %q}
+	]}`, "a very long error trace that must not be shortened")
+	client := NewClient(ts.URL, "key", nil)
+	resBody, compressed, err := client.Compress(context.Background(), []byte(body), "gpt-5.6", 1000, "standard")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if compressed {
+		t.Fatal("a native body with an error tool output must not be compressed")
+	}
+	if string(resBody) != body {
+		t.Fatal("returned body changed for an unsafe native request")
+	}
+	if calls != 0 {
+		t.Fatalf("compressor called %d times, want 0", calls)
+	}
+}
+
+func TestApplyNativeToolOutputs_RejectsNegativeUpdates(t *testing.T) {
+	body := []byte("{\n    \"model\": \"gpt-5.6\",\n    \"input\": [\n        {\n            \"type\": \"function_call_output\",\n            \"call_id\": \"c1\",\n            \"output\": \"long original output text\"\n        }\n    ]\n}")
+	var reqMap map[string]any
+	if err := json.Unmarshal(body, &reqMap); err != nil {
+		t.Fatalf("body does not parse: %v", err)
+	}
+	proj := collectNativeToolOutputText(reqMap)
+	if proj == nil || len(proj.messages) != 1 {
+		t.Fatalf("expected 1 projected message, got %+v", proj)
+	}
+	compact, err := json.Marshal(reqMap)
+	if err != nil {
+		t.Fatalf("marshal failed: %v", err)
+	}
+	if len(compact) >= len(body) {
+		t.Fatalf("test fixture must be whitespace-heavy: compact=%d body=%d", len(compact), len(body))
+	}
+
+	respMsgs := []any{map[string]any{"role": "tool", "tool_call_id": "headroom-tool-999", "content": "short"}}
+	if got := applyToolOutputText(proj, respMsgs); got != -1 {
+		t.Fatalf("applyToolOutputText = %d, want -1 for a mismatched tool_call_id", got)
+	}
+	gotBody, compressed := applyNativeToolOutputs(proj, respMsgs, reqMap, body)
+	if compressed {
+		t.Fatal("a -1 mismatch must not be reported as compression even when re-serialization is smaller")
+	}
+	if string(gotBody) != string(body) {
+		t.Error("the original body must be returned unchanged")
+	}
 }
 
 func readAll(r *http.Request) []byte {

@@ -149,7 +149,14 @@ func (q *deepSeekDeleteQueue) flush(ctx context.Context) {
 
 	q.mu.Lock()
 	q.pending = append(requeued, q.pending...)
-	if len(q.pending) > 0 && q.timer == nil {
+	if len(q.pending) > 0 {
+		// A non-nil timer is no proof of a pending wakeup: a timer that fired
+		// while this flush was running left its callback absorbed by the guard
+		// above. Replace whatever timer is there so the queued entries are
+		// picked up by the next window.
+		if q.timer != nil {
+			q.timer.Stop()
+		}
 		q.timer = time.AfterFunc(deepSeekDeleteWindow(), q.flushAsync)
 	}
 	q.flushing = false

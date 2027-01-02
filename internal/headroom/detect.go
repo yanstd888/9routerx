@@ -84,7 +84,8 @@ func extendedPath() string {
 }
 
 // runOutput runs name with the extended PATH and returns trimmed stdout.
-func runOutput(ctx context.Context, name string, args ...string) (string, error) {
+// It is a var so tests can intercept subprocess probes.
+var runOutput = func(ctx context.Context, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = append(os.Environ(), "PATH="+extendedPath())
 	var buf bytes.Buffer
@@ -96,8 +97,8 @@ func runOutput(ctx context.Context, name string, args ...string) (string, error)
 }
 
 // FindHeadroomBinary locates the `headroom` CLI, first line of `which/where`.
-func FindHeadroomBinary() string {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func FindHeadroomBinary(ctx context.Context) string {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	out, err := runOutput(ctx, whichCommand(), "headroom")
 	if err != nil || out == "" {
@@ -106,22 +107,23 @@ func FindHeadroomBinary() string {
 	return strings.Split(out, "\n")[0]
 }
 
-// pythonCandidates lists interpreters to probe: next to the headroom binary
-// (resolving symlinks for uv/pipx virtualenvs), then full paths from the extra
-// bin dirs, then bare names via PATH.
-func pythonCandidates() []string {
+// pythonCandidates lists interpreters to probe for a located headroom binary:
+// next to the binary (resolving symlinks for uv/pipx virtualenvs), then full
+// paths from the extra bin dirs, then bare names via PATH.
+func pythonCandidates(bin string) []string {
 	var list []string
-	if bin := FindHeadroomBinary(); bin != "" {
-		if realBin, err := filepath.EvalSymlinks(bin); err == nil && realBin != bin {
-			realDir := filepath.Dir(realBin)
-			for _, n := range []string{"python3", "python3.13", "python3.12", "python3.11", "python"} {
-				list = append(list, filepath.Join(realDir, n))
-			}
-		}
-		dir := filepath.Dir(bin)
+	if bin == "" {
+		return list
+	}
+	if realBin, err := filepath.EvalSymlinks(bin); err == nil && realBin != bin {
+		realDir := filepath.Dir(realBin)
 		for _, n := range []string{"python3", "python3.13", "python3.12", "python3.11", "python"} {
-			list = append(list, filepath.Join(dir, n))
+			list = append(list, filepath.Join(realDir, n))
 		}
+	}
+	dir := filepath.Dir(bin)
+	for _, n := range []string{"python3", "python3.13", "python3.12", "python3.11", "python"} {
+		list = append(list, filepath.Join(dir, n))
 	}
 	for _, dir := range extraBinDirs() {
 		for _, n := range pythonCandNames {
@@ -133,12 +135,23 @@ func pythonCandidates() []string {
 }
 
 // FindPython310 finds a Python >= 3.10, preferring the interpreter that can
-// see the installed headroom-ai package.
-func FindPython310() string {
+// see the installed headroom-ai package. It short-circuits to "" when the
+// headroom binary is absent, so no Python probes are spawned.
+func FindPython310(ctx context.Context) string {
+	return findPython310(ctx, FindHeadroomBinary(ctx))
+}
+
+func findPython310(ctx context.Context, binary string) string {
+	if binary == "" {
+		return ""
+	}
 	var fallback string
-	for _, candidate := range pythonCandidates() {
-		ctx, cancel := context.WithTimeout(context.Background(), pipTimeout)
-		ver, err := runOutput(ctx, candidate, "--version")
+	for _, candidate := range pythonCandidates(binary) {
+		if ctx.Err() != nil {
+			return fallback
+		}
+		cctx, cancel := context.WithTimeout(ctx, pipTimeout)
+		ver, err := runOutput(cctx, candidate, "--version")
 		cancel()
 		if err != nil {
 			continue
@@ -155,13 +168,13 @@ func FindPython310() string {
 		if fallback == "" {
 			fallback = candidate
 		}
-		ctx2, cancel2 := context.WithTimeout(context.Background(), pipTimeout)
+		ctx2, cancel2 := context.WithTimeout(ctx, pipTimeout)
 		_, err = runOutput(ctx2, candidate, "-m", "pip", "show", "headroom-ai")
 		cancel2()
 		if err == nil {
 			return candidate
 		}
-		ctx3, cancel3 := context.WithTimeout(context.Background(), pipTimeout)
+		ctx3, cancel3 := context.WithTimeout(ctx, pipTimeout)
 		_, err = runOutput(ctx3, candidate, "-c", "import headroom")
 		cancel3()
 		if err == nil {
@@ -252,14 +265,14 @@ func ParsePipList(data []byte) ExtrasStatus {
 
 // GetInstalledHeadroomExtras answers installed version + active extras from
 // one `pip list` call. `python` may be "" to auto-detect.
-func GetInstalledHeadroomExtras(python string) ExtrasStatus {
+func GetInstalledHeadroomExtras(ctx context.Context, python string) ExtrasStatus {
 	if python == "" {
-		python = FindPython310()
+		python = findPython310(ctx, FindHeadroomBinary(ctx))
 	}
 	if python == "" {
 		return ExtrasStatus{}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), pipTimeout)
+	ctx, cancel := context.WithTimeout(ctx, pipTimeout)
 	defer cancel()
 	out, err := runOutput(ctx, python, "-m", "pip", "list", "--format=json", "--disable-pip-version-check")
 	if err != nil {
@@ -273,15 +286,16 @@ func GetInstalledHeadroomExtras(python string) ExtrasStatus {
 }
 
 // GetHeadroomStatus aggregates the dashboard status object.
-func GetHeadroomStatus(urlStr string) map[string]any {
-	binary := FindHeadroomBinary()
-	python := FindPython310()
-	installed := binary != ""
+func GetHeadroomStatus(ctx context.Context, urlStr string) map[string]any {
+	binary := FindHeadroomBinary(ctx)
 	running := ProbeProxyRunning(urlStr)
 	localURL := IsLoopbackHeadroomUrl(urlStr)
+	installed := binary != ""
+	var python string
 	var extras ExtrasStatus
 	if installed {
-		extras = GetInstalledHeadroomExtras(python)
+		python = findPython310(ctx, binary)
+		extras = GetInstalledHeadroomExtras(ctx, python)
 	}
 	return map[string]any{
 		"installed": installed,

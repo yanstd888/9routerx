@@ -493,3 +493,26 @@ func TestTranslateOpenAIToClaudeStream_CapsToolArguments(t *testing.T) {
 		}
 	})
 }
+
+func TestResolveTokensCountsPrefersLedgerColumns(t *testing.T) {
+	raw := []byte(`{"prompt_tokens":100,"completion_tokens":60,"reasoning_tokens":40}`)
+	prompt, completion := ResolveTokensCounts(raw, 100, 100)
+	if prompt != 100 || completion != 100 {
+		t.Fatalf("ResolveTokensCounts() = (%d, %d), want ledger (100, 100)", prompt, completion)
+	}
+	prompt, completion = ResolveTokensCounts(raw, 0, 0)
+	if prompt != 100 || completion != 60 {
+		t.Fatalf("ResolveTokensCounts() fallback = (%d, %d), want JSON (100, 60)", prompt, completion)
+	}
+}
+
+func TestParseResponseUsageKeepsXAIExclusiveCompletion(t *testing.T) {
+	body := []byte(`{"id":"x","choices":[{"index":0,"message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":32,"completion_tokens":9,"total_tokens":135,"completion_tokens_details":{"reasoning_tokens":94}}}`)
+	usage := ParseResponseUsage(body)
+	if usage == nil {
+		t.Fatal("expected usage")
+	}
+	if usage.CompletionTokens != 9 || usage.ReasoningTokens() != 94 {
+		t.Fatalf("usage = prompt %d completion %d reasoning %d, want completion 9 and reasoning 94 preserved", usage.PromptTokens, usage.CompletionTokens, usage.ReasoningTokens())
+	}
+}

@@ -207,7 +207,7 @@
       class="w-full sm:w-auto rounded-lg border border-border bg-surface px-3 py-1.5 text-sm font-semibold text-text-main focus:outline-none focus:ring-2 focus:ring-brand-500/50 cursor-pointer"
     >
       {#each TABLE_OPTIONS as opt}
-        <option value={opt.value}>{opt.label}</option>
+        <option value={opt.value}>{t(opt.label)}</option>
       {/each}
     </select>
 

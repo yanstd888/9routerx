@@ -126,7 +126,10 @@ func (h *MediaHandler) probeModel(r *http.Request, model, kind string) testModel
 	if ctx.Err() == nil {
 		h.dispatchProbe(rec, probe, kind)
 	}
-	if err := ctx.Err(); err != nil {
+	// A deadline that fires after the resolver picked a connection is a real
+	// attempt that timed out, not a local refusal. MarkNotAttempted would
+	// relabel it "not tested" and hide the response the provider gave.
+	if err := ctx.Err(); err != nil && connectionRecorder.ID() == "" {
 		connectionRecorder.MarkNotAttempted(err.Error())
 	}
 	latencyMs := time.Since(start).Milliseconds()

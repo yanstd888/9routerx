@@ -287,6 +287,18 @@ func (p *freepiHeaderProbe) Write(b []byte) (int, error) {
 	return p.ResponseWriter.Write(b)
 }
 
+// Flush keeps the streaming contract intact through the probe: a buffered 426
+// must not reach the client early, and once buffering ends every flush goes
+// straight to the underlying writer.
+func (p *freepiHeaderProbe) Flush() {
+	if p.buffering {
+		return
+	}
+	if f, ok := p.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
 // release gives up on replacing the response: the buffered prefix is written
 // out and everything after it is passed through.
 func (p *freepiHeaderProbe) release() {

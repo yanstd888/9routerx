@@ -72,7 +72,7 @@
     detailError = ''
     const id = item.id
     if (!id) {
-      detailError = 'This row has no id, so its full payload cannot be loaded.'
+      detailError = t('This row has no id, so its full payload cannot be loaded.')
       return
     }
     detailLoading = true
@@ -145,7 +145,7 @@
   <div class="px-5 py-3 border-b border-border flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between bg-surface-2">
     <div>
       <h2 class="font-headline text-sm font-bold text-text-main">{t('Recent Request Details')}</h2>
-      <p class="font-body text-xs text-text-muted">Total recorded: {detailsTotal.toLocaleString()} requests</p>
+      <p class="font-body text-xs text-text-muted">{t("Total recorded:")} {detailsTotal.toLocaleString()} {t("requests")}</p>
     </div>
 
     <div class="flex items-center gap-2">
@@ -181,11 +181,11 @@
   {:else if displayDetails.length === 0}
     <div class="p-12 text-center text-text-muted text-sm font-body">
       {#if detailsError}
-        Nothing to show: the read failed, so the request history is unknown.
+        {t("Nothing to show: the read failed, so the request history is unknown.")}
       {:else if searchFilter}
-        No requests match filter "{searchFilter}".
+        {t('No requests match filter "{query}".').replace('{query}', () => searchFilter)}
       {:else}
-        No request details recorded yet.
+        {t("No request details recorded yet.")}
       {/if}
     </div>
   {:else}
@@ -304,7 +304,7 @@
     {#if detailsTotal > pageSize}
       <div class="px-4 py-3 border-t border-border flex items-center justify-between text-xs text-text-muted bg-surface-2 font-body">
         <div>
-          Showing {details.length} of {detailsTotal.toLocaleString()} requests (Page {detailsPage})
+          {t("Showing")} {details.length} {t("of")} {detailsTotal.toLocaleString()} {t("requests (Page")} {detailsPage})
         </div>
         <div class="flex items-center gap-1.5">
           <Button
@@ -400,7 +400,7 @@
             <div class="text-[10px] text-amber-600 dark:text-amber-400 uppercase font-bold tracking-wider flex items-center justify-between">
               <span class="flex items-center gap-1.5">
                 <span class="material-symbols-outlined text-[16px]">warning</span>
-                Anomaly Detected: Possible Loop ({selectedDetail.anomalies.length})
+                {t("Anomaly Detected: Possible Loop (")}{selectedDetail.anomalies.length})
               </span>
             </div>
             <div class="space-y-1.5 font-code text-xs">
@@ -432,7 +432,7 @@
               <div class="text-[10px] text-red-600 dark:text-red-400 uppercase font-bold tracking-wider flex items-center justify-between">
                 <span class="flex items-center gap-1.5">
                   <span class="material-symbols-outlined text-[15px]">error</span>
-                  Error Details {#if errInfo.status}({errInfo.status}){/if}
+                  {t("Error Details")} {#if errInfo.status}({errInfo.status}){/if}
                 </span>
                 {#if errInfo.message}
                   <button
@@ -468,22 +468,22 @@
             <div class="text-[10px] text-text-muted uppercase font-bold tracking-wider">{t('Input')}</div>
             <div class="flex flex-wrap items-center gap-1.5 font-code">
               <span class="px-2 py-0.5 rounded bg-blue-500/20 text-blue-700 dark:text-blue-300 text-xs font-bold">
-                Total In: {fmt(promptTokens)}
+                {t("Total In:")} {fmt(promptTokens)}
               </span>
               {#if cacheRead > 0}
                 <span class="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-700 dark:text-cyan-300 text-xs font-bold">
-                  Cache Read: {fmt(cacheRead)}
+                  {t("Cache Read:")} {fmt(cacheRead)}
                   {#if promptTokens > 0}
                     <span class="font-normal opacity-85 font-sans text-[11px]">({Math.min(100, Math.round((cacheRead / promptTokens) * 100))}%)</span>
                   {/if}
                 </span>
               {/if}
               <span class="px-2 py-0.5 rounded bg-surface-3 text-text-muted text-xs">
-                Cache Write: {selectedDetail.tokens.cache_creation_input_tokens ? fmt(selectedDetail.tokens.cache_creation_input_tokens) : 'N/A'}
+                {t("Cache Write:")} {selectedDetail.tokens.cache_creation_input_tokens ? fmt(selectedDetail.tokens.cache_creation_input_tokens) : 'N/A'}
               </span>
               {#if savedTokens > 0}
                 <span class="px-2 py-0.5 rounded bg-purple-500/20 text-purple-700 dark:text-purple-300 text-xs font-bold">
-                  Compressed: {fmt(fromTokens)} &rarr; {fmt(promptTokens)} ({savedPct}% saved)
+                  {t("Compressed:")} {fmt(fromTokens)} &rarr; {fmt(promptTokens)} ({savedPct}{t("% saved)")}
                 </span>
               {/if}
             </div>
@@ -498,7 +498,7 @@
               </span>
               {#if reasoningTokens > 0}
                 <span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 text-xs font-bold">
-                  Reasoning: {fmt(reasoningTokens)}
+                  {t("Reasoning:")} {fmt(reasoningTokens)}
                 </span>
               {/if}
             </div>
@@ -508,7 +508,7 @@
         {#if selectedDetail.attempts && selectedDetail.attempts.length > 1}
           <div class="p-3.5 rounded-xl bg-surface-2/60 border border-border space-y-2">
             <div class="text-[10px] text-text-muted uppercase font-bold tracking-wider">
-              Account Failover Trail ({selectedDetail.attempts.length} attempts)
+              {t("Account Failover Trail (")}{selectedDetail.attempts.length} {t("attempts)")}
             </div>
             <div class="flex flex-wrap items-center gap-2">
               {#each selectedDetail.attempts as att, i}
@@ -521,7 +521,7 @@
                   </span>
                   <span class="font-medium text-text-main text-xs">{att.account || att.connectionId}</span>
                   {#if att.latencyMs != null}
-                    <span class="text-text-muted text-[11px]">({att.latencyMs}ms)</span>
+                    <span class="text-text-muted text-[11px]">({att.latencyMs}{t("ms)")}</span>
                   {/if}
                   {#if att.error}
                     <span class="text-[11px] text-text-muted truncate max-w-[200px]">{att.error}</span>

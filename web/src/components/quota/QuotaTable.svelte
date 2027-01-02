@@ -1,6 +1,6 @@
 <!-- 9RouterX — derived from the work of https://github.com/yanstd888/ — port and modifications by the maintainers — https://t.me/aiclub_id -->
 <script lang="ts">
-  import { t } from '../../lib/i18n.svelte'
+  import { t, tCount } from '../../lib/i18n.svelte'
   // Port of Next.js ProviderLimits/QuotaTable.js for the Go dashboard.
   import {
     formatResetTime,
@@ -125,7 +125,7 @@
   <div class="space-y-2">
     <div class="flex items-center justify-between gap-2">
       <div class="text-[10px] text-text-muted">
-        {sortedQuotas.length} quota{sortedQuotas.length > 1 ? 's' : ''}
+        {tCount(sortedQuotas.length, '{count} quota', '{count} quotas')}
       </div>
       {#if showSortLabel}
         <div
@@ -243,7 +243,7 @@
               onclick={() => onHideQuota?.(quota)}
               class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-text-muted transition-colors hover:bg-surface-3 hover:text-text-main"
               title={t('Hide this quota row')}
-              aria-label="Hide quota {quota.name}"
+              aria-label={t('Hide quota') + ' ' + quota.name}
             >
               <span class="material-symbols-outlined text-[15px]">visibility_off</span>
             </button>
@@ -256,11 +256,11 @@
       <div class="rounded-md border border-border-subtle bg-surface-2 px-2 py-1.5">
         <div class="flex items-center justify-between gap-2 text-[10px] text-text-muted">
           <span>
-            Showing {(page - 1) * PAGE_SIZE + 1}-{Math.min(page * PAGE_SIZE, sortedQuotas.length)}
-            of {sortedQuotas.length}
+            {t("Showing")} {(page - 1) * PAGE_SIZE + 1}-{Math.min(page * PAGE_SIZE, sortedQuotas.length)}
+            {t("of")} {sortedQuotas.length}
           </span>
           <span>
-            Page {page} / {totalPages}
+            {t("Page")} {page} / {totalPages}
           </span>
         </div>
         <div class="mt-1.5 flex items-center justify-end gap-1">

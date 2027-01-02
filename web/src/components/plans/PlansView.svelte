@@ -440,7 +440,7 @@
           class="flex items-center gap-2 px-3 py-2 rounded-[10px] bg-primary text-white hover:bg-primary-hover text-sm font-medium disabled:opacity-60"
         >
           {#if isSaving}<Loader2 size={15} class="animate-spin" />{/if}
-          Save plan
+          {t("Save plan")}
         </button>
       </div>
     </form>

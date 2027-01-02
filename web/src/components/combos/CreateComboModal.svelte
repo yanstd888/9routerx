@@ -1,7 +1,7 @@
 <!-- 9RouterX — source port and modifications by https://github.com/yanstd888/ — https://t.me/aiclub_id -->
 <script lang="ts">
   import { untrack } from 'svelte'
-  import { t } from '../../lib/i18n.svelte'
+  import { t, tCount } from '../../lib/i18n.svelte'
   import {
     ArrowDown,
     ArrowUp,
@@ -98,7 +98,7 @@
   let budgetPeriod = $state(untrack(() => budgetPeriodSeed))
   let budgetError = $derived(
     budgetUsd !== null && (!Number.isFinite(budgetUsd) || budgetUsd < 0)
-      ? 'Enter 0 or more USD, or leave empty for unbounded'
+      ? t('Enter 0 or more USD, or leave empty for unbounded')
       : ''
   )
   let graceError = $derived(
@@ -401,7 +401,7 @@
 <Modal
   {isOpen}
   onClose={onClose}
-  title={editingCombo ? 'Edit Combo' : 'Create Combo'}
+  title={editingCombo ? t('Edit Combo') : t('Create Combo')}
   size="lg"
 >
   <div class="flex flex-col gap-3">
@@ -433,7 +433,7 @@
             bind:value={timeoutInput}
             class="w-24 rounded-lg border bg-surface px-2.5 py-1.5 text-sm text-text-main focus:outline-none focus:border-brand-500 {timeoutError ? 'border-red-500' : 'border-border'}"
           />
-          <span class="text-sm text-text-muted">seconds</span>
+          <span class="text-sm text-text-muted">{t("seconds")}</span>
         </div>
       </div>
       <p class="mt-1.5 text-xs text-text-muted">{RESPONSE_TIMEOUT_HELP}</p>
@@ -455,13 +455,11 @@
             bind:value={graceInput}
             class="w-24 rounded-lg border bg-surface px-2.5 py-1.5 text-sm text-text-main focus:outline-none focus:border-brand-500 disabled:cursor-not-allowed {graceError ? 'border-red-500' : 'border-border'}"
           />
-          <span class="text-sm text-text-muted">seconds</span>
+          <span class="text-sm text-text-muted">{t("seconds")}</span>
         </div>
       </div>
       <p class="mt-1.5 text-xs text-text-muted">
-        A model that times out is left out of this combo for this long, then rejoins the chain.
-        Leave empty for the default ({DEFAULT_FIRST_TOKEN_GRACE_SECONDS / 60} minutes); 0 retries it on the next request.
-        The pause is kept in memory and resets when the gateway restarts.
+        {t("A model that times out is left out of this combo for this long, then rejoins the chain. Leave empty for the default (")}{DEFAULT_FIRST_TOKEN_GRACE_SECONDS / 60} {t("minutes); 0 retries it on the next request. The pause is kept in memory and resets when the gateway restarts.")}
       </p>
       {#if graceError}
         <p class="mt-1 text-xs text-red-500" role="alert">{graceError}</p>
@@ -492,10 +490,10 @@
             disabled={budgetUsd === null || budgetUsd <= 0}
             class="rounded-lg border border-border bg-surface px-2 py-1.5 text-sm text-text-main focus:outline-none focus:border-brand-500 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <option value="daily">daily</option>
-            <option value="weekly">weekly</option>
-            <option value="monthly">monthly</option>
-            <option value="total">total</option>
+            <option value="daily">{t("daily")}</option>
+            <option value="weekly">{t("weekly")}</option>
+            <option value="monthly">{t("monthly")}</option>
+            <option value="total">{t("total")}</option>
           </select>
         </div>
       </div>
@@ -574,7 +572,7 @@
                   <option value="exclude">{t('Exclude')}</option>
                 </select>
                 <label class="flex items-center gap-1 text-[10px] text-text-muted" title={t('0 means no cap')}>
-                  <span>max</span>
+                  <span>{t("max")}</span>
                   <input
                     type="number"
                     min="0"
@@ -642,7 +640,7 @@
         <div class="mt-2 rounded-lg border border-border bg-surface-2 p-2">
           <div class="flex items-center justify-between mb-1">
             <span class="text-[10px] font-medium text-text-muted">
-              {previewMembers.length} model{previewMembers.length === 1 ? '' : 's'} would join
+              {tCount(previewMembers.length, '{count} model would join', '{count} models would join')}
             </span>
             <button
               type="button"
@@ -691,7 +689,7 @@
             title={t('Reorder the members once. You can drag anything back afterwards.')}
           >
             {#each COMBO_SORT_OPTIONS as opt (opt.value)}
-              <option value={opt.value} title={opt.hint}>{opt.label}</option>
+              <option value={opt.value} title={t(opt.hint)}>{t(opt.label)}</option>
             {/each}
           </select>
           {#if sortNote}
@@ -725,7 +723,7 @@
             {@const skipped = Object.values(draftTestResults).filter((r) => r.skipped).length}
             {@const total = Object.keys(draftTestResults).length}
             <span class="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 shrink-0 whitespace-nowrap">
-              {alive}/{total} Alive{#if skipped} · {skipped} skipped{/if}
+              {alive}/{total} {t("Alive")}{#if skipped} · {skipped} {t("skipped")}{/if}
             </span>
           {/if}
         </div>

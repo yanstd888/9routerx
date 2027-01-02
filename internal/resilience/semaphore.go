@@ -102,12 +102,22 @@ var (
 )
 
 func gateFor(key string, maxConcurrency int) *gate {
+	return gateRef(key, maxConcurrency, true)
+}
+
+// gateRef returns the gate for key, creating it with maxConcurrency when it is
+// new. refreshCap re-applies maxConcurrency to an existing gate: Acquire passes
+// the operator's current setting so a config reload takes effect, while Block
+// passes false because it has no setting of its own to refresh with.
+func gateRef(key string, maxConcurrency int, refreshCap bool) *gate {
 	semMu.Lock()
 	defer semMu.Unlock()
 	if g, ok := semGates[key]; ok {
-		g.mu.Lock()
-		g.maxConcurrency = maxConcurrency
-		g.mu.Unlock()
+		if refreshCap {
+			g.mu.Lock()
+			g.maxConcurrency = maxConcurrency
+			g.mu.Unlock()
+		}
 		g.refs++
 		return g
 	}
@@ -343,7 +353,9 @@ func Block(key string, duration time.Duration) {
 	if duration <= 0 {
 		return
 	}
-	g := gateFor(key, DefaultMaxConcurrency)
+	// Get-or-create without touching an existing gate's cap: a 429 says nothing
+	// about the operator's configured concurrency limit.
+	g := gateRef(key, DefaultMaxConcurrency, false)
 	until := time.Now().Add(duration)
 	g.mu.Lock()
 	if g.blockedUntil.Before(until) {

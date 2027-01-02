@@ -31,7 +31,7 @@ func gheResponsesResponse(w http.ResponseWriter, req *Request, upstream io.Reade
 			return true
 		}
 		switch event.Type {
-		case "response.completed":
+		case "response.completed", "response.incomplete":
 			completed = append([]byte(nil), event.Response...)
 		case "response.failed", "error":
 			eventErr = codexUpstreamError(ev.Data)
@@ -72,7 +72,7 @@ func gheNativeResponsesStream(w http.ResponseWriter, req *Request, upstream io.R
 			if event.Type == "response.failed" || event.Type == "error" {
 				errorEvent = codexUpstreamError(ev.Data)
 			}
-			if event.Type == "response.completed" {
+			if event.Type == "response.completed" || event.Type == "response.incomplete" {
 				terminal = true
 				translator.SetUsage(req.Ctx, translator.ParseResponsesUsage(event.Response))
 			}
@@ -101,7 +101,7 @@ func gheNativeResponsesStream(w http.ResponseWriter, req *Request, upstream io.R
 		return err
 	}
 	if !terminal {
-		return proxy.UpstreamFailure(http.StatusBadGateway, "GHE Responses stream ended before response.completed")
+		return proxy.UpstreamFailure(http.StatusBadGateway, "GHE Responses stream ended before a terminal response event")
 	}
 	return nil
 }

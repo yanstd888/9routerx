@@ -144,6 +144,49 @@ func TestBackgroundRefreshTakesConnectionLock(t *testing.T) {
 	<-done
 }
 
+// A stored payload the merge cannot read must not be overwritten with the
+// partial parse: the refresh is skipped before the single-use token is spent,
+// and the row keeps its original bytes.
+func TestBackgroundRefreshSkipsMalformedData(t *testing.T) {
+	ResetRefreshSlots()
+	t.Cleanup(ResetRefreshSlots)
+
+	repo := backgroundTestRepo(t)
+	const connID = "conn-bg-malformed"
+	expires := time.Now().Add(time.Minute).UTC().Format(time.RFC3339)
+	original := `{"refreshToken":"rt-old","accessToken":"old","expiresAt":"` + expires + `","keepMe":"keep", BROKEN`
+	if _, err := repo.RawDB().Exec(
+		`INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt, disabledReason, disabledAt)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		connID, "bg-malformed-test", "oauth", "n", 1, original,
+		"2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z", "", "",
+	); err != nil {
+		t.Fatalf("insert connection: %v", err)
+	}
+
+	exchanged := false
+	Register("bg-malformed-test", func(_ context.Context, _ *Params) (*TokenResult, error) {
+		exchanged = true
+		return &TokenResult{AccessToken: "new", RefreshToken: "rt-new", ExpiresIn: 3600}, nil
+	})
+	t.Cleanup(func() { Unregister("bg-malformed-test") })
+
+	refreshBackgroundConnection(context.Background(), repo, ConnectionNeedingRefresh{
+		ID: connID, Provider: "bg-malformed-test", RefreshToken: "rt-old", AccessToken: "old",
+	})
+
+	if exchanged {
+		t.Error("background refresh exchanged a token it could not persist")
+	}
+	conn, err := repo.GetProviderConnectionByID(connID)
+	if err != nil || conn == nil {
+		t.Fatalf("read row: %v", err)
+	}
+	if conn.Data != original {
+		t.Errorf("stored data was rewritten:\n got %s\nwant %s", conn.Data, original)
+	}
+}
+
 func TestRefreshKiroRegistered(t *testing.T) {
 	if Get("kiro") == nil {
 		t.Fatal("kiro refresher not registered")

@@ -183,6 +183,25 @@ func refreshBackgroundConnection(ctx context.Context, repo *db.Repo, c Connectio
 		}
 		c = due[0]
 
+		// The merge below rewrites the whole payload, so a stored payload the
+		// parse cannot read is a hard error: refreshing anyway would spend the
+		// single-use refresh token with nowhere safe to persist the rotation,
+		// and merging into the partial map would drop every field the parse
+		// never reached.
+		var existing map[string]any
+		if conn.Data != "" {
+			if err := json.Unmarshal([]byte(conn.Data), &existing); err != nil {
+				log.Printf("[BG_TOKEN_REFRESH] malformed data conn=%s: %v", c.ID, err)
+				return nil
+			}
+			if existing == nil {
+				log.Printf("[BG_TOKEN_REFRESH] malformed data conn=%s: not a JSON object", c.ID)
+				return nil
+			}
+		} else {
+			existing = make(map[string]any)
+		}
+
 		result, err := Refresh(ctx, &Params{
 			Client:               &http.Client{Timeout: 15 * time.Second},
 			Provider:             c.Provider,
@@ -204,13 +223,6 @@ func refreshBackgroundConnection(ctx context.Context, repo *db.Repo, c Connectio
 			return nil
 		}
 
-		var existing map[string]any
-		if conn.Data != "" {
-			_ = json.Unmarshal([]byte(conn.Data), &existing)
-		}
-		if existing == nil {
-			existing = make(map[string]any)
-		}
 		// A provider that omits expiresIn yields ExpiresIn=0; feeding that to
 		// BuildConnectionUpdate stamps expiresAt=now, so the next tick re-selects
 		// this connection forever. Fall back to a conservative window.

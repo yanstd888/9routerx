@@ -3,7 +3,9 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -106,5 +108,40 @@ func TestLogFailure_DifferentiatesCanceledFromError(t *testing.T) {
 	}
 	if usageHistoryCount != 2 {
 		t.Errorf("usageHistory rows = %d, want 2 error-status rows carrying the captured tokens (F-17)", usageHistoryCount)
+	}
+}
+
+func TestLogFailure_ReasoningIncludedInLedgerTotals(t *testing.T) {
+	database, cleanup := setupChatTestDB(t)
+	defer cleanup()
+	handler := NewChatHandler(db.NewRepo(database))
+
+	handler.LogFailure(
+		context.Background(),
+		&UsageLogInfo{Provider: "openai", Model: "gpt-4o", Endpoint: "/v1/chat/completions", ConnectionID: "c1"},
+		&translator.OpenAIUsage{
+			PromptTokens:            10,
+			CompletionTokens:        100,
+			CompletionTokensDetails: &translator.CompletionTokensDetails{ReasoningTokens: 40},
+		},
+		errors.New("upstream read failed"),
+		100,
+		nil,
+		nil,
+	)
+	time.Sleep(100 * time.Millisecond)
+
+	var prompt, completion int
+	var tokens string
+	if err := database.QueryRow(`SELECT promptTokens, completionTokens, tokens FROM usageHistory LIMIT 1`).Scan(&prompt, &completion, &tokens); err != nil {
+		t.Fatalf("read usageHistory: %v", err)
+	}
+	if prompt != 10 || completion != 140 {
+		t.Fatalf("ledger columns = (%d, %d), want (10, 140): completion column must include reasoning", prompt, completion)
+	}
+	for _, want := range []string{`"completion_tokens":100`, `"reasoning_tokens":40`, `"total_tokens":150`} {
+		if !strings.Contains(tokens, want) {
+			t.Errorf("tokens JSON %s missing %s", tokens, want)
+		}
 	}
 }

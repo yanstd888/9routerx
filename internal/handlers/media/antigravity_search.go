@@ -196,8 +196,15 @@ func (h *MediaHandler) tryAntigravitySearchConn(w http.ResponseWriter, r *http.R
 	}
 	refreshCh := make(chan refreshResult, 1)
 	go func(connectionID, token string) {
+		// RecoverWorker keeps a refresh panic from crashing the gateway;
+		// the deferred send still answers the handler (seeded with an
+		// error, so it falls back to the original token) instead of
+		// leaving it blocked on refreshCh.
+		out := refreshResult{err: fmt.Errorf("antigravity OAuth token refresh panicked")}
+		defer func() { refreshCh <- out }()
+		defer handlerutil.RecoverWorker("media-antigravity-search-refresh")
 		key, pid, err := h.ChatH.RefreshOAuthTokenIfExpired(connectionID, token)
-		refreshCh <- refreshResult{key: key, pid: pid, err: err}
+		out = refreshResult{key: key, pid: pid, err: err}
 	}(conn.ID, apiKey)
 	var refreshedKey, pid string
 	var err error

@@ -40,10 +40,12 @@ func (h *MediaHandler) handleMusatWebImage(w http.ResponseWriter, r *http.Reques
 		Size   string `json:"size"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
-		return fmt.Errorf("parse musat-web image request: %w", err)
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return nil
 	}
 	if req.Prompt == "" {
-		return fmt.Errorf("missing required field: prompt")
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing required field: prompt")
+		return nil
 	}
 	n := req.N
 	if n < 1 {
@@ -86,10 +88,12 @@ func (h *MediaHandler) handleMusatWebVideo(w http.ResponseWriter, r *http.Reques
 		Image   string  `json:"image"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
-		return fmt.Errorf("parse musat-web video request: %w", err)
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return nil
 	}
 	if req.Prompt == "" {
-		return fmt.Errorf("missing required field: prompt")
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing required field: prompt")
+		return nil
 	}
 	cookie, client, err := h.musatCookie(r.Context())
 	if err != nil {

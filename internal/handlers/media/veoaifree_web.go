@@ -106,12 +106,26 @@ func (s *veoFreeSession) merge(resp *http.Response) {
 	}
 }
 
+// veoFreeBody carries the per-call timeout cancel to the response body: callers
+// read resp.Body after veoFreeDo returns, so cancelling on return would abort
+// every later read with context canceled.
+type veoFreeBody struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (b veoFreeBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.cancel()
+	return err
+}
+
 // veoFreeDo issues one session request with the browser identity headers.
 func veoFreeDo(ctx context.Context, session *veoFreeSession, method, target string, body io.Reader, extraHeaders map[string]string) (*http.Response, error) {
 	callCtx, cancel := context.WithTimeout(ctx, veoFreeFetchTimeout)
-	defer cancel()
 	req, err := http.NewRequestWithContext(callCtx, method, target, body)
 	if err != nil {
+		cancel()
 		return nil, err
 	}
 	req.Header.Set("User-Agent", veoFreeUA)
@@ -128,9 +142,11 @@ func veoFreeDo(ctx context.Context, session *veoFreeSession, method, target stri
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		cancel()
 		return nil, err
 	}
 	session.merge(resp)
+	resp.Body = veoFreeBody{ReadCloser: resp.Body, cancel: cancel}
 	return resp, nil
 }
 

@@ -3,6 +3,7 @@ package handlers
 
 import (
 	json "encoding/json/v2"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -134,6 +135,47 @@ func TestUsageChartSingleScanPerCacheEntry(t *testing.T) {
 	}
 	if third[len(third)-1].Tokens != last.Tokens {
 		t.Errorf("quiet poll moved the today bucket: %d -> %d", last.Tokens, third[len(third)-1].Tokens)
+	}
+}
+
+// TestUsageChartErrorScanThenDeltaNoPanic pins finding 206: a history scan error
+// still caches an entry, and the next delta fold must not index nil histogram
+// slices.
+func TestUsageChartErrorScanThenDeltaNoPanic(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(database)
+	resetChartWindowCache()
+	t.Cleanup(resetChartWindowCache)
+
+	now := time.Now()
+	seedDailyHistoryAt(t, repo, todaySeedTime(now).Add(-time.Minute), "sk-test", 10, 5, 0.001)
+
+	orig := chartWindows.historyScan
+	failed := false
+	chartWindows.historyScan = func(repo *db.Repo, cutoff string) ([]db.UsageChartRow, error) {
+		if !failed {
+			failed = true
+			return nil, errors.New("scan failed")
+		}
+		return orig(repo, cutoff)
+	}
+	t.Cleanup(func() { chartWindows.historyScan = orig })
+
+	if got := chartBodies(t, repo, "7d"); len(got) != 7 {
+		t.Fatalf("buckets after error scan = %d, want 7", len(got))
+	}
+
+	// A new row after the cached entry's watermark drives the delta fold over
+	// the entry's histogram slices.
+	seedDailyHistoryAt(t, repo, todaySeedTime(now), "sk-test", 40, 20, 0.001)
+	second := chartBodies(t, repo, "7d")
+	last := second[len(second)-1]
+	if last.Tokens != 60 {
+		t.Errorf("today bucket tokens = %d, want 60 (delta folded after error scan)", last.Tokens)
+	}
+	if last.ByModel["deepseek"] != 60 {
+		t.Errorf("today bucket deepseek family = %d, want 60", last.ByModel["deepseek"])
 	}
 }
 

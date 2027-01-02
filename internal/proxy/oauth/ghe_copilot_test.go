@@ -108,3 +108,28 @@ func TestGHEFallbackRotatedOAuthPersistedOnExchangeFailure(t *testing.T) {
 		t.Fatalf("rotated grant lost: %s writes=%d", store.data, store.writes)
 	}
 }
+
+func TestStoreGHEModelFormatsLegacyStringPSD(t *testing.T) {
+	store := &gheMemoryStore{provider: "ghe-copilot", data: `{"accessToken":"tok","providerSpecificData":"{\"gheUrl\":\"https://enterprise.example\",\"keep\":\"me\"}"}`}
+	if err := StoreGHEModelFormats(t.Context(), store, "ghe-formats", map[string]any{"gpt-4": "openai"}); err != nil {
+		t.Fatalf("StoreGHEModelFormats: %v", err)
+	}
+	var data map[string]any
+	if err := json.Unmarshal([]byte(store.data), &data); err != nil {
+		t.Fatalf("decode stored data: %v", err)
+	}
+	psd, ok := data["providerSpecificData"].(map[string]any)
+	if !ok {
+		t.Fatalf("providerSpecificData = %T, want object", data["providerSpecificData"])
+	}
+	if psd["gheUrl"] != "https://enterprise.example" || psd["keep"] != "me" {
+		t.Fatalf("legacy providerSpecificData lost: %v", psd)
+	}
+	formats, ok := psd["gheModelFormats"].(map[string]any)
+	if !ok || formats["gpt-4"] != "openai" {
+		t.Fatalf("gheModelFormats = %v", psd["gheModelFormats"])
+	}
+	if data["accessToken"] != "tok" {
+		t.Fatalf("top-level data lost: %v", data)
+	}
+}

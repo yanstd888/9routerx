@@ -215,6 +215,16 @@ describe('providers & media separation', () => {
     assert.strictEqual(Boolean(p.modelsFetcher), true)
   })
 
+  it('wires the aiapi-network provider end-to-end', () => {
+    const p = PROVIDER_CATALOG.find((e) => e.id === 'aiapi-network')
+    assert.ok(p, 'aiapi-network missing from the dashboard catalog')
+    assert.strictEqual(p.name, 'AI API (aiapi.network)')
+    assert.strictEqual(p.category, 'apikey')
+    assert.ok(isChatProvider(p))
+    assert.strictEqual(getModelsByProviderId('aiapi-network').length, 3)
+    assert.strictEqual(Boolean(p.modelsFetcher), true)
+  })
+
   it('lists keenable under web search and web fetch only', () => {
     const p = PROVIDER_CATALOG.find((e) => e.id === 'keenable')
     assert.ok(p, 'keenable missing from the dashboard catalog')

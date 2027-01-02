@@ -95,7 +95,8 @@ func FreepiLaunchSessionHandshake(ctx context.Context, client *http.Client, toke
 
 	adID, clickToken, impURL := freepiFetchBannerAd(ctx, client, clean, sid)
 	if adID == "" {
-		freepiStampLaunch(key, sid)
+		// A failed fetch is not a warm handshake: stamping it would suppress
+		// retries for the whole TTL.
 		return false
 	}
 	if impURL != "" {

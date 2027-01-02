@@ -363,3 +363,50 @@ func TestHandleFreebuffSessionStatus_RejectsOtherProviderConnection(t *testing.T
 		t.Errorf("expected status=none, got %v", res["status"])
 	}
 }
+
+// An upstream 5xx is an outage, not an empty seat: it must surface as an error
+// and leave the connection's assigned model untouched.
+func TestHandleFreebuffSessionStatus_UpstreamErrorKeepsModel(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	defer cleanup()
+	handler := NewOAuthHandler(db.NewRepo(database))
+
+	mockUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":"unavailable"}`))
+	}))
+	defer mockUpstream.Close()
+
+	origBaseURL := freebuffAPIBaseURL
+	freebuffAPIBaseURL = mockUpstream.URL
+	defer func() { freebuffAPIBaseURL = origBaseURL }()
+
+	connData, _ := json.Marshal(map[string]any{
+		"accessToken":   "tok",
+		"freebuffModel": "keep-me",
+		"assignedModel": "keep-me",
+	})
+	_, err := database.Exec(`
+		INSERT INTO providerConnections (id, provider, authType, name, isActive, data, createdAt, updatedAt)
+		VALUES ('fb-upstream-err', 'freebuff', 'oauth', 'Outage', 1, ?, '2026-09-17T00:00:00Z', '2026-09-17T00:00:00Z')
+	`, string(connData))
+	if err != nil {
+		t.Fatalf("failed to seed connection: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/oauth/freebuff/session?connectionId=fb-upstream-err", nil)
+	rec := httptest.NewRecorder()
+	handler.HandleFreebuffSessionStatus(rec, req)
+
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502 for an upstream failure, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	updatedConn, err := handler.Repo.GetProviderConnectionByID("fb-upstream-err")
+	if err != nil {
+		t.Fatalf("failed to query connection: %v", err)
+	}
+	if !strings.Contains(updatedConn.Data, `"freebuffModel":"keep-me"`) {
+		t.Errorf("upstream failure cleared the model, got %s", updatedConn.Data)
+	}
+}

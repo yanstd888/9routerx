@@ -118,16 +118,18 @@ const (
 func BedrockModelFamily(providerID, model string) (ok bool, hint string) {
 	// Inference-profile ids look like "us.anthropic.claude-…" or "global.xai.grok-…";
 	// the family is whatever follows the region prefix, or is the whole id when bare.
+	// A bare id keeps the vendor at the front of the whole id, so match both.
 	family := model
 	if idx := strings.IndexAny(model, "./"); idx >= 0 {
 		family = model[idx+1:]
 	}
 	switch providerID {
 	case "bedrock":
-		return strings.HasPrefix(family, "anthropic."),
+		return strings.HasPrefix(model, "anthropic.") || strings.HasPrefix(family, "anthropic."),
 			`an Anthropic model, e.g. "us.anthropic.claude-sonnet-5"`
 	case "bedrock-xai":
-		return strings.HasPrefix(family, "xai."), `an xAI model, e.g. "us.xai.grok-4.6"`
+		return strings.HasPrefix(model, "xai.") || strings.HasPrefix(family, "xai."),
+			`an xAI model, e.g. "us.xai.grok-4.6"`
 	default:
 		return true, ""
 	}
@@ -205,7 +207,9 @@ var modelsListURL = map[string]string{
 	"totu-ai": "https://totu-ai.com/v1/models",
 	// MartLLM publishes its catalogue on the standard OpenAI /v1/models shape
 	// without a key, so Check Latest Models works before a key is pasted.
-	"martllm":             "https://api.martllm.com/v1/models",
+	"martllm": "https://api.martllm.com/v1/models",
+	// AI API (aiapi.network) serves the keyed OpenAI /v1/models catalogue.
+	"aiapi-network":       "https://api.aiapi.network/v1/models",
 	"freepi":              "https://api.freepi.ai/client-version",
 	"cheapllm":            "https://cheapllm.shop/v1/models",
 	"powertokens":         "https://api.powertokens.ai/v1/models",
@@ -566,6 +570,13 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 	},
+	// AI API (aiapi.network) — hosted OpenAI-compatible API; ids are bare
+	// (deepseek-v4.1-flash, gpt-6.1-terra).
+	"aiapi-network": {
+		BaseURL:    "https://api.aiapi.network/v1/chat/completions",
+		AuthHeader: "Authorization",
+		AuthScheme: "bearer",
+	},
 	// AI/ML API — OpenAI-compatible aggregator (api.aimlapi.com). The same key
 	// also runs its Toolbox (tools.aimlapi.com), which serves the web search
 	// and page fetch lanes through POST /v1/tools/run; the request and the
@@ -790,7 +801,7 @@ var KnownProviders = map[string]ProviderConfig{
 		NoAuth:        true,
 	},
 	"antigravity": {
-		BaseURL:    "https://cloudcode-pa.googleapis.com",
+		BaseURL:    "https://daily-cloudcode-pa.googleapis.com",
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 		Format:     "gemini-native",
@@ -2857,7 +2868,7 @@ var KnownProviders = map[string]ProviderConfig{
 		AuthScheme: "bearer",
 	},
 	"gemini-cli": {
-		BaseURL:    "https://cloudcode-pa.googleapis.com/v1internal",
+		BaseURL:    "https://daily-cloudcode-pa.googleapis.com/v1internal",
 		AuthHeader: "Authorization",
 		AuthScheme: "bearer",
 		Format:     "gemini-native",

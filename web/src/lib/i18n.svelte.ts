@@ -2,6 +2,7 @@
 import idDict from '../locales/id.json'
 import ruDict from '../locales/ru.json'
 import zhDict from '../locales/zh.json'
+import { formatCountLabel } from './i18n-count'
 
 export type Locale = 'en' | 'id' | 'ru' | 'zh'
 
@@ -59,4 +60,9 @@ export function t(key: string): string {
     return dict[key]
   }
   return key
+}
+
+/** Translate a count phrase using the active locale and its plural rules. */
+export function tCount(count: number, one: string, other = one): string {
+  return formatCountLabel(currentLocale, dictionaries[currentLocale], count, one, other)
 }

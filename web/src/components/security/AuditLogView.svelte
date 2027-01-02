@@ -6,7 +6,7 @@
   import Button from '../../lib/ui/Button.svelte'
   import Card from '../../lib/ui/Card.svelte'
   import { Download, Filter, RefreshCw, ScrollText, Trash2 } from 'lucide-svelte'
-  import { t } from '../../lib/i18n.svelte'
+  import { t, tCount } from '../../lib/i18n.svelte'
 
   // FASE 10.6 compliance audit log view. Reads GET /api/audit — the same
   // handler the security-log view sits beside — and downloads the CSV flavor of
@@ -151,11 +151,11 @@
           aria-label={t('Limit')}
           class="bg-surface-2 border border-border-subtle rounded-lg px-2.5 py-1.5 text-xs text-text-main focus:outline-none focus:border-primary"
         >
-          <option value={50}>50 entries</option>
-          <option value={100}>100 entries</option>
-          <option value={200}>200 entries</option>
-          <option value={500}>500 entries</option>
-          <option value={1000}>1000 entries</option>
+          <option value={50}>{t("50 entries")}</option>
+          <option value={100}>{t("100 entries")}</option>
+          <option value={200}>{t("200 entries")}</option>
+          <option value={500}>{t("500 entries")}</option>
+          <option value={1000}>{t("1000 entries")}</option>
         </select>
 
         <Button
@@ -254,7 +254,7 @@
         </table>
       </div>
       <div class="px-4 py-2.5 border-t border-border-subtle text-[11px] text-text-muted">
-        {t('Showing the most recent')} {entries.length} entries — {t('raise the limit to page further')}
+        {tCount(entries.length, 'Showing the most recent {count} entries — raise the limit to page further')}
       </div>
     {/if}
   </Card>

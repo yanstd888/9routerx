@@ -10,7 +10,7 @@
 
 - Reduziert den Token-Verbrauch von Tool-Ausgaben um **20–40 %**.
 - Automatisiert gestuftes Failover (**Abo → Günstig → Kostenlos**).
-- Routet an **<!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> KI-Anbieter** und **<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> kostenlose Modelle** — ohne Node.js-Runtime-Overhead.
+- Routet an **<!-- GEN:PROVIDERCOUNT total -->417<!-- /GEN --> KI-Anbieter** und **<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> kostenlose Modelle** — ohne Node.js-Runtime-Overhead.
 
 ## Schnellstart
 
@@ -91,7 +91,7 @@ Erstelle ein Combo im Dashboard (**Combos → Create**), wähle die Modelle aus 
 
 ## Katalog kostenloser KI-Anbieter und Modelle ohne Schlüssel
 
-9RouterX unterstützt **<!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> KI-Anbieter** und **<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> kostenlose Modelle** (davon <!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> ohne Schlüssel). Die kostenlosen Modelle lassen sich ohne kostenpflichtigen API-Schlüssel nutzen — praktisch, um das Gateway ohne Kosten zu testen.
+9RouterX unterstützt **<!-- GEN:PROVIDERCOUNT total -->417<!-- /GEN --> KI-Anbieter** und **<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> kostenlose Modelle** (davon <!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> ohne Schlüssel). Die kostenlosen Modelle lassen sich ohne kostenpflichtigen API-Schlüssel nutzen — praktisch, um das Gateway ohne Kosten zu testen.
 
 Öffne **Free Providers** im Dashboard für den vollständigen Katalog oder lies den Abschnitt [Free AI Providers and Keyless Models Catalog](../../../README.md#free-ai-providers-and-keyless-models-catalog) in der englischen README.
 

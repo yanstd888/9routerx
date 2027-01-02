@@ -520,9 +520,14 @@ func (h *MediaHandler) forwardSystemoneRequest(w http.ResponseWriter, r *http.Re
 		) {
 			req.Header.Set(k, v)
 		}
-		if retryReq, rErr := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(finalBody)); rErr == nil {
+		if retryReq, rErr := http.NewRequestWithContext(r.Context(), http.MethodPost, targetURL, bytes.NewReader(finalBody)); rErr != nil {
+			err = rErr
+		} else {
 			retryReq.Header = req.Header.Clone()
-			if retryResp, rErr2 := client.Do(retryReq); rErr2 == nil {
+			retryResp, rErr2 := client.Do(retryReq)
+			if rErr2 != nil {
+				err = rErr2
+			} else {
 				resp = retryResp
 				if opencodeFreeTierRefused(resp) {
 					proxy.ExpireStableOpenCodeSession(mediaSessionKey, rotated)

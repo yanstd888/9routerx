@@ -183,7 +183,7 @@
                   <div class="min-w-0 flex-1">
                     <h3 class="font-semibold text-sm truncate">{combo.name}</h3>
                     <div class="flex items-center gap-2 mt-0.5">
-                      <Badge variant="default" size="sm">{combo.models?.length ?? 0} models</Badge>
+                      <Badge variant="default" size="sm">{combo.models?.length ?? 0} {t("models")}</Badge>
                     </div>
                   </div>
                 </div>
@@ -195,7 +195,7 @@
     {/if}
 
     {#if allProviders.length === 0}
-      <div class="text-center py-12 border border-dashed border-border rounded-xl text-text-muted text-sm">{t('No providers support')}<strong>{kindConfig?.title || kind}</strong>{t('yet.')}</div>
+      <div class="text-center py-12 border border-dashed border-border rounded-xl text-text-muted text-sm">{t('No providers support')}<strong> {t(kindConfig?.title || kind)} </strong>{t('yet.')}</div>
     {:else}
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
         {#each providers as provider (provider.id)}

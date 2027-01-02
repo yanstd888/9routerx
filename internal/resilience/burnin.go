@@ -190,3 +190,11 @@ func BurninRecord(connID string, statusCode int) {
 	burninOnce.Do(func() { burnin = NewBurninTracker() })
 	burnin.Record(connID, statusCode)
 }
+
+// BurninShouldDispatch reports whether connID should receive the request,
+// sharing state with BurninRecord. It also drives the state machine's timer
+// transitions, so an entry only expires when selection consults it.
+func BurninShouldDispatch(connID string) bool {
+	burninOnce.Do(func() { burnin = NewBurninTracker() })
+	return burnin.ShouldDispatch(connID)
+}

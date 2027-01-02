@@ -88,7 +88,7 @@
 
     <div class="flex-1 min-w-0 text-xs leading-relaxed">
       <p class="font-semibold">
-        New version available: v{check.latestVersion}
+        {t("New version available: v")}{check.latestVersion}
         {#if check.channel === 'dev'}
           <span class="ml-1 font-code text-[10px] uppercase text-text-muted border border-border-subtle rounded px-1.5 py-0.5">{t('dev build')}</span>
         {/if}

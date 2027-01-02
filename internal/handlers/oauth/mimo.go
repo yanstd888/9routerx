@@ -28,7 +28,7 @@ var (
 // HandleMimoAuthorize generates an X25519 keypair and returns the authorize URL.
 // GET /api/oauth/xiaomi-mimo/authorize — mirrors upstream ECDH flow.
 func (h *OAuthHandler) HandleMimoAuthorize(w http.ResponseWriter, r *http.Request) {
-	redirectURI := callbackRedirectURI(r)
+	redirectURI := callbackRedirectURI(r, h.settingsRaw())
 	keyName := r.URL.Query().Get("key_name")
 	if keyName == "" {
 		hn, _ := os.Hostname()

@@ -141,15 +141,15 @@
       case 'active':
         return 'Freebuff binds this account to one model per session, and a session lasts an hour even when idle. Switching ends the current session and starts a new one on the model you pick.'
       case 'queued':
-        return 'Freebuff put this account in the waiting room for the selected model. Refresh to check again.'
+        return t('Freebuff put this account in the waiting room for the selected model. Refresh to check again.')
       case 'unauthorized':
         return 'Freebuff rejected this account’s token. Re-connect the account, or pick another one from the connections list.'
       case 'banned':
-        return 'Freebuff banned this account. Add a different account — re-authenticating this one will not help.'
+        return t('Freebuff banned this account. Add a different account — re-authenticating this one will not help.')
       case 'country_blocked':
-        return 'Freebuff does not serve this region for this account.'
+        return t('Freebuff does not serve this region for this account.')
       default:
-        return 'Freebuff starts a session on the first request and binds it to that model for an hour. Pick the model now to start one deliberately.'
+        return t('Freebuff starts a session on the first request and binds it to that model for an hour. Pick the model now to start one deliberately.')
     }
   })
 
@@ -231,14 +231,11 @@
 
     {#if countryBlocked}
       <p class="mt-1 font-medium">
-        Region flagged{session?.countryCode ? ` (${session.countryCode})` : ''}: {session?.countryBlockReason ??
-          'country_not_allowed'}. Only a short list of countries (US, CA, GB, and parts of the EU/APAC) gets Freebuff's
-        full-access tier — elsewhere the account runs on limited access and some requests can be refused.
+        {t("Region flagged")}{session?.countryCode ? ` (${session.countryCode})` : ''}: {session?.countryBlockReason ??
+          'country_not_allowed'}{t(". Only a short list of countries (US, CA, GB, and parts of the EU/APAC) gets Freebuff's full-access tier — elsewhere the account runs on limited access and some requests can be refused.")}
       </p>
       <p class="mt-1 {tone.muted}">
-        To recover, route this connection through a proxy pool or edge relay whose egress IP is in an allowed
-        country (US, CA, GB, or parts of the EU/APAC), then start the session again. Switch accounts only after
-        the egress is correct and requests are still refused.
+        {t("To recover, route this connection through a proxy pool or edge relay whose egress IP is in an allowed country (US, CA, GB, or parts of the EU/APAC), then start the session again. Switch accounts only after the egress is correct and requests are still refused.")}
       </p>
     {/if}
 
@@ -313,7 +310,7 @@
 
     {#if switchError}
       <p class="mt-1.5 text-red-600 dark:text-red-400">
-        Failed: {switchError}{isActive ? ' — the current session is still active.' : ''}
+        {t("Failed:")} {switchError}{isActive ? t(' — the current session is still active.') : ''}
       </p>
     {/if}
     {#if refundNotice}

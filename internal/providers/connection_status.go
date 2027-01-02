@@ -4,6 +4,7 @@ package providers
 import (
 	"encoding/json"
 	"strings"
+	"time"
 )
 
 // Connection status vocabulary, mirroring the upstream Next.js 9router
@@ -54,18 +55,38 @@ func EffectiveStatus(isActive int, testStatus string, hasActiveCooldown bool) st
 }
 
 // HasActiveCooldown reports whether a connection's data JSON carries any
-// live modelLock_* entry. These are written by the chat path when a model
-// returns 429/capacity, and cleared when the lock expires or the operator
-// resets health. A live lock means the account is currently in a cooldown
-// window for at least one model.
+// live modelLock_* entry: a non-null timestamp still in the future. These are
+// written by the chat path when a model returns 429/capacity, and cleared
+// when the lock expires or the operator resets health. A live lock means the
+// account is currently in a cooldown window for at least one model.
+//
+// The key alone is not a lock: UnlockConnectionModel sets it to null instead
+// of deleting it, and an expired timestamp stays in the blob until the next
+// success or reset. Both must read as "no cooldown", like the dashboard's
+// `v && new Date(v) > Date.now()` check.
 func HasActiveCooldown(dataJSON string) bool {
 	if strings.TrimSpace(dataJSON) == "" {
 		return false
 	}
-	// Fast path: scan the raw JSON for the prefix. This avoids unmarshalling
-	// the whole blob on every status check, and is safe because modelLock_*
-	// keys are always written by this codebase, never by user input.
-	return strings.Contains(dataJSON, `"modelLock_`)
+	var data map[string]any
+	if err := json.Unmarshal([]byte(dataJSON), &data); err != nil {
+		return false
+	}
+	now := time.Now()
+	for key, value := range data {
+		if !strings.HasPrefix(key, "modelLock_") {
+			continue
+		}
+		stamp, ok := value.(string)
+		if !ok {
+			continue
+		}
+		until, err := time.Parse(time.RFC3339, stamp)
+		if err == nil && now.Before(until) {
+			return true
+		}
+	}
+	return false
 }
 
 // ConnectionStatus resolves the effective status of a connection row,

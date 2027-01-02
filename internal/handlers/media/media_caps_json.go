@@ -38,7 +38,13 @@ func measureJSONInput(body []byte) (mediaInputUse, error) {
 			if _, err := dec.ReadToken(); err != nil {
 				return use, err
 			}
-			member = grow(member, dec.StackDepth())
+			depth := dec.StackDepth()
+			member = grow(member, depth)
+			// A container inherits the enclosing member name. Assign rather
+			// than trust growth: an earlier sibling may already have filled
+			// this depth with its own name, and leaving it would charge this
+			// container's values to that sibling.
+			member[depth] = member[depth-1]
 		case '}', ']':
 			if _, err := dec.ReadToken(); err != nil {
 				return use, err

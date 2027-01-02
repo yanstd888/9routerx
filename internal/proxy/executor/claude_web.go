@@ -4,7 +4,8 @@ package executor
 import (
 	"bufio"
 	"context"
-	"errors"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
@@ -45,7 +46,7 @@ var claudeWebRate = webexec.NewRateLimiter(claudeWebRatePerConn, time.Minute)
 
 // ForwardClaudeWeb routes a request to the claude.ai web lane.
 func ForwardClaudeWeb(w http.ResponseWriter, req *Request) error {
-	if !CheckClaudeWebAllowed(w, "claude-web") {
+	if !ClaudeWebAllowed() {
 		return &proxy.UpstreamError{
 			StatusCode: http.StatusForbidden,
 			Body:       []byte(`{"error":{"code":"claude_web_disabled","message":"claude-web is disabled by policy","type":"policy_error"}}`),
@@ -64,17 +65,14 @@ func ForwardClaudeWeb(w http.ResponseWriter, req *Request) error {
 		Stream   bool                       `json:"stream"`
 	}
 	if err := json.Unmarshal(req.Body, &parsed); err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, "claude-web: invalid request body")
-		return err
+		return proxy.UpstreamFailure(http.StatusBadRequest, "claude-web: invalid request body")
 	}
 
 	cookie := resolveClaudeWebCookie(req)
 	if cookie == "" {
-		handlerutil.WriteJSONErrorCode(w, http.StatusUnauthorized, "missing_session",
-			"claude-web: missing sessionKey cookie — paste the sessionKey value from a logged-in claude.ai browser")
 		return &proxy.UpstreamError{
 			StatusCode: http.StatusUnauthorized,
-			Body:       []byte(`{"error":{"code":"missing_session","message":"claude-web: missing sessionKey cookie","type":"auth_error"}}`),
+			Body:       []byte(`{"error":{"code":"missing_session","message":"claude-web: missing sessionKey cookie - paste the sessionKey value from a logged-in claude.ai browser","type":"auth_error"}}`),
 		}
 	}
 
@@ -87,23 +85,20 @@ func ForwardClaudeWeb(w http.ResponseWriter, req *Request) error {
 
 	prompt := renderClaudeWebMessages(parsed.Messages)
 	if strings.TrimSpace(prompt) == "" {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, "claude-web: no text content in messages")
-		return fmt.Errorf("claude-web: no text content in messages")
+		return proxy.UpstreamFailure(http.StatusBadRequest, "claude-web: no text content in messages")
 	}
 
 	// Conversation lifecycle: create on the first turn of a connection, reuse
 	// for the rest, delete when the turn completes.
 	conversationID, err := ensureClaudeWebConversation(ctx, req, cookie, connectionID)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadGateway, "claude-web: conversation setup failed: "+err.Error())
-		return err
+		return fmt.Errorf("claude-web: conversation setup failed: %w", err)
 	}
 
 	payload := claudeWebBuildPayload(prompt, conversationID)
 	payloadBytes, err := json.Marshal(payload, json.Deterministic(true))
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "claude-web: marshal error")
-		return err
+		return proxy.UpstreamFailure(http.StatusInternalServerError, "claude-web: marshal error")
 	}
 
 	resp, err := claudeWebDo(ctx, http.MethodPost, claudeWebChatURL, map[string]string{
@@ -114,21 +109,13 @@ func ForwardClaudeWeb(w http.ResponseWriter, req *Request) error {
 		"Referer":      "https://claude.ai/chat",
 	}, payloadBytes)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadGateway, "claude-web: upstream request failed: "+err.Error())
-		return err
+		return proxy.UpstreamFailure(http.StatusBadGateway, "claude-web: upstream request failed: "+err.Error())
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-		err := claudeWebStatusFailure(resp.StatusCode, string(bodyBytes))
-		var se *proxy.UpstreamError
-		if errors.As(err, &se) {
-			handlerutil.WriteJSONError(w, se.StatusCode, fmt.Sprintf("claude-web: upstream error %d: %s", se.StatusCode, string(se.Body)))
-		} else {
-			handlerutil.WriteJSONError(w, http.StatusBadGateway, err.Error())
-		}
-		return err
+		return claudeWebStatusFailure(resp.StatusCode, string(bodyBytes))
 	}
 
 	out := claudeWebStreamResponse(w, resp.Body, parsed.Model, req.IsStream, req, prompt)
@@ -159,11 +146,22 @@ func claudeWebBuildPayload(prompt, conversationID string) map[string]any {
 	}
 }
 
+// claudeWebAnonID is the identifier for a request that carries neither a
+// connection id nor a key: all such requests share one rate-limit bucket.
+const claudeWebAnonID = "claude-web-anonymous"
+
+// connectionIDForClaudeWeb returns the identifier the rate limiter and the
+// turn log use. It never falls back to the raw key: for claude-web the API key
+// IS the sessionKey cookie, so a short non-reversible hash stands in for it.
 func connectionIDForClaudeWeb(req *Request) string {
 	if req.ConnectionID != "" {
 		return req.ConnectionID
 	}
-	return req.APIKey
+	if req.APIKey == "" {
+		return claudeWebAnonID
+	}
+	sum := sha256.Sum256([]byte(req.APIKey))
+	return "key-" + hex.EncodeToString(sum[:4])
 }
 
 func resolveClaudeWebCookie(req *Request) string {

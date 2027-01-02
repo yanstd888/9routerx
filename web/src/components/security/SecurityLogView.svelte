@@ -145,10 +145,10 @@
       <div>
         <p class="text-xs font-medium text-text-muted">{t('Sign-in Activity')}</p>
         <p class="text-lg font-bold text-text-main mt-1">
-          {summary.logins.success} <span class="text-xs font-normal text-text-muted">ok</span> /
-          <span class="text-red-500">{summary.logins.failed}</span> <span class="text-xs font-normal text-text-muted">fail</span>
+          {summary.logins.success} <span class="text-xs font-normal text-text-muted">{t("ok")}</span> /
+          <span class="text-red-500">{summary.logins.failed}</span> <span class="text-xs font-normal text-text-muted">{t("fail")}</span>
         </p>
-        <p class="text-[11px] text-text-muted mt-0.5">{summary.logins.viaApiKey} via API key</p>
+        <p class="text-[11px] text-text-muted mt-0.5">{summary.logins.viaApiKey} {t("via API key")}</p>
       </div>
       <div class="p-2.5 rounded-xl bg-surface-2 text-text-muted">
         <KeyRound class="w-5 h-5" />
@@ -238,9 +238,9 @@
         <p class="text-sm font-medium">{t('No security events recorded')}</p>
         <p class="text-xs text-text-muted/70 mt-1">
           {#if severityFilter}
-            No events match the selected severity filter.
+            {t("No events match the selected severity filter.")}
           {:else}
-            Authentication attempts, rejected probes, and access refusals will appear here.
+            {t("Authentication attempts, rejected probes, and access refusals will appear here.")}
           {/if}
         </p>
       </div>
@@ -318,7 +318,7 @@
   <ConfirmModal
     isOpen={isClearOpen}
     title={t('Clear Security Log')}
-    message="Are you sure you want to delete all recorded security events? This action cannot be undone."
+    message={t('Are you sure you want to delete all recorded security events? This action cannot be undone.')}
     confirmText="Clear Log"
     variant="danger"
     loading={isClearing}

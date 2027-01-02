@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/yanstd888/9routerx/internal/db"
@@ -138,5 +139,58 @@ func TestForwardSystemoneOpencodeRotatesSessionOnUsageLimit(t *testing.T) {
 	}
 	if sessions[0] == sessions[1] {
 		t.Errorf("rotation did not mint a fresh session: both attempts used %q", sessions[0])
+	}
+}
+
+// The rotated retry can fail at the transport layer (reset, DNS, proxy).
+// The handler used to keep the already-closed first response and a nil err,
+// so it copied that stale status/headers and streamed an empty body: the
+// refusal looked like an empty upstream answer instead of a failure. A failed
+// retry must surface as 502.
+func TestForwardSystemoneOpencodeRotatedRetryTransportErrorReturns502(t *testing.T) {
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if attempts.Add(1) == 1 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			w.Write([]byte(`{"error":{"type":"FreeUsageLimitError","message":"Free usage limit reached."}}`))
+			return
+		}
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			t.Error("response writer does not support hijacking")
+			return
+		}
+		conn, _, err := hj.Hijack()
+		if err != nil {
+			t.Errorf("hijack: %v", err)
+			return
+		}
+		_ = conn.Close()
+	}))
+	defer srv.Close()
+
+	sqlDB, cleanup := setupEmbeddingsTestDB(t)
+	defer cleanup()
+	repo := db.NewRepo(sqlDB)
+	data := `{"apiKey":"public","baseUrl":"` + srv.URL + `/chat/completions"}`
+	if err := repo.CreateProviderConnectionFull("conn-oc-retry-fail", "opencode", "apikey", "oc retry fail", nil, data); err != nil {
+		t.Fatalf("create connection: %v", err)
+	}
+
+	handler := newTestMediaHandler(repo)
+	body := `{"model":"oc/jev-1.13-free","state":"Customer: I was charged twice.","questions":{"probe":{"type":"noul","instructions":"Is this a billing problem?"}}}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/systemone", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req = req.WithContext(handlerutil.WithProbeContext(req.Context()))
+	rec := httptest.NewRecorder()
+
+	handler.HandleSystemone(rec, req)
+
+	if got := attempts.Load(); got != 2 {
+		t.Fatalf("expected two upstream attempts (refusal then rotated retry), got %d", got)
+	}
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("failed rotated retry returned %d (%q), want 502", rec.Code, rec.Body.String())
 	}
 }

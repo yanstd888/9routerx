@@ -7,9 +7,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/yanstd888/9routerx/internal/proxy"
+	"github.com/yanstd888/9routerx/internal/translator"
 )
 
 func opencodeServerStatus(t *testing.T, err error) int {
@@ -191,7 +194,114 @@ func TestOpenCodeServerBlockingMessage(t *testing.T) {
 		t.Fatalf("message = %+v", message)
 	}
 	usage, _ := answer["usage"].(map[string]any)
+	// The Chat wire keeps completion_tokens reasoning-inclusive; the split
+	// lives in completion_tokens_details for internal accounting.
 	if usage["prompt_tokens"] != float64(16) || usage["completion_tokens"] != float64(10) {
 		t.Fatalf("usage = %+v", usage)
+	}
+}
+
+func TestOpenCodeServerUsageSplit(t *testing.T) {
+	tokens := opencodeServerTokenCounts{Input: 12, Output: 7, Reasoning: 3}
+	tokens.Cache.Read = 4
+
+	internal := tokens.internalUsage()
+	if internal == nil || internal.PromptTokens != 16 || internal.CompletionTokens != 7 || internal.ReasoningTokens() != 3 {
+		t.Fatalf("internal usage = %+v", internal)
+	}
+	wire := tokens.chatUsage()
+	if wire == nil || wire.PromptTokens != 16 || wire.CompletionTokens != 10 || wire.ReasoningTokens() != 3 {
+		t.Fatalf("wire usage = %+v", wire)
+	}
+}
+
+func TestOpenCodeServerResponsesKeepsInternalUsage(t *testing.T) {
+	ctx := translator.WithClientFormat(translator.WithResponsesBridge(translator.WithUsageCapture(context.Background())), translator.ClientFormatResponses)
+	result := opencodeServerMessageResponse{Info: opencodeServerMessageInfo{ID: "msg", Tokens: opencodeServerTokenCounts{Input: 12, Output: 7, Reasoning: 3}}}
+	result.Info.Tokens.Cache.Read = 4
+	rec := httptest.NewRecorder()
+
+	if err := opencodeServerAnswer(ctx, rec, &Request{Ctx: ctx}, result, "big-pickle"); err != nil {
+		t.Fatalf("answer: %v", err)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, `"object":"response"`) || !strings.Contains(body, `"output_tokens":10`) {
+		t.Fatalf("Responses conversion did not run: %s", body)
+	}
+	usage := translator.GetAndClearUsage(ctx)
+	if usage == nil || usage.CompletionTokens != 7 || usage.ReasoningTokens() != 3 {
+		t.Fatalf("recorded usage = %+v, want completion 7 + reasoning 3", usage)
+	}
+}
+
+func TestOpenCodeServerStreamUsageCaptured(t *testing.T) {
+	for name, format := range map[string]translator.ClientFormat{"chat": translator.ClientFormatChat, "responses": translator.ClientFormatResponses} {
+		t.Run(name, func(t *testing.T) {
+			ctx := translator.WithClientFormat(translator.WithUsageCapture(context.Background()), format)
+			writer := proxy.NewHeartbeatWriter(ctx, httptest.NewRecorder(), 0)
+			defer writer.Close()
+			state := &opencodeServerStreamState{ctx: ctx, writer: writer, id: "ocs-test", model: "big-pickle"}
+			if format == translator.ClientFormatResponses {
+				state.responses = &opencodeServerResponses{state: translator.InitResponsesState("big-pickle", true)}
+			}
+			if err := state.usage(opencodeServerTokenCounts{Input: 12, Output: 7, Reasoning: 3}); err != nil {
+				t.Fatalf("usage: %v", err)
+			}
+			usage := translator.GetAndClearUsage(ctx)
+			if usage == nil || usage.CompletionTokens != 7 || usage.ReasoningTokens() != 3 {
+				t.Fatalf("recorded usage = %+v, want completion 7 + reasoning 3", usage)
+			}
+		})
+	}
+}
+
+func TestOpenCodeServerCatalogLockDoesNotBlockCachedReads(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var startedOnce, releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		startedOnce.Do(func() { close(started) })
+		<-release
+		_, _ = w.Write([]byte(`{"providers":[]}`))
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(unblock)
+
+	cachedBase := "http://cached.invalid"
+	cached := map[string]opencodeServerModel{"cached-model": {ID: "cached-model", ProviderID: "opencode"}}
+	opencodeServerCatalogMu.Lock()
+	opencodeServerCatalogs[cachedBase] = &opencodeServerCatalogEntry{at: time.Now(), models: cached}
+	opencodeServerCatalogMu.Unlock()
+	t.Cleanup(func() {
+		opencodeServerCatalogMu.Lock()
+		delete(opencodeServerCatalogs, cachedBase)
+		delete(opencodeServerCatalogs, server.URL)
+		opencodeServerCatalogMu.Unlock()
+	})
+
+	fetchDone := make(chan error, 1)
+	go func() {
+		_, err := opencodeServerCatalog(context.Background(), server.Client(), server.URL)
+		fetchDone <- err
+	}()
+	<-started
+
+	readDone := make(chan map[string]opencodeServerModel, 1)
+	go func() {
+		models, _ := opencodeServerCatalog(context.Background(), server.Client(), cachedBase)
+		readDone <- models
+	}()
+	select {
+	case models := <-readDone:
+		if models["cached-model"].ID != "cached-model" {
+			t.Fatalf("cached models = %+v", models)
+		}
+	case <-time.After(2 * time.Second):
+		unblock()
+		t.Fatal("cached catalog read waited on an in-flight catalog fetch")
+	}
+	unblock()
+	if err := <-fetchDone; err != nil {
+		t.Fatalf("catalog fetch: %v", err)
 	}
 }

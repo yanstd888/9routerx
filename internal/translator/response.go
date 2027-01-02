@@ -94,8 +94,13 @@ func CachedTokensFromJSON(raw []byte) int {
 
 // ResolveTokensCounts extracts prompt and completion token counts following the
 // upstream usage stats precedence:
-// prompt: tokens.prompt_tokens || tokens.input_tokens || rowPrompt || 0
-// completion: tokens.completion_tokens || tokens.output_tokens || rowCompletion || 0
+// prompt: rowPrompt || tokens.prompt_tokens || tokens.input_tokens || 0
+// completion: rowCompletion || tokens.completion_tokens || tokens.output_tokens || 0
+//
+// Ledger columns win when populated: the completion column is
+// reasoning-inclusive, while the JSON keeps the pricing split, so preferring
+// the JSON value would under-count reasoning in aggregates. JSON remains the
+// fallback for legacy rows written before the columns were filled.
 func ResolveTokensCounts(raw []byte, rowPrompt, rowCompletion int) (int64, int64) {
 	prompt := int64(rowPrompt)
 	completion := int64(rowCompletion)
@@ -111,15 +116,19 @@ func ResolveTokensCounts(raw []byte, rowPrompt, rowCompletion int) (int64, int64
 	if json.Unmarshal(raw, &usage) != nil {
 		return prompt, completion
 	}
-	if usage.PromptTokens != nil && *usage.PromptTokens > 0 {
-		prompt = int64(*usage.PromptTokens)
-	} else if usage.InputTokens != nil && *usage.InputTokens > 0 {
-		prompt = int64(*usage.InputTokens)
+	if prompt == 0 {
+		if usage.PromptTokens != nil && *usage.PromptTokens > 0 {
+			prompt = int64(*usage.PromptTokens)
+		} else if usage.InputTokens != nil && *usage.InputTokens > 0 {
+			prompt = int64(*usage.InputTokens)
+		}
 	}
-	if usage.CompletionTokens != nil && *usage.CompletionTokens > 0 {
-		completion = int64(*usage.CompletionTokens)
-	} else if usage.OutputTokens != nil && *usage.OutputTokens > 0 {
-		completion = int64(*usage.OutputTokens)
+	if completion == 0 {
+		if usage.CompletionTokens != nil && *usage.CompletionTokens > 0 {
+			completion = int64(*usage.CompletionTokens)
+		} else if usage.OutputTokens != nil && *usage.OutputTokens > 0 {
+			completion = int64(*usage.OutputTokens)
+		}
 	}
 	return prompt, completion
 }
@@ -185,6 +194,16 @@ func ParseResponseUsage(body []byte) *OpenAIUsage {
 	}
 	usage.CachedTokens = CachedTokensFromJSON(raw.Usage)
 	usage.PromptCacheIncluded = true
+	// OpenAI-style Chat Completions payloads already include the nested
+	// reasoning_tokens in completion_tokens. The normalized contract
+	// everywhere downstream is completion excluding reasoning (pricing charges
+	// reasoning separately and logUsage adds it back into the total), so
+	// subtract it here or both would count reasoning twice. Vendors that report
+	// completion excluding reasoning (xAI) are detected from total_tokens and
+	// left untouched.
+	if usage.CompletionIncludesReasoning() {
+		usage.CompletionTokens = max(usage.CompletionTokens-usage.ReasoningTokens(), 0)
+	}
 	return &usage
 }
 

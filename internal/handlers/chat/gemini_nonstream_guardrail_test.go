@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/yanstd888/9routerx/internal/guardrails"
+	"github.com/yanstd888/9routerx/internal/translator"
 )
 
 // The Gemini-native non-stream lane writes the answer itself, so it has to
@@ -26,5 +27,22 @@ func TestGeminiNonStreamAppliesOutboundGuardrail(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), "BLOCKME") {
 		t.Errorf("blocked answer reached the client: %q", rec.Body.String())
+	}
+}
+
+// The Responses bridge must not reparse a body whose usage was already
+// normalized by the Gemini translator: that would subtract reasoning twice.
+func TestGeminiNonStreamResponsesBridgeKeepsTranslatedUsage(t *testing.T) {
+	ctx := translator.WithResponsesBridge(translator.WithUsageCapture(context.Background()))
+	h := &ChatHandler{}
+	rec := httptest.NewRecorder()
+	body := `{"candidates":[{"content":{"role":"model","parts":[{"text":"hi"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":100,"candidatesTokenDetails":{"reasoningTokens":40}}}`
+
+	if err := h.handleGeminiNonStream(ctx, rec, strings.NewReader(body), false, nil); err != nil {
+		t.Fatalf("handleGeminiNonStream() error = %v", err)
+	}
+	usage := translator.GetAndClearUsage(ctx)
+	if usage == nil || usage.CompletionTokens != 100 || usage.ReasoningTokens() != 40 {
+		t.Fatalf("recorded usage = %+v, want completion 100 + reasoning 40", usage)
 	}
 }

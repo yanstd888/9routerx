@@ -64,12 +64,14 @@ func ForwardOpenCodeServer(w http.ResponseWriter, req *Request) error {
 }
 
 type opencodeServerStreamState struct {
+	ctx           context.Context
 	req           *Request
 	writer        *proxy.HeartbeatWriter
 	responses     *opencodeServerResponses
 	claudeSession string
 	id            string
 	model         string
+	toolIndex     int
 }
 
 func opencodeServerStream(ctx context.Context, w http.ResponseWriter, req *Request, client *http.Client, base, sessionID, model string, body opencodeServerMessageBody) error {
@@ -79,7 +81,7 @@ func opencodeServerStream(ctx context.Context, w http.ResponseWriter, req *Reque
 	}
 	defer sub.close()
 	state := &opencodeServerStreamState{
-		req: req, writer: proxy.NewHeartbeatWriter(ctx, w, 0), id: "ocs-" + sessionID, model: model,
+		ctx: ctx, req: req, writer: proxy.NewHeartbeatWriter(ctx, w, 0), id: "ocs-" + sessionID, model: model,
 	}
 	defer func() { _ = state.writer.Close() }()
 	proxy.WriteSSEHeaders(state.writer)
@@ -128,9 +130,12 @@ func (s *opencodeServerStreamState) chunk(delta translator.OpenAIDelta, usage *t
 }
 
 func (s *opencodeServerStreamState) usage(tokens opencodeServerTokenCounts) error {
-	u := tokens.usage()
+	u := tokens.chatUsage()
 	if u == nil {
 		return nil
+	}
+	if internal := tokens.internalUsage(); internal != nil {
+		translator.SetUsage(s.ctx, internal)
 	}
 	chunk := translator.OpenAIChunk{ID: s.id, Model: s.model, Choices: []translator.OpenAIChoice{}, Usage: u}
 	return s.feed(&chunk)

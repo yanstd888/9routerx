@@ -107,11 +107,11 @@
     <div class="flex items-center justify-between text-[10px] text-text-subtle">
       <span>{currentStreak > 0 ? `${currentStreak}-day streak` : 'No active streak'}</span>
       <span class="flex items-center gap-1">
-        Less
+        {t("Less")}
         {#each LEVEL_CLASS as cls}
           <span class="w-[10px] h-[10px] rounded-[2px] {cls}"></span>
         {/each}
-        More
+        {t("More")}
       </span>
     </div>
   {/if}

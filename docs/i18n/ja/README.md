@@ -10,7 +10,7 @@
 
 - ツール出力のトークン消費を **20〜40%** 削減。
 - マルチティアのフェイルオーバーを自動化（**サブスクリプション → 低価格 → 無料**）。
-- **<!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> の AI プロバイダー** と **<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> の無料モデル** にルーティング。Node.js ランタイムのオーバーヘッドなし。
+- **<!-- GEN:PROVIDERCOUNT total -->417<!-- /GEN --> の AI プロバイダー** と **<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> の無料モデル** にルーティング。Node.js ランタイムのオーバーヘッドなし。
 
 ## クイックスタート
 
@@ -89,7 +89,7 @@ curl http://127.0.0.1:20128/v1/chat/completions \
 
 ## 無料モデルカタログ
 
-9RouterX は **<!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> の AI プロバイダー** と **<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> の無料モデル**（うち <!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> はキー不要）をサポートします。無料モデルは有料の API キーなしで使用できます。
+9RouterX は **<!-- GEN:PROVIDERCOUNT total -->417<!-- /GEN --> の AI プロバイダー** と **<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> の無料モデル**（うち <!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> はキー不要）をサポートします。無料モデルは有料の API キーなしで使用できます。
 
 LLM 以外の無料サービスをお探しですか？13 カテゴリにわたる無料 AI サービスの完全なカタログ（チャット、コーディング、画像、動画、音声、GPU、クレジットなど）は毎日チェックされており、[awesome-free-ai](https://github.com/yanstd888/awesome-free-ai) にあります。
 

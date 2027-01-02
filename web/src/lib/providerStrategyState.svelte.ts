@@ -1,4 +1,5 @@
 // 9RouterX — ported & modified by https://github.com/yanstd888/ — https://t.me/aiclub_id
+import { t } from './i18n.svelte'
 import type { Settings } from '../api/client'
 import type { ProviderCatalogItem } from './providers'
 import { notifications } from './notifications'
@@ -47,7 +48,7 @@ export function createProviderStrategy(getProvider: () => Provider, onLoad?: (se
       Object.assign(state, confirmed, { busy: false })
       onLoad?.(settings)
     }).catch(() => {
-      if (current === visit) notifications.error('Failed to load provider settings. Reopen the provider to retry.')
+      if (current === visit) notifications.error(t('Failed to load provider settings. Reopen the provider to retry.'))
     })
     return () => {
       visit++

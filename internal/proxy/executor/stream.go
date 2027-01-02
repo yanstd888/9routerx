@@ -1460,6 +1460,7 @@ func ProcessCommandcodeEvent(event map[string]any, eventType string, state *Comm
 
 		delta := map[string]any{
 			"tool_calls": []map[string]any{{
+				"index":    idx,
 				"id":       id,
 				"type":     "function",
 				"function": map[string]any{"name": toolName, "arguments": argsStr},

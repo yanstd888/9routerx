@@ -84,11 +84,11 @@ func ForwardGemini(ctx context.Context, client *http.Client, cfg *providers.Prov
 		}
 	}
 
-	// Build URL
+	// Build URL. A stored base may already carry a Gemini version segment
+	// (/v1beta, /v1internal, /v1) or an OpenAI-compatible path; this function
+	// appends its own version below, so keep only the origin up to it.
 	baseURL := strings.TrimRight(cfg.BaseURL, "/")
-	if idx := strings.Index(baseURL, "/v1beta/openai"); idx != -1 {
-		baseURL = baseURL[:idx]
-	} else if idx := strings.Index(baseURL, "/v1/"); idx != -1 {
+	if idx := strings.Index(baseURL, "/v1"); idx != -1 {
 		baseURL = baseURL[:idx]
 	}
 

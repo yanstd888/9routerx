@@ -388,25 +388,33 @@ func (p *musatCDPPage) Close() error {
 // runs on every request because muse.ai rotates the cookies continuously.
 func (p *musatCDPPage) seedCookies(cookieHeader string) error {
 	for _, pair := range musatCookiePairs(cookieHeader) {
-		domain := ".muse.ai"
-		if strings.HasPrefix(pair[0], "__Host-") {
-			// A dotted Domain makes Chrome reject a __Host- cookie.
-			domain = "muse.ai"
-		}
-		secure, httpOnly := true, false
-		if _, err := chromedp.Call(p.ctx, network.SetCookie, network.SetCookieParams{
-			Name:     pair[0],
-			Value:    pair[1],
-			Domain:   domain,
-			Path:     "/",
-			Secure:   &secure,
-			HTTPOnly: &httpOnly,
-			SameSite: network.CookieSameSiteLax,
-		}); err != nil {
+		if _, err := chromedp.Call(p.ctx, network.SetCookie, musatCookieParams(pair[0], pair[1])); err != nil {
 			return musatErrorf(musatErrUpstream, "seed muse.ai cookies: %v", err)
 		}
 	}
 	return nil
+}
+
+// musatCookieParams scopes one seeded cookie. The __Host- prefix requires a
+// host-only cookie with Path=/ and Secure: any Domain attribute makes Chrome
+// discard it, so those get the origin URL instead of a domain. Ordinary cookies
+// stay subdomain-wide.
+func musatCookieParams(name, value string) network.SetCookieParams {
+	secure, httpOnly := true, false
+	params := network.SetCookieParams{
+		Name:     name,
+		Value:    value,
+		Domain:   ".muse.ai",
+		Path:     "/",
+		Secure:   &secure,
+		HTTPOnly: &httpOnly,
+		SameSite: network.CookieSameSiteLax,
+	}
+	if strings.HasPrefix(name, "__Host-") {
+		params.Domain = ""
+		params.URL = musatSite
+	}
+	return params
 }
 
 // musatCookiePairs splits a Cookie header into name/value pairs, skipping

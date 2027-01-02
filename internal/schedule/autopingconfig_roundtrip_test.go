@@ -2,6 +2,7 @@
 package schedule
 
 import (
+	"reflect"
 	"testing"
 )
 
@@ -142,6 +143,93 @@ func TestMergeConfigRoundTrip(t *testing.T) {
 			t.Fatal("MergeConfig accepted a non-boolean connection value")
 		}
 	})
+}
+
+// A stored entry ParseConfig cannot read is data, not a licence to delete it:
+// the blob is hand-editable, so a write that mentions one half must carry the
+// other half through unchanged. A write that names the entry still wins.
+func TestMergeConfigPreservesUnparsedStoredEntries(t *testing.T) {
+	missingEnabled := map[string]any{
+		"anchor": "09:30", "timezone": "UTC", "windowHours": 5.0, "slotsPerDay": 3.0,
+	}
+	validInput := map[string]any{
+		"enabled": true, "anchor": "10:00", "timezone": "UTC",
+		"windowHours": 6.0, "slotsPerDay": 2.0,
+	}
+	validStored := map[string]any{
+		"enabled": true, "anchor": "10:00", "timezone": "UTC",
+		"windowHours": 6.0, "slotsPerDay": 2,
+	}
+
+	cases := []struct {
+		name            string
+		stored          map[string]any
+		payload         map[string]any
+		wantConnections map[string]any
+		wantSchedules   map[string]any
+	}{
+		{
+			name: "connections-only write keeps a schedule missing enabled",
+			stored: map[string]any{
+				"connections": map[string]any{"conn-1": true},
+				"schedules":   map[string]any{"conn-1": missingEnabled},
+			},
+			payload:         map[string]any{"connections": map[string]any{"conn-2": true}},
+			wantConnections: map[string]any{"conn-1": true, "conn-2": true},
+			wantSchedules:   map[string]any{"conn-1": missingEnabled},
+		},
+		{
+			name: "schedules-only write keeps an unreadable connection value",
+			stored: map[string]any{
+				"connections": map[string]any{"conn-1": "yes"},
+			},
+			payload:         map[string]any{"schedules": map[string]any{"conn-2": validInput}},
+			wantConnections: map[string]any{"conn-1": "yes"},
+			wantSchedules:   map[string]any{"conn-2": validStored},
+		},
+		{
+			name: "a connection write replaces the unreadable value",
+			stored: map[string]any{
+				"connections": map[string]any{"conn-1": "yes"},
+			},
+			payload:         map[string]any{"connections": map[string]any{"conn-1": false}},
+			wantConnections: map[string]any{"conn-1": false},
+			wantSchedules:   map[string]any{},
+		},
+		{
+			name: "saving a schedule replaces the unreadable entry",
+			stored: map[string]any{
+				"schedules": map[string]any{"conn-1": missingEnabled},
+			},
+			payload:         map[string]any{"schedules": map[string]any{"conn-1": validInput}},
+			wantConnections: map[string]any{},
+			wantSchedules:   map[string]any{"conn-1": validStored},
+		},
+		{
+			name: "disabling a schedule removes the unreadable entry",
+			stored: map[string]any{
+				"schedules": map[string]any{"conn-1": missingEnabled},
+			},
+			payload:         map[string]any{"schedules": map[string]any{"conn-1": map[string]any{"enabled": false}}},
+			wantConnections: map[string]any{},
+			wantSchedules:   map[string]any{},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			merged, err := MergeConfig(tc.stored, tc.payload)
+			if err != nil {
+				t.Fatalf("MergeConfig = %v", err)
+			}
+			if got := merged["connections"]; !reflect.DeepEqual(got, tc.wantConnections) {
+				t.Errorf("connections = %#v, want %#v", got, tc.wantConnections)
+			}
+			if got := merged["schedules"]; !reflect.DeepEqual(got, tc.wantSchedules) {
+				t.Errorf("schedules = %#v, want %#v", got, tc.wantSchedules)
+			}
+		})
+	}
 }
 
 // ParseConfig reads the stored value on the tick path, so it must accept

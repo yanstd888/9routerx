@@ -108,7 +108,7 @@
     <span class="material-symbols-outlined text-[18px] text-brand-500" aria-hidden="true">
       {current.icon}
     </span>
-    <span class="truncate">{current.label}</span>
+    <span class="truncate">{t(current.label)}</span>
     <span class="material-symbols-outlined text-[16px] text-text-muted" aria-hidden="true">expand_more</span>
   </button>
 
@@ -135,7 +135,7 @@
             <span class="material-symbols-outlined text-[18px] text-text-muted" aria-hidden="true">
               {s.icon}
             </span>
-            <span class="truncate">{s.label}</span>
+            <span class="truncate">{t(s.label)}</span>
           </span>
           {#if section === s.value}
             <span class="material-symbols-outlined text-[16px] text-brand-500" aria-hidden="true">check</span>

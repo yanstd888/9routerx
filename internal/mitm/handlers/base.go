@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/yanstd888/9routerx/internal/constants"
 )
 
 var proxyBase = "http://localhost:20128"
@@ -17,11 +19,19 @@ var proxyBase = "http://localhost:20128"
 // means a fresh transport, no idle-connection pool, and a new dial to the
 // local router for every request the MITM proxy forwards.
 //
-// The timeout is 60s rather than the original 5m: Stop() closes live
-// connections so blocked reads/handlers return, but a slow upstream would
-// otherwise hold one goroutine+socket for the full 5 minutes per request
-// during a shutdown window.
-var routerClient = &http.Client{Timeout: 60 * time.Second}
+// There is deliberately no Client.Timeout: it covers the whole body read,
+// including an SSE stream, so a long LLM response would be cut after the
+// timeout regardless of the caller's context. The request context bounds the
+// call; the transport bounds only how long a silent upstream may take to send
+// response headers.
+var routerClient = &http.Client{Transport: newRouterTransport()}
+
+func newRouterTransport() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = 60 * time.Second
+	transport.IdleConnTimeout = 90 * time.Second
+	return transport
+}
 
 // FetchRouter sends a request body to the 9router proxy endpoint and returns the response.
 func FetchRouter(ctx context.Context, body []byte, endpoint string, headers http.Header, apiKey string) (*http.Response, error) {
@@ -74,10 +84,16 @@ func PipeSSE(upstream *http.Response, w http.ResponseWriter) error {
 }
 
 // PipeJSON copies a non-streaming JSON response from upstream to the mitm client.
+// The body is capped at MaxUpstreamBodyBytes so a runaway upstream cannot flood
+// handler memory; oversized bodies are rejected before any header is written,
+// so callers can still emit a client error.
 func PipeJSON(upstream *http.Response, w http.ResponseWriter) error {
-	body, err := io.ReadAll(upstream.Body)
+	body, err := io.ReadAll(io.LimitReader(upstream.Body, constants.MaxUpstreamBodyBytes+1))
 	if err != nil {
 		return err
+	}
+	if len(body) > constants.MaxUpstreamBodyBytes {
+		return fmt.Errorf("upstream response body exceeds %d bytes", constants.MaxUpstreamBodyBytes)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(upstream.StatusCode)

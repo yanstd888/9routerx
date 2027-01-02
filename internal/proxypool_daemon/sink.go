@@ -3,6 +3,8 @@ package proxypool_daemon
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 
 	"github.com/yanstd888/9routerx/internal/db"
@@ -12,7 +14,7 @@ import (
 // couple to the whole repository for tests.
 type PoolRepo interface {
 	GetProxyPool(poolID string) (*db.ProxyPool, error)
-	InsertProxyPool(d db.ProxyPoolData, active ...bool) (map[string]any, error)
+	InsertProxyPoolWithID(id string, d db.ProxyPoolData, active ...bool) (map[string]any, error)
 	UpdateProxyPool(id string, updates map[string]any) error
 }
 
@@ -31,11 +33,13 @@ func (s RepoPoolSink) Add(_ context.Context, addr string) (bool, error) {
 		return false, fmt.Errorf("harvest sink: nil repo")
 	}
 	pool, err := s.Repo.GetProxyPool(s.PoolID)
-	if err != nil {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, err
 	}
 	if pool == nil {
-		_, err := s.Repo.InsertProxyPool(db.ProxyPoolData{
+		// The pool is created under s.PoolID, never a generated id: the
+		// sweeper and later harvests address it by that fixed id.
+		_, err := s.Repo.InsertProxyPoolWithID(s.PoolID, db.ProxyPoolData{
 			Name:     "Harvested Proxies",
 			ProxyURL: addr,
 			Type:     "http",

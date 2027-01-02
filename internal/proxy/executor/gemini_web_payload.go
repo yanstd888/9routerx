@@ -369,8 +369,8 @@ func geminiWebParseModelRegistry(payload any) ([]geminiWebModel, []int, []int, b
 	if !ok || len(rawModels) == 0 {
 		return nil, nil, nil, false
 	}
-	tierFlags := geminiWebIntList(arr[16])
-	capFlags := geminiWebIntList(arr[17])
+	tierFlags := geminiWebIntList(geminiWebPayloadAt(arr, 16))
+	capFlags := geminiWebIntList(geminiWebPayloadAt(arr, 17))
 	capacity, capacityField := geminiWebComputeCapacity(tierFlags, capFlags)
 	policy, policyKnown := geminiWebParseThinkingPolicy(geminiWebPayloadAt(arr, 24))
 

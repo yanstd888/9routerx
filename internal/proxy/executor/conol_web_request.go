@@ -26,8 +26,11 @@ func conolDo(ctx context.Context, client *http.Client, method, target, cookie, s
 	}
 	defer func() { _ = response.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
-	if err != nil || response.StatusCode < 200 || response.StatusCode >= 300 {
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return nil, fmt.Errorf("conol upstream HTTP %d", response.StatusCode)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("conol read body: %w", err)
 	}
 	return raw, nil
 }

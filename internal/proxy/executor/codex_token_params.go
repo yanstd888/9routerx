@@ -79,22 +79,35 @@ func stripCodexStoredItemReferences(envelope map[string]any, preserveLitePrefix 
 //	  body.include = ["reasoning.encrypted_content"];
 //	}
 //
-// We deliberately guard on envelope["include"] != nil so a client-supplied
-// include list (e.g. logprobs) is preserved rather than overwritten unconditionally.
+// A client-supplied include list (e.g. logprobs) is preserved rather than
+// overwritten: the required entry is appended to it when absent. A non-array
+// include value is left untouched.
 func injectCodexReasoningInclude(envelope map[string]any) bool {
-	if envelope["include"] != nil {
-		return false
-	}
 	rMap, ok := envelope["reasoning"].(map[string]any)
 	if !ok {
 		return false
 	}
 	eff, _ := rMap["effort"].(string)
-	if eff != "" && eff != "none" {
-		envelope["include"] = []any{"reasoning.encrypted_content"}
+	if eff == "" || eff == "none" {
+		return false
+	}
+	const required = "reasoning.encrypted_content"
+	raw, present := envelope["include"]
+	if !present || raw == nil {
+		envelope["include"] = []any{required}
 		return true
 	}
-	return false
+	list, ok := raw.([]any)
+	if !ok {
+		return false
+	}
+	for _, v := range list {
+		if s, isStr := v.(string); isStr && s == required {
+			return false
+		}
+	}
+	envelope["include"] = append(list, required)
+	return true
 }
 
 // stripCodexUnsupportedTokenParams removes the parameters the ChatGPT Codex

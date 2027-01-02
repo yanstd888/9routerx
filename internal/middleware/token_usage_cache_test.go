@@ -140,3 +140,57 @@ func TestQuotaCheck_RejectsAfterSpendInvalidation(t *testing.T) {
 		t.Fatal("over-budget check was served from a stale cached total")
 	}
 }
+
+type blockingUsageReader struct {
+	started chan struct{}
+	release chan struct{}
+	total   int
+	calls   int
+}
+
+func (b *blockingUsageReader) GetApiKeyTokenUsageByID(ctx context.Context, keyID string) (int, error) {
+	b.calls++
+	value := b.total
+	select {
+	case b.started <- struct{}{}:
+	default:
+	}
+	<-b.release
+	return value, nil
+}
+
+func (b *blockingUsageReader) QuotaResetID(ctx context.Context, keyID string) (int, error) {
+	return 1, nil
+}
+
+// TestTokenUsageCache_InflightReadDoesNotResurrect pins that a read which
+// started before an invalidation cannot store its stale total afterwards.
+func TestTokenUsageCache_InflightReadDoesNotResurrect(t *testing.T) {
+	resetTokenUsageCache()
+	reader := &blockingUsageReader{started: make(chan struct{}, 1), release: make(chan struct{}), total: 10}
+
+	done := make(chan int, 1)
+	go func() {
+		got, _ := tokenUsageCache.lookup(context.Background(), reader, "key-inflight")
+		done <- got
+	}()
+	<-reader.started
+
+	reader.total = 20 // a spend landed while the SUM was running
+	InvalidateTokenUsageCache()
+	close(reader.release)
+
+	if stale := <-done; stale != 10 {
+		t.Fatalf("in-flight read = %d, want the value it read (10)", stale)
+	}
+	got, err := tokenUsageCache.lookup(context.Background(), reader, "key-inflight")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != 20 {
+		t.Errorf("lookup after invalidation = %d, want 20 (stale in-flight total was cached)", got)
+	}
+	if reader.calls != 2 {
+		t.Errorf("usage reader called %d times, want 2", reader.calls)
+	}
+}

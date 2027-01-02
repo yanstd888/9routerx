@@ -343,12 +343,14 @@ func buildDailyChartBuckets(repo *db.Repo, now time.Time, count int, historyScan
 	// the boundary day and makes that day's row inclusion flip with the hour/zone.
 	rangeStart := now.AddDate(0, 0, -(count - 1))
 	rangeStart = time.Date(rangeStart.UTC().Year(), rangeStart.UTC().Month(), rangeStart.UTC().Day(), 0, 0, 0, 0, time.UTC)
-	rows, err := historyScan(repo, rangeStart.Format(time.RFC3339Nano))
-	if err != nil {
-		return &chartBuild{buckets: buckets, rollupTotals: rollupTokens > 0}
-	}
+	// Allocate before the scan so the error path still returns slices sized to
+	// the buckets: the cache folds deltas into them by index.
 	histTokens := make([]int64, len(buckets))
 	histCost := make([]float64, len(buckets))
+	rows, err := historyScan(repo, rangeStart.Format(time.RFC3339Nano))
+	if err != nil {
+		return &chartBuild{buckets: buckets, histTokens: histTokens, histCost: histCost, rollupTotals: rollupTokens > 0}
+	}
 	for _, row := range rows {
 		ts, err := time.Parse(time.RFC3339Nano, row.Timestamp)
 		if err != nil {

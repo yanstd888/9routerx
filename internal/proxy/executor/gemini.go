@@ -30,7 +30,7 @@ func geminiStream(w http.ResponseWriter, upstream io.Reader, ctx context.Context
 	// ScanStream delivers each event's payload with the data: prefix already
 	// stripped (an empty keep-alive never reaches the callback), but a raw
 	// reader still hands over whole lines, so both shapes are accepted.
-	return proxy.ScanStream(upstream, func(chunk []byte) {
+	err := proxy.ScanStream(upstream, func(chunk []byte) {
 		cs := strings.TrimSpace(string(chunk))
 		if cs == "" || cs == "[DONE]" || cs == "data: [DONE]" {
 			return
@@ -58,6 +58,15 @@ func geminiStream(w http.ResponseWriter, upstream io.Reader, ctx context.Context
 			flusher.Flush()
 		}
 	})
+	// Gemini-native SSE has no [DONE], but the OpenAI client reads until one,
+	// so a cleanly finished stream still owes the client its terminal.
+	if err == nil {
+		_, _ = hw.Write([]byte("data: [DONE]\n\n"))
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+	return err
 }
 
 func geminiNonStream(ctx context.Context, w http.ResponseWriter, upstream io.Reader) error {

@@ -198,6 +198,49 @@ func TestForwardCursor_AgentLaneToolCall(t *testing.T) {
 	}
 }
 
+// TestCursorStreamState_ToolCallIndices: each streamed tool call in a turn
+// gets its own delta index rather than repeating 0.
+func TestCursorStreamState_ToolCallIndices(t *testing.T) {
+	rec := httptest.NewRecorder()
+	state := &cursorStreamState{
+		emitter:    &cursorSSEEmitter{w: rec, req: &Request{}},
+		responseID: "chatcmpl-cursor-test",
+		model:      "grok-4.6",
+	}
+	state.onEvent(cursorAgentEvent{ToolCall: &cursorToolCallEvent{ID: "call_1", Name: "get_weather", Args: `{"city":"SF"}`}})
+	state.onEvent(cursorAgentEvent{ToolCall: &cursorToolCallEvent{ID: "call_2", Name: "get_time", Args: `{"tz":"UTC"}`}})
+
+	var indices []int
+	for _, line := range strings.Split(rec.Body.String(), "\n") {
+		payload, ok := strings.CutPrefix(line, "data: ")
+		if !ok || payload == "[DONE]" {
+			continue
+		}
+		var chunk map[string]any
+		if err := jsonv2.Unmarshal([]byte(payload), &chunk); err != nil {
+			t.Fatalf("chunk is not JSON: %v\n%s", err, payload)
+		}
+		choices, _ := chunk["choices"].([]any)
+		if len(choices) == 0 {
+			continue
+		}
+		choice, _ := choices[0].(map[string]any)
+		delta, _ := choice["delta"].(map[string]any)
+		calls, _ := delta["tool_calls"].([]any)
+		for _, c := range calls {
+			call, _ := c.(map[string]any)
+			idx, ok := call["index"].(float64)
+			if !ok {
+				t.Fatalf("tool call delta has no numeric index: %v", call)
+			}
+			indices = append(indices, int(idx))
+		}
+	}
+	if len(indices) != 2 || indices[0] != 0 || indices[1] != 1 {
+		t.Fatalf("tool call indices = %v, want [0 1]\n%s", indices, rec.Body.String())
+	}
+}
+
 // TestForwardCursor_AgentLaneTrailerAuth: a Connect trailer carrying an
 // auth error surfaces as 401 so the account rotates instead of an empty
 // turn being retried forever.

@@ -18,6 +18,23 @@ import (
 
 const oneminaiDefaultBaseURL = "https://api.1min.ai/api/chat-with-ai"
 
+// oneminaiMaxBody caps a successful 1min.ai body.
+const oneminaiMaxBody = 10 << 20
+
+// oneminaiReadBody reads a 1min.ai body up to oneminaiMaxBody bytes. Reading
+// the cap plus one byte turns an oversized body into an explicit failure
+// instead of the silent truncation io.LimitReader alone would return as EOF.
+func oneminaiReadBody(body io.Reader, what string) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(body, oneminaiMaxBody+1))
+	if err != nil {
+		return nil, proxy.UpstreamFailure(http.StatusBadGateway, "read 1min.ai "+what)
+	}
+	if len(raw) > oneminaiMaxBody {
+		return nil, proxy.UpstreamFailure(http.StatusBadGateway, "1min.ai "+what+" exceeds 10MB")
+	}
+	return raw, nil
+}
+
 func ForwardOneminai(w http.ResponseWriter, req *Request) error {
 	if req.Config == nil {
 		return proxy.UpstreamFailure(http.StatusBadGateway, "1min.ai provider config missing")
@@ -95,15 +112,19 @@ func ForwardOneminai(w http.ResponseWriter, req *Request) error {
 	id := fmt.Sprintf("chatcmpl-oneminai-%x", time.Now().UnixNano())
 	created := time.Now().Unix()
 	if req.IsStream {
-		raw, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+		raw, err := oneminaiReadBody(resp.Body, "stream")
 		if err != nil {
-			return proxy.UpstreamFailure(http.StatusBadGateway, "read 1min.ai stream")
+			return err
 		}
-		return execSSEStream(w, strings.NewReader(oneminaiFrames(raw, id, model, created)), req)
+		frames, err := oneminaiFrames(raw, id, model, created)
+		if err != nil {
+			return err
+		}
+		return execSSEStream(w, strings.NewReader(frames), req)
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+	raw, err := oneminaiReadBody(resp.Body, "response")
 	if err != nil {
-		return proxy.UpstreamFailure(http.StatusBadGateway, "read 1min.ai response")
+		return err
 	}
 	completion, err := oneminaiCompletion(raw, id, model, created)
 	if err != nil {

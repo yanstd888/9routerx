@@ -225,7 +225,11 @@ func (h *OAuthHandler) HandleOAuthGrokCliBulkImport(w http.ResponseWriter, r *ht
 			}
 		}
 
-		connID := "grok-cli-oauth-" + randomString(12)
+		connSuffix := randomStringOr500(w, 12)
+		if connSuffix == "" {
+			return
+		}
+		connID := "grok-cli-oauth-" + connSuffix
 		psd := map[string]any{
 			"authMethod": "device_code",
 		}

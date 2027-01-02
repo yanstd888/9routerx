@@ -211,9 +211,11 @@ func ZedLLMToken(ctx context.Context, client *http.Client, creds ZedCredentials)
 	if err != nil {
 		return "", err
 	}
-	zedTokens.mu.Lock()
-	zedTokens.tokens[key] = zedCachedToken{token: token, expiresAt: expiresAt}
-	zedTokens.mu.Unlock()
+	if expiresAt.After(time.Now()) {
+		zedTokens.mu.Lock()
+		zedTokens.tokens[key] = zedCachedToken{token: token, expiresAt: expiresAt}
+		zedTokens.mu.Unlock()
+	}
 	return token, nil
 }
 
@@ -273,13 +275,10 @@ func zedTokenExpiry(token string, now time.Time) time.Time {
 	if err := json.Unmarshal(payload, &claims); err != nil || claims.Exp == 0 {
 		return now.Add(zedLLMTokenTTL)
 	}
-	expiry := time.Unix(claims.Exp, 0)
-	// A token that is already expired (or about to be) is not cached: the
-	// next caller mints a fresh one.
-	if !expiry.After(now.Add(zedLLMTokenSkew)) {
-		return now.Add(zedLLMTokenSkew)
-	}
-	return expiry
+	// The token's own exp, retired early by the skew. An already-expired token
+	// yields a past time, so the cache check rejects it and the next caller
+	// mints a fresh one.
+	return time.Unix(claims.Exp, 0).Add(-zedLLMTokenSkew)
 }
 
 // ZedFetchModels returns the models the account may use.

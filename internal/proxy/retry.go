@@ -40,6 +40,20 @@ func WithSeatBudget(ctx context.Context, ms int) context.Context {
 	return context.WithValue(ctx, seatBudgetCtxKey{}, ms)
 }
 
+type noTransientRetryCtxKey struct{}
+
+// WithoutTransientRetry marks ctx so DoRequest performs exactly one attempt.
+// Use it for a non-idempotent dispatch whose repetition would duplicate work
+// (e.g. a generation that must not run twice).
+func WithoutTransientRetry(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noTransientRetryCtxKey{}, true)
+}
+
+func transientRetryDisabled(ctx context.Context) bool {
+	disabled, _ := ctx.Value(noTransientRetryCtxKey{}).(bool)
+	return disabled
+}
+
 func resolveSeatBudget(ctx context.Context) int {
 	if ctx != nil {
 		if val, ok := ctx.Value(seatBudgetCtxKey{}).(int); ok && val > 0 {
@@ -62,6 +76,9 @@ func retryTransientUpstream(
 	ctx context.Context,
 	send func(context.Context) (*http.Response, error),
 ) (*http.Response, error) {
+	if transientRetryDisabled(ctx) {
+		return send(ctx)
+	}
 	seatBudgetMs := resolveSeatBudget(ctx)
 	startTime := time.Now()
 

@@ -166,12 +166,31 @@ func refreshGoogleAiPlan(ctx context.Context, p *Params) (*TokenResult, error) {
 	}
 }
 
+// GoogleAiPlanClientIDEnv and GoogleAiPlanClientSecretEnv are the env
+// overrides the sign-in handler reads per call (handlers/oauth
+// googleAiPlanClient). The refresh path must resolve the same credentials,
+// or a deployment configured only by environment signs in but cannot renew.
+const (
+	GoogleAiPlanClientIDEnv     = "GOOGLE_AI_PLAN_OAUTH_CLIENT_ID"
+	GoogleAiPlanClientSecretEnv = "GOOGLE_AI_PLAN_OAUTH_CLIENT_SECRET" // #nosec G101 -- env var name, not a credential
+)
+
 // googleAiPlanClientConfig carries the public client credentials. The secret
 // rides an env var the way the other Google clients do (see
-// providers.KnownOAuthConfigs); the fork never commits one in source.
+// providers.KnownOAuthConfigs); the fork never commits one in source. The map
+// is read at package init, so the env is checked per call like the sign-in
+// handler does, with the map entry as fallback.
 func googleAiPlanClientConfig() (clientID, clientSecret string) {
 	cfg := providers.KnownOAuthConfigs["google-ai-plan"]
-	return cfg.ClientID, cfg.ClientSecret
+	clientID = strings.TrimSpace(os.Getenv(GoogleAiPlanClientIDEnv))
+	if clientID == "" {
+		clientID = cfg.ClientID
+	}
+	clientSecret = strings.TrimSpace(os.Getenv(GoogleAiPlanClientSecretEnv))
+	if clientSecret == "" {
+		clientSecret = cfg.ClientSecret
+	}
+	return clientID, clientSecret
 }
 
 // googleAiPlanPostToken POSTs one form-encoded token request carrying the DPoP

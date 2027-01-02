@@ -347,7 +347,13 @@ func (h *MediaHandler) tryElevenLabsSTTConn(w http.ResponseWriter, r *http.Reque
 		return fmt.Errorf("elevenlabs stt failed with status %d: %s", resp.StatusCode, snippet)
 	}
 
-	writeElevenLabsSTTResponse(w, form.get("response_format"), respBody)
+	// A render that cannot be served must not fall through to the success
+	// accounting below: nothing was written for the caller, so recording a
+	// success, unlocking the connection and pushing usage would bill a
+	// response the client never got.
+	if err := writeElevenLabsSTTResponse(w, form.get("response_format"), respBody); err != nil {
+		return err
+	}
 
 	if h.Repo != nil {
 		_ = h.Repo.RecordConnectionSuccess(conn)
@@ -365,15 +371,17 @@ func (h *MediaHandler) tryElevenLabsSTTConn(w http.ResponseWriter, r *http.Reque
 	return nil
 }
 
-// writeElevenLabsSTTResponse serves the requested render. Subtitle/caption
-// formats are the vendor's own strings and go out verbatim; verbose_json gets
-// real segments only when the seg_json render was actually returned, so
-// transports diffed by clients never show invented timings.
-func writeElevenLabsSTTResponse(w http.ResponseWriter, responseFormat string, respBody []byte) {
+// writeElevenLabsSTTResponse serves the requested render and reports whether
+// it could: an unparseable upstream body returns an error before anything is
+// written, so the caller can fail over instead of billing a response it never
+// served. Subtitle/caption formats are the vendor's own strings and go out
+// verbatim; verbose_json gets real segments only when the seg_json render was
+// actually returned, so transports diffed by clients never show invented
+// timings.
+func writeElevenLabsSTTResponse(w http.ResponseWriter, responseFormat string, respBody []byte) error {
 	var upstream map[string]any
 	if err := json.Unmarshal(respBody, &upstream); err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadGateway, "invalid elevenlabs stt response")
-		return
+		return fmt.Errorf("invalid elevenlabs stt response")
 	}
 	text, _ := upstream["text"].(string)
 
@@ -390,7 +398,7 @@ func writeElevenLabsSTTResponse(w http.ResponseWriter, responseFormat string, re
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(body))
-		return
+		return nil
 	}
 
 	switch strings.ToLower(strings.TrimSpace(responseFormat)) {
@@ -398,7 +406,7 @@ func writeElevenLabsSTTResponse(w http.ResponseWriter, responseFormat string, re
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(text))
-		return
+		return nil
 	case "verbose_json":
 		envelope := map[string]any{
 			"text":     text,
@@ -417,10 +425,11 @@ func writeElevenLabsSTTResponse(w http.ResponseWriter, responseFormat string, re
 			envelope["segments"] = segments
 		}
 		handlerutil.WriteJSON(w, http.StatusOK, envelope)
-		return
+		return nil
 	}
 
 	handlerutil.WriteJSON(w, http.StatusOK, map[string]any{"text": text})
+	return nil
 }
 
 // extractElevenLabsAdditionalFormat returns `additional_formats[].content` for

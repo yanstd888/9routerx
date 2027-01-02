@@ -618,8 +618,13 @@ func workbuddyFitTools(body map[string]any) bool {
 			} else if _, isObj := params.(map[string]any); !isObj {
 				fn["parameters"] = map[string]any{"type": "object", "properties": map[string]any{}}
 				changed = true
-			} else if workbuddyFitSchema(params, 0) || workbuddyFitShape(params, 0) {
-				changed = true
+			} else {
+				if workbuddyFitSchema(params, 0) {
+					changed = true
+				}
+				if workbuddyFitShape(params, 0) {
+					changed = true
+				}
 			}
 		}
 	}

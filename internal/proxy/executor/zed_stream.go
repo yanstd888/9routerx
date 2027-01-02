@@ -32,7 +32,11 @@ import (
 // server that switches to real SSE keeps working. A line that is neither is
 // dropped rather than forwarded: the translators parse the payload as JSON,
 // and a malformed line would abort the whole turn.
-func zedJSONLToSSE(r io.Reader) io.Reader {
+//
+// The result must be closed by the caller: the frames are produced by a
+// goroutine writing into an io.Pipe, and only closing the reader unblocks a
+// write when the consumer stops reading early (e.g. the client disconnects).
+func zedJSONLToSSE(r io.Reader) io.ReadCloser {
 	pr, pw := io.Pipe()
 	go func() {
 		scanner := bufio.NewScanner(cappedStream(r))
@@ -175,12 +179,14 @@ func zedLooksLikeJSONL(body []byte) bool {
 
 // readAllFramed re-frames a complete JSON Lines body as SSE.
 func readAllFramed(body []byte) []byte {
-	framed, err := io.ReadAll(zedJSONLToSSE(bytes.NewReader(body)))
+	framed := zedJSONLToSSE(bytes.NewReader(body))
+	defer func() { _ = framed.Close() }()
+	data, err := io.ReadAll(framed)
 	if err != nil {
 		// The adapter only fails when the source reader fails, and a byte
 		// slice reader does not. Returning the original body keeps the caller
 		// on its own error path instead of losing the payload.
 		return body
 	}
-	return framed
+	return data
 }

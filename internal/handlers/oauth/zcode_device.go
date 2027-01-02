@@ -15,6 +15,17 @@ import (
 	"time"
 )
 
+// pollHTTPStatusError marks a non-2xx device-poll response. devicePoll must
+// surface it as an error even when the body mentions "pending".
+type pollHTTPStatusError struct {
+	status int
+	body   string
+}
+
+func (e *pollHTTPStatusError) Error() string {
+	return fmt.Sprintf("poll response HTTP %d: %s", e.status, e.body)
+}
+
 // zcodeUUID returns a random RFC 4122 v4 UUID — the shape every identity
 // field on this lane (deviceId, sessionSeed) must have.
 func zcodeUUID() string {
@@ -152,6 +163,11 @@ func zcodePollContext(ctx context.Context, provider, flowID string, session map[
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		// A gateway error page can still carry a JSON data payload; never let
+		// it be read as a poll verdict (pending/ready).
+		return t, &pollHTTPStatusError{status: resp.StatusCode, body: firstN(string(raw), 200)}
+	}
 
 	var out struct {
 		Data *struct {

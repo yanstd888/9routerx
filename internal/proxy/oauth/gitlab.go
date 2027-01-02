@@ -7,7 +7,9 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/yanstd888/9routerx/internal/handlerutil"
 	"github.com/yanstd888/9routerx/internal/providers"
+	"github.com/yanstd888/9routerx/internal/proxy"
 )
 
 func init() { Register("gitlab", refreshGitlab) }
@@ -20,6 +22,19 @@ func refreshGitlab(ctx context.Context, p *Params) (*TokenResult, error) {
 	parsed, err := url.Parse(base)
 	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Scheme != "https" {
 		return nil, fmt.Errorf("gitlab: invalid OAuth instance URL")
+	}
+	// baseUrl is connection-supplied and the token request carries the client
+	// secret, so it passes the same gate as the GitLab login and PAT paths:
+	// metadata endpoints unconditionally, private/loopback targets only under
+	// the operator's opt-in. The guarded transport re-checks the resolved
+	// address at dial time.
+	if handlerutil.IsCloudMetadataURL(ctx, base) {
+		return nil, fmt.Errorf("gitlab: OAuth instance URL is not allowed")
+	}
+	if !proxy.IsPrivateNetworkingAllowed() {
+		if err := handlerutil.AssertPublicURLContext(ctx, base); err != nil {
+			return nil, fmt.Errorf("gitlab: OAuth instance URL is not allowed")
+		}
 	}
 	clientID := p.ProviderSpecificData["clientId"]
 	clientSecret := p.ProviderSpecificData["clientSecret"]

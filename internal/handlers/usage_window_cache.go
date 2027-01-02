@@ -351,6 +351,15 @@ func subtractFrom(t *rawTotals, row db.UsageHistoryRow, promptTok, complTok, cac
 	t.completionTokens -= complTok
 	t.cachedTokens -= cachedTok
 	t.cost -= row.Cost
+	// A bucket on the wire with a negative count reads as corruption. The
+	// row-id bound in subtractOutOfWindow is what keeps a row that was never
+	// folded from being subtracted; this clamp is the last line.
+	t.requests = max(t.requests, 0)
+	t.errors = max(t.errors, 0)
+	t.promptTokens = max(t.promptTokens, 0)
+	t.completionTokens = max(t.completionTokens, 0)
+	t.cachedTokens = max(t.cachedTokens, 0)
+	t.cost = max(t.cost, 0)
 }
 
 // subtractOutOfWindow removes the contribution of the rows that aged out of a
@@ -362,17 +371,24 @@ func subtractFrom(t *rawTotals, row db.UsageHistoryRow, promptTok, complTok, cac
 // db.LedgerPruneEpoch and the cache rebuilds instead of subtracting rows that
 // are gone. Until then reading them back and subtracting is exact: the same
 // per-row values go down as went up.
-func (a *rawAggregate) subtractOutOfWindow(repo *db.Repo, oldCutoff, newCutoff string) error {
+func (a *rawAggregate) subtractOutOfWindow(repo *db.Repo, oldCutoff, newCutoff string, foldedThroughID int64) error {
 	if newCutoff <= oldCutoff {
 		return nil
 	}
-	rows, err := repo.GetUsageHistoryBetween(oldCutoff, newCutoff)
+	rows, err := repo.GetUsageHistoryAgedOut(oldCutoff, newCutoff)
 	if err != nil {
 		return err
 	}
 	// GetUsageHistoryBetween returns oldest-first; the subtraction is defined
 	// newest-first.
 	for i := len(rows) - 1; i >= 0; i-- {
+		// Only rows this aggregate folded may be subtracted. A row written in
+		// the same second as the watermark can fall inside the aged-out range
+		// without ever having been counted; subtracting it would delete a live
+		// bucket.
+		if rows[i].ID > foldedThroughID {
+			continue
+		}
 		a.unfoldRow(rows[i])
 	}
 	return nil
@@ -385,6 +401,11 @@ type rawWindowEntry struct {
 	// before the fold, so a row written during the fold is newer than it and is
 	// re-read next time rather than skipped.
 	watermark string
+	// lastID is the largest usageHistory row id folded into agg. The watermark
+	// is second-precision, so it cannot tell a row already folded from another
+	// row written in the same second; the id can, and it is also the bound the
+	// aged-out subtraction trusts.
+	lastID int64
 	// cutoff is the window's lower bound at the time of the last fold. A sliding
 	// window's bound moves forward between polls, and the rows it left behind
 	// are subtracted from the aggregate rather than folded again.
@@ -476,20 +497,30 @@ func (c *rawWindowCache) getRawWindow(repo *db.Repo, window usagePeriod) (*rawAg
 		return c.rebuild(repo, key, cutoff, rdCutoff, now)
 	}
 
+	// The change token is read before the watermark, and both before the rows,
+	// for the same reason the watermark is read first: a row written after a
+	// read sits above it, so the next poll re-reads it instead of skipping it.
+	// A row with an id at or below the token was already in the table when the
+	// watermark was read after it, so its timestamp is covered by that
+	// watermark.
+	token, err := repo.GetUsageHistoryChangeToken()
+	if err != nil {
+		return nil, 0, err
+	}
 	watermark, err := repo.GetUsageHistoryWatermark()
 	if err != nil {
 		return nil, 0, err
 	}
 
 	switch {
-	case watermark == entry.watermark && cutoff == entry.cutoff:
+	case watermark == entry.watermark && cutoff == entry.cutoff && token == entry.lastID:
 		// Nothing was written and nothing aged out.
 		entry.fetchedAt = now
 		if err := entry.advanceErrorCount(repo, rdCutoff); err != nil {
 			return nil, 0, err
 		}
 		return snapshotOf(entry.agg), entry.rdErrors, nil
-	case watermark < entry.watermark:
+	case watermark < entry.watermark || token < entry.lastID:
 		// The newest row moved backwards, which no append-only writer produces.
 		// The database was swapped, restored or truncated, so the cached totals
 		// may describe rows that no longer exist.
@@ -500,23 +531,25 @@ func (c *rawWindowCache) getRawWindow(repo *db.Repo, window usagePeriod) (*rawAg
 	}
 
 	if cutoff != entry.cutoff {
-		if err := entry.agg.subtractOutOfWindow(repo, entry.cutoff, cutoff); err != nil {
+		if err := entry.agg.subtractOutOfWindow(repo, entry.cutoff, cutoff, entry.lastID); err != nil {
 			return nil, 0, err
 		}
 		entry.cutoff = cutoff
 	}
 
-	from := entry.watermark
-	if from < cutoff {
-		from = cutoff
-	}
-	rows, err := repo.GetUsageHistoryBetween(from, watermark)
+	// The id range, not the timestamp range, is the delta's bound: a second row
+	// written in the newest row's second shares the watermark, and an exclusive
+	// timestamp bound would drop it while a later subtraction still removed it.
+	rows, err := repo.GetUsageHistoryDelta(entry.lastID, token, cutoff, watermark)
 	if err != nil {
 		return nil, 0, err
 	}
-	// GetUsageHistoryBetween returns oldest-first, which is the fold order.
+	// GetUsageHistoryDelta returns oldest-first, which is the fold order.
 	for _, row := range rows {
 		entry.agg.foldRow(row)
+		if row.ID > entry.lastID {
+			entry.lastID = row.ID
+		}
 	}
 	entry.watermark = watermark
 	entry.fetchedAt = now
@@ -611,22 +644,33 @@ func (c *rawWindowCache) rebuildAgg(repo *db.Repo, key, cutoff, rdCutoff string,
 	// watermark: a prune after this read leaves the entry on the old epoch, so
 	// the next poll rebuilds instead of folding a delta over deleted rows.
 	pruneEpoch := db.LedgerPruneEpoch()
+	// The token is read before the watermark, and both before the rows: a row
+	// written after either read is above it, so the next poll re-reads it
+	// rather than skipping it.
+	token, err := repo.GetUsageHistoryChangeToken()
+	if err != nil {
+		return nil, err
+	}
 	watermark, err := repo.GetUsageHistoryWatermark()
 	if err != nil {
 		return nil, err
 	}
-	rows, err := repo.GetUsageHistorySince(cutoff)
+	rows, err := repo.GetUsageHistoryDelta(0, token, cutoff, watermark)
 	if err != nil {
 		return nil, err
 	}
 
 	agg := newRawAggregate()
-	// GetUsageHistorySince returns newest-first; the fold is defined oldest-first.
-	for i := len(rows) - 1; i >= 0; i-- {
-		agg.foldRow(rows[i])
+	// GetUsageHistoryDelta returns oldest-first, which is the fold order.
+	lastID := int64(0)
+	for _, row := range rows {
+		agg.foldRow(row)
+		if row.ID > lastID {
+			lastID = row.ID
+		}
 	}
 
-	entry := &rawWindowEntry{agg: agg, watermark: watermark, cutoff: cutoff, fetchedAt: now, rdCutoff: rdCutoff, pruneEpoch: pruneEpoch}
+	entry := &rawWindowEntry{agg: agg, watermark: watermark, lastID: lastID, cutoff: cutoff, fetchedAt: now, rdCutoff: rdCutoff, pruneEpoch: pruneEpoch}
 	if watermark != "" && watermark <= cutoff {
 		// Nothing in this window has been written yet. An empty watermark would
 		// let the first delta re-read from the window start, which is correct but

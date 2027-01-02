@@ -93,7 +93,7 @@ func clovaUsage(data map[string]any) map[string]any {
 
 func clovaConvert(raw []byte, id, model string, created int64) clovaResult {
 	result := clovaResult{}
-	toolStarted := false
+	callIndex, callKey := -1, ""
 	for _, frame := range clovaParseFrames(raw) {
 		data := frame.data
 		if envelope, ok := data["result"].(map[string]any); ok {
@@ -118,9 +118,15 @@ func clovaConvert(raw []byte, id, model string, created int64) clovaResult {
 					fn, _ := call["function"].(map[string]any)
 					name, _ := fn["name"].(string)
 					callID, _ := call["id"].(string)
-					if !toolStarted && (name != "" || callID != "") {
+					key := callID
+					if key == "" && callIndex < 0 {
+						key = name
+					}
+					if key != "" && key != callKey {
+						callKey = key
+						callIndex = len(result.toolCalls)
 						delta := map[string]any{"tool_calls": []any{map[string]any{
-							"index": 0, "id": callID, "type": "function",
+							"index": callIndex, "id": callID, "type": "function",
 							"function": map[string]any{"name": name, "arguments": ""},
 						}}}
 						if result.chunks == 0 {
@@ -128,25 +134,26 @@ func clovaConvert(raw []byte, id, model string, created int64) clovaResult {
 						}
 						result.frames.WriteString(clovaChunk(id, model, created, delta, "", nil))
 						result.chunks++
-						toolStarted = true
 						result.toolCalls = append(result.toolCalls, map[string]any{
 							"id": callID, "type": "function",
 							"function": map[string]any{"name": name, "arguments": ""},
 						})
-					} else if fragment, ok := fn["partialJson"].(string); ok && fragment != "" {
-						if len(result.toolCalls) > 0 {
-							last, _ := result.toolCalls[len(result.toolCalls)-1].(map[string]any)
-							if fnMap, ok := last["function"].(map[string]any); ok {
-								arguments, _ := fnMap["arguments"].(string)
-								fnMap["arguments"] = arguments + fragment
-							}
-						}
-						delta := map[string]any{"tool_calls": []any{map[string]any{
-							"index": 0, "function": map[string]any{"arguments": fragment},
-						}}}
-						result.frames.WriteString(clovaChunk(id, model, created, delta, "", nil))
-						result.chunks++
 					}
+					fragment, ok := fn["partialJson"].(string)
+					if !ok || fragment == "" || callIndex < 0 {
+						continue
+					}
+					if entry, ok := result.toolCalls[callIndex].(map[string]any); ok {
+						if fnMap, ok := entry["function"].(map[string]any); ok {
+							arguments, _ := fnMap["arguments"].(string)
+							fnMap["arguments"] = arguments + fragment
+						}
+					}
+					delta := map[string]any{"tool_calls": []any{map[string]any{
+						"index": callIndex, "function": map[string]any{"arguments": fragment},
+					}}}
+					result.frames.WriteString(clovaChunk(id, model, created, delta, "", nil))
+					result.chunks++
 				}
 			}
 			continue
@@ -164,7 +171,7 @@ func clovaConvert(raw []byte, id, model string, created int64) clovaResult {
 				result.finish = "tool_calls"
 			}
 		}
-		if toolStarted {
+		if len(result.toolCalls) > 0 {
 			result.finish = "tool_calls"
 		}
 		if result.chunks == 0 {

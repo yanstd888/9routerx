@@ -10,7 +10,7 @@
 
 - Araç çıktısı token tüketimini **%20–40** azaltır.
 - Kademeli yedeklemeyi (failover) otomatikleştirir (**Abonelik → Ucuz → Ücretsiz**).
-- Node.js çalışma zamanı yükü olmadan **<!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> yapay zekâ sağlayıcısına** ve **<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> ücretsiz modele** yönlendirir.
+- Node.js çalışma zamanı yükü olmadan **<!-- GEN:PROVIDERCOUNT total -->417<!-- /GEN --> yapay zekâ sağlayıcısına** ve **<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> ücretsiz modele** yönlendirir.
 
 ## Hızlı Başlangıç
 
@@ -91,7 +91,7 @@ Panelde bir combo oluşturun (**Combos → Create**), modelleri seçin ve istemc
 
 ## Ücretsiz Yapay Zekâ Sağlayıcıları ve Anahtarsız Modeller Kataloğu
 
-9RouterX, **<!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> yapay zekâ sağlayıcısını** ve **<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> ücretsiz modeli** destekler (bunların <!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> tanesi anahtarsızdır). Ücretsiz modeller ücretli bir API anahtarı olmadan kullanılabilir — ağ geçidini maliyetsiz denemek için yararlıdır.
+9RouterX, **<!-- GEN:PROVIDERCOUNT total -->417<!-- /GEN --> yapay zekâ sağlayıcısını** ve **<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> ücretsiz modeli** destekler (bunların <!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> tanesi anahtarsızdır). Ücretsiz modeller ücretli bir API anahtarı olmadan kullanılabilir — ağ geçidini maliyetsiz denemek için yararlıdır.
 
 Kataloğun tamamını görmek için panelde **Free Providers** bölümünü açın veya İngilizce README'deki [Free AI Providers and Keyless Models Catalog](../../../README.md#free-ai-providers-and-keyless-models-catalog) bölümüne bakın.
 

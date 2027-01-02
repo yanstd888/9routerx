@@ -29,6 +29,13 @@ func SettingsKey(provider string) string { return provider + "AutoPing" }
 type Config struct {
 	Connections map[string]bool
 	Schedules   map[string]*Schedule
+
+	// Entries the stored blob carried in a shape ParseConfig could not read.
+	// They are carried through a merge untouched: the blob is hand-editable,
+	// so a write that mentions one half must not delete an entry in the other
+	// half just because it is malformed.
+	rawConnections map[string]any
+	rawSchedules   map[string]any
 }
 
 // ErrBadShape reports a payload whose fields are not the ones this key holds.
@@ -56,20 +63,37 @@ func ParseConfig(value any) Config {
 	for id, raw := range conns {
 		if on, ok := raw.(bool); ok && id != "" {
 			out.Connections[id] = on
+			continue
+		}
+		if id != "" {
+			keepRaw(&out.rawConnections, id, raw)
 		}
 	}
 	if schedules, ok := obj["schedules"].(map[string]any); ok {
 		for id, raw := range schedules {
-			entry, ok := raw.(map[string]any)
-			if !ok || id == "" {
+			var parsed *Schedule
+			if entry, ok := raw.(map[string]any); ok && id != "" {
+				parsed = Normalize(scheduleInput(entry))
+			}
+			if parsed != nil {
+				out.Schedules[id] = parsed
 				continue
 			}
-			if parsed := Normalize(scheduleInput(entry)); parsed != nil {
-				out.Schedules[id] = parsed
+			if id != "" {
+				keepRaw(&out.rawSchedules, id, raw)
 			}
 		}
 	}
 	return out
+}
+
+// keepRaw records an entry ParseConfig could not read, so a merge writes it
+// back instead of deleting hand-edited data the payload did not mention.
+func keepRaw(half *map[string]any, id string, value any) {
+	if *half == nil {
+		*half = map[string]any{}
+	}
+	(*half)[id] = value
 }
 
 // hasKey reports whether a key is present, so an explicit null is told apart
@@ -157,6 +181,7 @@ func MergeConfig(stored, payload any) (map[string]any, error) {
 				// A disabled entry removes the schedule: keeping the old
 				// numbers would resurrect one the operator stopped.
 				delete(merged.Schedules, id)
+				delete(merged.rawSchedules, id)
 				continue
 			}
 			parsed := Normalize(scheduleInput(entry))
@@ -164,6 +189,7 @@ func MergeConfig(stored, payload any) (map[string]any, error) {
 				return nil, fmt.Errorf("schedules[%q] is not a usable schedule", id)
 			}
 			merged.Schedules[id] = parsed
+			delete(merged.rawSchedules, id)
 		}
 	}
 
@@ -183,6 +209,7 @@ func applyConnections(merged *Config, conns map[string]any) error {
 		}
 		if id != "" {
 			merged.Connections[id] = on
+			delete(merged.rawConnections, id)
 		}
 	}
 	return nil
@@ -203,13 +230,20 @@ func straySwitches(obj map[string]any) map[string]any {
 	return out
 }
 
-// toMap renders the canonical stored shape.
+// toMap renders the canonical stored shape. Entries ParseConfig could not read
+// are written back verbatim; a parsed entry wins over a raw one with the same id.
 func (c Config) toMap() map[string]any {
-	connections := make(map[string]any, len(c.Connections))
+	connections := make(map[string]any, len(c.Connections)+len(c.rawConnections))
+	for id, raw := range c.rawConnections {
+		connections[id] = raw
+	}
 	for id, on := range c.Connections {
 		connections[id] = on
 	}
-	schedules := make(map[string]any, len(c.Schedules))
+	schedules := make(map[string]any, len(c.Schedules)+len(c.rawSchedules))
+	for id, raw := range c.rawSchedules {
+		schedules[id] = raw
+	}
 	for id, s := range c.Schedules {
 		schedules[id] = map[string]any{
 			"enabled":     true,

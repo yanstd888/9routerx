@@ -224,14 +224,14 @@
   let headroomRunning = $derived(!!headroomStatus.running)
   let headroomStatusLabel = $derived(
     headroomStatus.loading
-      ? 'Checking…'
+      ? t('Checking…')
       : headroomRunning
-        ? 'Running'
+        ? t('Running')
         : headroomStatus.localUrl !== false && !headroomStatus.installed
-          ? 'Not installed'
+          ? t('Not installed')
           : headroomStatus.localUrl !== false
-            ? 'Stopped'
-            : 'External'
+            ? t('Stopped')
+            : t('External')
   )
   let headroomLocalUrl = $derived(headroomStatus.localUrl !== false)
   let headroomCanStart = $derived(!!headroomStatus.canStart)
@@ -909,7 +909,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2 flex-wrap">
           <p class="font-medium">
-            Compress tool output{' '}
+            {t('Compress tool output')}{' '}
             <a
               href="https://github.com/rtk-ai/rtk"
               target="_blank"
@@ -918,11 +918,11 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
             >{t('(RTK)')}</a>
           </p>
           <span class="text-xs px-2 py-0.5 rounded font-medium {rtkEnabled ? 'bg-success/15 text-success' : 'bg-surface-3 text-text-muted'}">
-            {rtkEnabled ? 'Active' : 'Disabled'}
+            {rtkEnabled ? t('Active') : t('Disabled')}
           </span>
         </div>
         <p class="text-sm text-text-muted">
-          git/grep/ls/tree/logs → 60-90% fewer input tokens ({rtkFiltersList.length || 55} OmniRoute filters)
+          {t('git/grep/ls/tree/logs → 60-90% fewer input tokens ({count} OmniRoute filters)').replace('{count}', String(rtkFiltersList.length || 55))}
         </p>
       </div>
       <div class="flex items-center gap-2 shrink-0">
@@ -932,7 +932,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
             onclick={() => (rtkExpanded = !rtkExpanded)}
             class="px-2.5 py-1 rounded text-xs font-medium border border-border bg-surface-1 hover:bg-surface-2 text-text-main flex items-center gap-1 cursor-pointer transition-colors"
           >
-            <span>{rtkExpanded ? 'Hide Settings' : 'Configure'}</span>
+            <span>{rtkExpanded ? t('Hide Settings') : t('Configure')}</span>
             <span class="material-symbols-outlined text-sm transition-transform {rtkExpanded ? 'rotate-180' : ''}">expand_more</span>
           </button>
         {/if}
@@ -963,7 +963,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
                 : 'text-text-muted hover:text-text-main'}"
             >{t('Advance')}</button>
           </div>
-          <span class="text-xs text-text-muted font-mono">mode: {rtkMode}</span>
+          <span class="text-xs text-text-muted font-mono">{t('mode:')} {t(rtkMode)}</span>
         </div>
 
         {#if rtkMode === 'simple'}
@@ -974,10 +974,10 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
               <p class="text-xs font-medium text-text-muted mb-2">{t('Compression Intensity')}</p>
               <div class="flex items-center gap-2 flex-wrap">
                 {#each [
-                  { id: 'minimal', label: 'Minimal', desc: 'Preserve maximal context (2x lines & chars)' },
-                  { id: 'standard', label: 'Standard', desc: 'Balanced token savings & context' },
-                  { id: 'aggressive', label: 'Aggressive', desc: 'Maximum compression (50% lines & chars)' },
-                  { id: 'extreme', label: 'Extreme', desc: 'Most restrictive (80% lines & chars)' }
+                  { id: 'minimal', label: t('Minimal'), desc: t('Preserve maximal context (2x lines & chars)') },
+                  { id: 'standard', label: t('Standard'), desc: t('Balanced token savings & context') },
+                  { id: 'aggressive', label: t('Aggressive'), desc: t('Maximum compression (50% lines & chars)') },
+                  { id: 'extreme', label: t('Extreme'), desc: t('Most restrictive (80% lines & chars)') }
                 ] as item}
                   <button
                     type="button"
@@ -998,7 +998,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
               <div class="flex flex-col gap-1.5">
                 <label for="rtk-max-lines" class="text-xs font-medium text-text-muted flex justify-between">
                   <span>{t('Max Lines per Tool Result')}</span>
-                  <span class="font-mono text-primary">{rtkMaxLines} lines</span>
+                  <span class="font-mono text-primary">{rtkMaxLines} {t('lines')}</span>
                 </label>
                 <input
                   id="rtk-max-lines"
@@ -1015,7 +1015,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
               <div class="flex flex-col gap-1.5">
                 <label for="rtk-max-chars" class="text-xs font-medium text-text-muted flex justify-between">
                   <span>{t('Max Characters')}</span>
-                  <span class="font-mono text-primary">{rtkMaxChars} chars</span>
+                  <span class="font-mono text-primary">{rtkMaxChars} {t('chars')}</span>
                 </label>
                 <input
                   id="rtk-max-chars"
@@ -1055,7 +1055,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
                 ] as cat}
                   <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-primary/10 text-primary border border-primary/20">
                     <span class="material-symbols-outlined text-[13px]">check_circle</span>
-                    {cat.label}
+                    {t(cat.label)}
                   </span>
                 {/each}
               </div>
@@ -1068,7 +1068,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
             <div class="space-y-3">
               <div class="flex items-center justify-between">
                 <div>
-                  <p class="text-xs font-medium text-text-main">{t('Granular Filter Controls (55 Filters)')}</p>
+                  <p class="text-xs font-medium text-text-main">{t('Granular Filter Controls ({count} Filters)').replace('{count}', String(rtkFiltersList.length || 55))}</p>
                   <p class="text-[11px] text-text-muted">{t('Configure active OmniRoute rules per category or toggle individual tool filters')}</p>
                 </div>
                 {#if rtkFiltersLoading}
@@ -1097,15 +1097,15 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
                         type="button"
                         onclick={() => toggleFilterCategoryExpand(group.key)}
                         class="p-0.5 rounded text-text-muted hover:text-text-main cursor-pointer"
-                        title={isExpanded ? 'Collapse' : 'Expand'}
+                        title={isExpanded ? t('Collapse') : t('Expand')}
                       >
                         <span class="material-symbols-outlined text-base transition-transform {isExpanded ? 'rotate-90' : ''}">chevron_right</span>
                       </button>
                       <button type="button" class="min-w-0 flex-1 text-left cursor-pointer bg-transparent border-0 p-0" onclick={() => toggleFilterCategoryExpand(group.key)}>
                         <div class="flex items-center gap-2">
-                          <span class="text-xs font-semibold text-text-main">{group.label}</span>
+                          <span class="text-xs font-semibold text-text-main">{t(group.label)}</span>
                           <span class="text-[10px] px-1.5 py-0.2 rounded-full font-mono {isCatOn ? 'bg-primary/10 text-primary' : 'bg-surface-3 text-text-muted'}">
-                            {catFilters.length} filters
+                            {catFilters.length} {t('filters')}
                           </span>
                         </div>
                         <p class="text-[10px] text-text-muted truncate">{group.desc}</p>
@@ -1113,7 +1113,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
                     </div>
                     <div class="flex items-center gap-2 shrink-0 ml-2">
                       <span class="text-[11px] font-medium {isCatOn ? 'text-primary' : 'text-text-muted'}">
-                        {isCatOn ? 'Enabled' : 'Disabled'}
+                        {isCatOn ? t('Enabled') : t('Disabled')}
                       </span>
                       <Toggle
                         size="sm"
@@ -1131,10 +1131,10 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
                         <div class="flex items-start justify-between p-2 rounded border border-border/50 bg-surface-2/30 hover:bg-surface-2/60 transition-colors gap-2">
                           <div class="min-w-0 flex-1">
                             <div class="flex items-center gap-1.5">
-                              <span class="text-xs font-medium text-text-main">{f.label}</span>
+                              <span class="text-xs font-medium text-text-main">{t(f.label)}</span>
                               <span class="text-[9px] font-mono text-text-muted">({f.id})</span>
                             </div>
-                            <p class="text-[10px] text-text-muted leading-tight mt-0.5">{f.description}</p>
+                            <p class="text-[10px] text-text-muted leading-tight mt-0.5">{t(f.description)}</p>
                           </div>
                           <Toggle
                             size="sm"
@@ -1168,7 +1168,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
                       ? 'bg-primary text-white border-primary'
                       : 'bg-surface-1 border-border text-text-muted hover:bg-surface-2'}"
                   >
-                    {ret.label}
+                    {t(ret.label)}
                   </button>
                 {/each}
               </div>
@@ -1222,10 +1222,10 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
                 >
                   {#if rtkTestLoading}
                     <span class="material-symbols-outlined text-sm animate-spin">refresh</span>
-                    Compressing...
+                    {t('Compressing...')}
                   {:else}
                     <span class="material-symbols-outlined text-sm">compress</span>
-                    Compress Output
+                    {t('Compress Output')}
                   {/if}
                 </button>
               </div>
@@ -1236,7 +1236,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
                   <div class="flex items-center justify-between flex-wrap gap-2 text-xs">
                     <div class="flex items-center gap-2">
                       <span class="px-2 py-0.5 rounded bg-primary/20 text-primary font-mono font-medium">
-                        Category: {rtkTestResult.detectedCategory}
+                        {t('Category:')} {t(rtkTestResult.detectedCategory)}
                       </span>
                       {#each rtkTestResult.techniquesUsed as tech}
                         <span class="px-2 py-0.5 rounded bg-black/10 dark:bg-white/10 text-[11px] font-mono text-text-muted">
@@ -1245,11 +1245,11 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
                       {/each}
                     </div>
                     <div class="flex items-center gap-2 font-mono text-xs">
-                      <span class="text-text-muted">Orig: {rtkTestResult.originalTokens} tok</span>
+                      <span class="text-text-muted">{t('Orig:')} {rtkTestResult.originalTokens} {t('tok')}</span>
                       <span>→</span>
-                      <span class="text-success font-medium">Comp: {rtkTestResult.compressedTokens} tok</span>
+                      <span class="text-success font-medium">{t('Comp:')} {rtkTestResult.compressedTokens} {t('tok')}</span>
                       <span class="px-2 py-0.5 rounded bg-success/20 text-success font-bold">
-                        -{rtkTestResult.savedPct}% saved
+                        -{rtkTestResult.savedPct}{t('% saved')}
                       </span>
                     </div>
                   </div>
@@ -1276,7 +1276,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-3 flex-wrap">
           <p class="font-medium">
-            Compress context{' '}
+            {t('Compress context')}{' '}
             <a
               href="https://github.com/headroomlabs-ai/headroom"
               target="_blank"
@@ -1294,7 +1294,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
             onclick={() => (isHeadroomModalOpen = true)}
             class="text-xs text-primary underline hover:opacity-80 cursor-pointer"
           >
-            {headroomRunning ? 'Manage' : 'Setup'}
+            {headroomRunning ? t('Manage') : t('Setup')}
           </button>
         </div>
         <p class="text-sm text-text-muted mt-1">{t('Compress prompts via /v1/compress before routing to the model')}</p>
@@ -1306,7 +1306,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
             onclick={() => (headroomExpanded = !headroomExpanded)}
             class="px-2.5 py-1 rounded text-xs font-medium border border-border bg-surface-1 hover:bg-surface-2 text-text-main flex items-center gap-1 cursor-pointer transition-colors"
           >
-            <span>{headroomExpanded ? 'Hide Settings' : 'Configure'}</span>
+            <span>{headroomExpanded ? t('Hide Settings') : t('Configure')}</span>
             <span class="material-symbols-outlined text-sm transition-transform {headroomExpanded ? 'rotate-180' : ''}">expand_more</span>
           </button>
         {/if}
@@ -1321,7 +1321,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
       <div class="mb-3 ml-1 pl-3 pb-4 border-l-2 border-border">
         <div class="flex items-center gap-2 flex-wrap">
           <span class="text-xs text-text-muted">
-            Compression extras{headroomExtras.version ? ` · v${headroomExtras.version}` : ''}:
+            {t('Compression extras')}{headroomExtras.version ? ` · v${headroomExtras.version}` : ''}:
           </span>
           {#each headroomExtras.available as extra (extra)}
             {@const installed = !!headroomExtras.extras[extra as 'code' | 'ml']}
@@ -1335,7 +1335,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
               {@const active = extra === 'code' ? codeAware : kompress}
               <div
                 class="flex items-center gap-1.5 text-xs px-2 py-1 rounded border border-success/40 bg-success/5 text-text"
-                title={extraTitle}
+                title={t(extraTitle)}
               >
                 <Toggle
                   size="sm"
@@ -1349,9 +1349,9 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
                   onclick={() => handleRemoveExtra(extra)}
                   disabled={removingExtra === extra}
                   class="ml-1 text-red-600 dark:text-red-400 underline hover:opacity-80 disabled:opacity-50 cursor-pointer"
-                  title={`Uninstall [${extra}]`}
+                  title={`${t('Uninstall')} [${extra}]`}
                 >
-                  {removingExtra === extra ? 'Uninstalling…' : 'Uninstall'}
+                  {removingExtra === extra ? t('Uninstalling…') : t('Uninstall')}
                 </button>
               </div>
             {:else}
@@ -1359,7 +1359,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
                 class="flex items-center gap-1.5 text-xs px-2 py-1 rounded border cursor-pointer transition-colors {pending
                   ? 'border-primary bg-primary/10 text-primary'
                   : 'border-border text-text-muted hover:bg-surface-2'}"
-                title={extraTitle}
+                title={t(extraTitle)}
               >
                 <input
                   type="checkbox"
@@ -1379,7 +1379,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
               disabled={extrasActionLoading}
               class="px-2.5 py-1 rounded text-xs font-medium bg-primary text-white hover:bg-primary/90 disabled:opacity-50 transition-colors cursor-pointer"
             >
-              {extrasActionLoading ? 'Installing…' : `Install (${pendingExtras.length})`}
+              {extrasActionLoading ? t('Installing…') : `${t('Install')} (${pendingExtras.length})`}
             </button>
           {/if}
         </div>
@@ -1394,8 +1394,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
           >{installLog}</pre>
         {/if}
 
-        <p class="text-xs text-text-muted mt-1">{t('Adding')}<code>{t('[code]')}</code> enables tree-sitter AST compression (Python/JS/TS/Go/Rust/Java/C/C++/Perl). Adding{' '}
-          <code>{t('[ml]')}</code>{t('adds ~1 GB (torch + huggingface-hub).')}</p>
+        <p class="text-xs text-text-muted mt-1">{t('Adding')} <code>[code]</code> {t('enables tree-sitter AST compression (Python/JS/TS/Go/Rust/Java/C/C++/Perl).')} {t('Adding')} <code>[ml]</code> {t('adds ~1 GB (torch + huggingface-hub).')}</p>
       </div>
     {/if}
 
@@ -1404,7 +1403,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2 flex-wrap">
           <p class="font-medium">
-            Compress LLM output{' '}
+            {t('Compress LLM output')}{' '}
             <a
               href="https://github.com/JuliusBrussee/caveman"
               target="_blank"
@@ -1413,7 +1412,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
             >{t('(Caveman)')}</a>
           </p>
           <span class="text-xs px-2 py-0.5 rounded font-medium {cavemanEnabled ? 'bg-success/15 text-success' : 'bg-surface-3 text-text-muted'}">
-            {cavemanEnabled ? `Active (${cavemanLevel})` : 'Disabled'}
+            {cavemanEnabled ? t('Active') + ' (' + t(cavemanLevel) + ')' : t('Disabled')}
           </span>
         </div>
         <p class="text-sm text-text-muted">{t('Terse-style system prompt → ~65% fewer output tokens (up to 87%)')}</p>
@@ -1425,7 +1424,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
             onclick={() => (cavemanExpanded = !cavemanExpanded)}
             class="px-2.5 py-1 rounded text-xs font-medium border border-border bg-surface-1 hover:bg-surface-2 text-text-main flex items-center gap-1 cursor-pointer transition-colors"
           >
-            <span>{cavemanExpanded ? 'Hide Settings' : 'Configure'}</span>
+            <span>{cavemanExpanded ? t('Hide Settings') : t('Configure')}</span>
             <span class="material-symbols-outlined text-sm transition-transform {cavemanExpanded ? 'rotate-180' : ''}">expand_more</span>
           </button>
         {/if}
@@ -1456,7 +1455,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
                 : 'text-text-muted hover:text-text-main'}"
             >{t('Advance')}</button>
           </div>
-          <span class="text-xs text-text-muted font-mono">mode: {cavemanMode}</span>
+          <span class="text-xs text-text-muted font-mono">{t('mode:')} {t(cavemanMode)}</span>
         </div>
 
         {#if cavemanMode === 'simple'}
@@ -1474,14 +1473,14 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
                       class="px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer {cavemanLevel === lvl.id
                         ? 'bg-primary text-white border-primary shadow-sm'
                         : 'bg-surface-2 border-border text-text-muted hover:bg-surface-3 hover:text-text-main'}"
-                      title={lvl.desc}
+                      title={t(lvl.desc)}
                     >
-                      {lvl.label}
+                      {t(lvl.label)}
                     </button>
                   {/each}
                 </div>
                 <p class="text-[11px] text-primary mt-1.5">
-                  {CAVEMAN_LEVELS.find((lvl) => lvl.id === cavemanLevel)?.desc || ''}
+                  {t(CAVEMAN_LEVELS.find((lvl) => lvl.id === cavemanLevel)?.desc || '')}
                 </p>
               </div>
 
@@ -1512,7 +1511,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
                 <div class="flex items-center gap-2">
                   <p class="text-xs font-medium text-text-main">{t('Auto-Clarity Bypass')}</p>
                   <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-warning/15 text-warning">
-                    Security & Detail Guard
+                    {t('Security & Detail Guard')}
                   </span>
                 </div>
                 <p class="text-[11px] text-text-muted mt-0.5">{t('Bypasses terse compression on destructive commands (`rm -rf`, `DROP TABLE`), CVE/security alerts, or when explicit detailed explanations are asked.')}</p>
@@ -1539,7 +1538,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
               {#if cavemanPreviewLoading}
                 <div class="p-3 text-xs text-text-muted font-mono bg-surface-1 rounded border border-border animate-pulse">{t('Loading system prompt...')}</div>
               {:else}
-                <pre class="p-2.5 rounded bg-black/5 dark:bg-white/5 font-mono text-[11px] overflow-auto max-h-36 whitespace-pre-wrap text-text-muted">{cavemanPromptPreview || 'Prompt preview unavailable'}</pre>
+                <pre class="p-2.5 rounded bg-black/5 dark:bg-white/5 font-mono text-[11px] overflow-auto max-h-36 whitespace-pre-wrap text-text-muted">{cavemanPromptPreview || t('Prompt preview unavailable')}</pre>
               {/if}
             </div>
           </div>
@@ -1620,10 +1619,10 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
                 >
                   {#if cavemanTestLoading}
                     <span class="material-symbols-outlined text-sm animate-spin">refresh</span>
-                    Compressing...
+                    {t('Compressing...')}
                   {:else}
                     <span class="material-symbols-outlined text-sm">bolt</span>
-                    Compress Prompt
+                    {t('Compress Prompt')}
                   {/if}
                 </button>
               </div>
@@ -1634,12 +1633,12 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
                   <div class="flex items-center justify-between flex-wrap gap-2 text-xs">
                     <span class="text-xs font-medium text-text-muted">{t('Compressed Result:')}</span>
                     <div class="flex items-center gap-2 font-mono text-xs">
-                      <span class="text-text-muted">Orig: {cavemanTestResult.originalTokens} tok</span>
+                      <span class="text-text-muted">{t('Orig:')} {cavemanTestResult.originalTokens} {t('tok')}</span>
                       <span>→</span>
-                      <span class="text-success font-medium">Comp: {cavemanTestResult.compressedTokens} tok</span>
+                      <span class="text-success font-medium">{t('Comp:')} {cavemanTestResult.compressedTokens} {t('tok')}</span>
                       {#if cavemanTestResult.savedPct > 0}
                         <span class="px-2 py-0.5 rounded bg-success/20 text-success font-bold">
-                          -{cavemanTestResult.savedPct}% saved
+                          -{cavemanTestResult.savedPct}{t('% saved')}
                         </span>
                       {/if}
                     </div>
@@ -1667,7 +1666,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2 flex-wrap">
           <p class="font-medium">
-            Lazy senior dev{' '}
+            {t('Lazy senior dev')}{' '}
             <a
               href="https://github.com/DietrichGebert/ponytail"
               target="_blank"
@@ -1676,7 +1675,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
             >{t('(Ponytail)')}</a>
           </p>
           <span class="text-xs px-2 py-0.5 rounded font-medium {ponytailEnabled ? `bg-success/15 text-success` : 'bg-surface-3 text-text-muted'}">
-            {ponytailEnabled ? `Active (${ponytailLevel})` : 'Disabled'}
+            {ponytailEnabled ? t('Active') + ' (' + t(ponytailLevel) + ')' : t('Disabled')}
           </span>
         </div>
         <p class="text-sm text-text-muted">{t('Bias the model toward minimal code: YAGNI, reuse stdlib, deletion over addition')}</p>
@@ -1688,7 +1687,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
             onclick={() => (ponytailExpanded = !ponytailExpanded)}
             class="px-2.5 py-1 rounded text-xs font-medium border border-border bg-surface-1 hover:bg-surface-2 text-text-main flex items-center gap-1 cursor-pointer transition-colors"
           >
-            <span>{ponytailExpanded ? 'Hide Settings' : 'Configure'}</span>
+            <span>{ponytailExpanded ? t('Hide Settings') : t('Configure')}</span>
             <span class="material-symbols-outlined text-sm transition-transform {ponytailExpanded ? 'rotate-180' : ''}">expand_more</span>
           </button>
         {/if}
@@ -1711,15 +1710,15 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
                 class="px-3 py-1.5 rounded text-xs font-medium border transition-colors cursor-pointer {ponytailLevel === lvl.id
                   ? 'bg-primary text-white border-primary shadow-sm'
                   : 'bg-surface-2 border-border text-text-muted hover:bg-surface-3'}"
-                title={lvl.desc}
+                title={t(lvl.desc)}
               >
-                {lvl.label}
+                {t(lvl.label)}
               </button>
             {/each}
           </div>
         </div>
         <p class="text-xs text-primary">
-          {PONYTAIL_LEVELS.find((lvl) => lvl.id === ponytailLevel)?.desc || ''}
+          {t(PONYTAIL_LEVELS.find((lvl) => lvl.id === ponytailLevel)?.desc || '')}
         </p>
       </div>
     {/if}
@@ -1729,7 +1728,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2 flex-wrap">
           <p class="font-medium">
-            I have ADHD{' '}
+            {t('I have ADHD')}{' '}
             <a
               href="https://github.com/ayghri/i-have-adhd"
               target="_blank"
@@ -1738,7 +1737,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
             >{t('(Action-First)')}</a>
           </p>
           <span class="text-xs px-2 py-0.5 rounded font-medium {adhdEnabled ? `bg-success/15 text-success` : 'bg-surface-3 text-text-muted'}">
-            {adhdEnabled ? `Active (${adhdLevel})` : 'Disabled'}
+            {adhdEnabled ? t('Active') + ' (' + t(adhdLevel) + ')' : t('Disabled')}
           </span>
         </div>
         <p class="text-sm text-text-muted">{t('Action-first output style: lead with command/code, numbered bounded steps, one concrete next step under 2 mins, no fluff/preamble.')}</p>
@@ -1750,7 +1749,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
             onclick={() => (adhdExpanded = !adhdExpanded)}
             class="px-2.5 py-1 rounded text-xs font-medium border border-border bg-surface-1 hover:bg-surface-2 text-text-main flex items-center gap-1 cursor-pointer transition-colors"
           >
-            <span>{adhdExpanded ? 'Hide Settings' : 'Configure'}</span>
+            <span>{adhdExpanded ? t('Hide Settings') : t('Configure')}</span>
             <span class="material-symbols-outlined text-sm transition-transform {adhdExpanded ? 'rotate-180' : ''}">expand_more</span>
           </button>
         {/if}
@@ -1773,15 +1772,15 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
                 class="px-3 py-1.5 rounded text-xs font-medium border transition-colors cursor-pointer {adhdLevel === lvl.id
                   ? 'bg-primary text-white border-primary shadow-sm'
                   : 'bg-surface-2 border-border text-text-muted hover:bg-surface-3'}"
-                title={lvl.desc}
+                title={t(lvl.desc)}
               >
-                {lvl.label}
+                {t(lvl.label)}
               </button>
             {/each}
           </div>
         </div>
         <p class="text-xs text-primary">
-          {ADHD_LEVELS.find((lvl) => lvl.id === adhdLevel)?.desc || ''}
+          {t(ADHD_LEVELS.find((lvl) => lvl.id === adhdLevel)?.desc || '')}
         </p>
       </div>
     {/if}
@@ -1791,7 +1790,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2 flex-wrap">
           <p class="font-medium">
-            Anti-slop Filter{' '}
+            {t('Anti-slop Filter')}{' '}
             <a
               href="https://github.com/miqdadbadjuber/anti-slop"
               target="_blank"
@@ -1800,7 +1799,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
             >{t('(Rules for AI Coding Agents)')}</a>
           </p>
           <span class="text-xs px-2 py-0.5 rounded font-medium {antislopLevel !== 'off' ? 'bg-success/15 text-success' : 'bg-surface-3 text-text-muted'}">
-            {antislopLevel !== 'off' ? `Active (${antislopLevel})` : 'Disabled'}
+            {antislopLevel !== 'off' ? t('Active') + ' (' + t(antislopLevel) + ')' : t('Disabled')}
           </span>
         </div>
         <p class="text-xs text-text-muted mt-0.5">{t('Eliminates generic AI slop, purple gradients, pill shapes, and filler text in generated code and UI.')}</p>
@@ -1813,9 +1812,9 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
             class="px-3 py-1.5 rounded text-xs font-medium border transition-colors cursor-pointer {antislopLevel === lvl.id
               ? 'bg-primary text-white border-primary shadow-sm'
               : 'bg-surface-2 border-border text-text-muted hover:bg-surface-3'}"
-            title={lvl.desc}
+            title={t(lvl.desc)}
           >
-            {lvl.label}
+            {t(lvl.label)}
           </button>
         {/each}
       </div>
@@ -1823,7 +1822,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
     {#if antislopLevel !== 'off'}
       <div class="py-2 px-3 rounded-lg bg-surface-2/40 border border-border mt-2">
         <p class="text-xs text-primary">
-          {ANTISLOP_LEVELS.find((lvl) => lvl.id === antislopLevel)?.desc || ''}
+          {t(ANTISLOP_LEVELS.find((lvl) => lvl.id === antislopLevel)?.desc || '')}
         </p>
       </div>
     {/if}
@@ -1836,7 +1835,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
           <span class="text-xs px-2 py-0.5 rounded bg-primary/10 text-primary font-medium">{t('100% token savings')}</span>
         </div>
         <p class="text-xs text-text-muted mt-1">
-          Exact-match prompt & response cache. Skips upstream calls completely on cache hit, eliminating 100% latency and tokens.
+          {t('Exact-match prompt & response cache. Skips upstream calls completely on cache hit, eliminating 100% latency and tokens.')}
         </p>
       </div>
 
@@ -1936,7 +1935,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
         fullWidth
         disabled={headroomActionLoading}
       >
-        {headroomActionLoading ? 'Stopping…' : 'Stop Headroom'}
+        {headroomActionLoading ? t('Stopping…') : t('Stop Headroom')}
       </Button>
     {:else if headroomRunning}
       <p class="text-sm text-success">{t('Headroom proxy is reachable. You can enable the token saver.')}</p>
@@ -1946,7 +1945,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
         fullWidth
         disabled={headroomActionLoading}
       >
-        {headroomActionLoading ? 'Starting…' : 'Start Headroom'}
+        {headroomActionLoading ? t('Starting…') : t('Start Headroom')}
       </Button>
     {:else if !headroomLocalUrl}
       <p class="text-sm text-warning">{t('Start Headroom separately at the configured URL, then recheck.')}</p>
@@ -1964,7 +1963,7 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
             variant="ghost"
             onclick={copyInstallCommand}
           >
-            {copiedInstallCmd ? 'Copied' : 'Copy'}
+            {copiedInstallCmd ? t('Copied') : t('Copy')}
           </Button>
         </div>
       </div>
@@ -1993,8 +1992,8 @@ f6e5d4c3b2a1   redis:7-alpine "docker-entrypoint.s…"   2 hours ago     Up 2 ho
   <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
     <div class="w-full max-w-sm p-6 rounded-2xl bg-surface border border-border shadow-2xl space-y-4">
       <div class="space-y-1">
-        <h3 class="text-base font-bold text-text-main">{extrasConfirm.title}</h3>
-        <p class="text-sm text-text-muted">{extrasConfirm.message}</p>
+        <h3 class="text-base font-bold text-text-main">{t(extrasConfirm.title)}</h3>
+        <p class="text-sm text-text-muted">{t(extrasConfirm.message)}</p>
       </div>
       <div class="flex gap-2 justify-end pt-2">
         <button

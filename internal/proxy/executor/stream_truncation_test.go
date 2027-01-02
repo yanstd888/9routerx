@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 // errAfterReader yields its payload once, then fails like an upstream
@@ -71,7 +72,36 @@ func TestStreamVeniceFreeTruncatedUpstreamErrors(t *testing.T) {
 		if err == nil {
 			t.Errorf("isStream=%v: truncated upstream must return an error", isStream)
 		}
-		assertNoTerminator(t, rec.Body.String())
+		body := rec.Body.String()
+		if strings.Contains(body, `"finish_reason":"stop"`) {
+			t.Errorf("isStream=%v: truncated stream must not carry a finish_reason stop chunk, body: %s", isStream, body)
+		}
+		if !isStream {
+			if body != "" {
+				t.Errorf("non-streaming failure wrote a body: %s", body)
+			}
+			continue
+		}
+		// HTTP 200 is already committed, so the client only learns of the
+		// truncation from the in-band error frame (which closes with [DONE]).
+		if !strings.Contains(body, `"error"`) || !strings.Contains(body, "data: [DONE]") {
+			t.Errorf("streaming truncation must close with an in-band error frame, body: %s", body)
+		}
+	}
+}
+
+func TestStreamVeniceFreeImmediateReadErrorEmitsInbandError(t *testing.T) {
+	rec := httptest.NewRecorder()
+	err := streamVeniceFreeResponse(rec, iotest.ErrReader(errors.New("connection reset by peer")), "m", true)
+	if err == nil {
+		t.Fatal("immediate upstream read error must return an error")
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `"error"`) {
+		t.Errorf("client must see an in-band error frame, body: %s", body)
+	}
+	if strings.Contains(body, `"finish_reason":"stop"`) {
+		t.Errorf("failed turn must not carry a success terminal, body: %s", body)
 	}
 }
 

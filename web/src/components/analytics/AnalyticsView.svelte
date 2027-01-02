@@ -250,8 +250,8 @@
       // "no traffic this period". The server now answers 500, so the failure
       // has to be named here or it vanishes into the console while the
       // previous period's numbers keep being read as current.
-      statsError = normalizeLastError(err) || 'Usage could not be loaded.'
-      console.error('Failed to load usage stats:', err)
+      statsError = normalizeLastError(err) || t('Usage could not be loaded.')
+      console.error(t('Failed to load usage stats:'), err)
     } finally {
       isFetching = false
     }
@@ -279,7 +279,7 @@
       }
     } catch (err) {
       detailsError = normalizeLastError(err) || 'Request details could not be loaded.'
-      console.error('Failed to load request details:', err)
+      console.error(t('Failed to load request details:'), err)
     } finally {
       detailsLoading = false
     }
@@ -602,7 +602,7 @@
   <button
     type="button"
     aria-expanded={open}
-    aria-label="Toggle {label}"
+    aria-label={t('Toggle') + ' ' + label}
     onclick={onToggle}
     class="shrink-0 cursor-pointer self-start rounded-lg p-1 text-text-muted transition-colors hover:bg-surface-3 hover:text-text-main focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50 sm:self-auto"
   >
@@ -711,7 +711,7 @@
                 <p class="font-body text-xs text-text-muted">{t('Router → combo → members, live')}</p>
               </div>
             </div>
-            {@render panelToggle(comboFlowOpen, 'Combo flow', () => (comboFlowOpen = !comboFlowOpen))}
+            {@render panelToggle(comboFlowOpen, t('Combo flow'), () => (comboFlowOpen = !comboFlowOpen))}
           </div>
           {#if comboFlowOpen}
             <div class="p-5">
@@ -776,7 +776,7 @@
                     : 'text-text-muted hover:text-text-main'}"
                 >{t('Tokens')}</button>
               </div>
-              {@render panelToggle(usageTrendOpen, 'Usage trend', () => (usageTrendOpen = !usageTrendOpen))}
+              {@render panelToggle(usageTrendOpen, t('Usage trend'), () => (usageTrendOpen = !usageTrendOpen))}
             </div>
           </div>
           {#if usageTrendOpen}
@@ -855,7 +855,7 @@
     {#if !stats.recentRequests || stats.recentRequests.length === 0}
       <div class="flex-1 flex items-center justify-center text-text-muted text-xs">{t('No requests recorded yet.')}</div>
     {:else}
-      <div class="flex-1 overflow-y-auto">
+      <div class="flex-1 overflow-auto">
         <table class="w-full table-fixed min-w-[280px] border-collapse text-xs">
           <colgroup>
             <col class="w-[20px]" />

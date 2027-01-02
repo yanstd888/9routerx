@@ -2,7 +2,6 @@
 package securitylog
 
 import (
-	"net/url"
 	"regexp"
 	"strings"
 )
@@ -36,14 +35,71 @@ type Verdict struct {
 	Label          string `json:"label"`
 }
 
+// maxProbeDecodes bounds repeated percent-decoding so a deeply encoded scope
+// cannot turn into unbounded regex work.
+const maxProbeDecodes = 3
+
+// lenientQueryUnescape is url.QueryUnescape that never fails: a '%' not
+// followed by two hex digits is kept literally and '+' becomes a space.
+func lenientQueryUnescape(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '+':
+			b.WriteByte(' ')
+		case c == '%' && i+2 < len(s) && isHex(s[i+1]) && isHex(s[i+2]):
+			b.WriteByte(unhex(s[i+1])<<4 | unhex(s[i+2]))
+			i += 2
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+func isHex(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
+}
+
+func unhex(c byte) byte {
+	switch {
+	case '0' <= c && c <= '9':
+		return c - '0'
+	case 'a' <= c && c <= 'f':
+		return c - 'a' + 10
+	default:
+		return c - 'A' + 10
+	}
+}
+
+// probeVariants returns scope plus each successful decode pass, so malformed
+// escapes (e.g. "%zz") and double encoding (e.g. "%2575nion") are both covered.
+func probeVariants(scope string) []string {
+	variants := []string{scope}
+	cur := scope
+	for i := 0; i < maxProbeDecodes; i++ {
+		next := lenientQueryUnescape(cur)
+		if next == cur {
+			break
+		}
+		variants = append(variants, next)
+		cur = next
+	}
+	return variants
+}
+
 // MatchProbe reports if a path or detail matches any known probe signature.
-// It checks both the raw scope and its URL-unescaped variant so percent-encoded
-// attacks (e.g. %20OR%201=1) cannot evade detection.
+// It checks the raw scope and its percent-decoded variants so percent-encoded
+// attacks (e.g. %20OR%201=1) cannot evade detection, even when the encoding is
+// malformed or applied more than once.
 func MatchProbe(scope string) (bool, string) {
-	unescaped, _ := url.QueryUnescape(scope)
+	variants := probeVariants(scope)
 	for _, sig := range ProbeSignatures {
-		if sig.Pattern.MatchString(scope) || (unescaped != "" && unescaped != scope && sig.Pattern.MatchString(unescaped)) {
-			return true, sig.Label
+		for _, v := range variants {
+			if sig.Pattern.MatchString(v) {
+				return true, sig.Label
+			}
 		}
 	}
 	return false, ""

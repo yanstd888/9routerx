@@ -52,7 +52,11 @@ func sanitizeCommandcodeGoatChatBody(body []byte) []byte {
 						if pType == "text" || pType == "image_url" {
 							cleanParts = append(cleanParts, p)
 						} else if pType == "tool_result" {
-							txt, _ := p["content"].(string)
+							txt, ok := p["content"].(string)
+							if !ok && p["content"] != nil {
+								b, _ := json.Marshal(p["content"])
+								txt = string(b)
+							}
 							cleanParts = append(cleanParts, map[string]any{"type": "text", "text": txt})
 							partChanged = true
 						} else if txt, ok := p["text"].(string); ok {

@@ -2,11 +2,83 @@
 package oauth
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/yanstd888/9routerx/internal/db"
 )
+
+// A non-2xx poll body is an error, not a verdict: a gateway error page that
+// happens to carry a data payload with status "ready" must never be reported
+// as a completed login.
+func TestZcodePollRejectsNon2xxBody(t *testing.T) {
+	cases := []struct {
+		name    string
+		status  int
+		body    string
+		wantErr bool
+	}{
+		{"pending", http.StatusOK, `{"data":{"status":"pending"}}`, false},
+		{"non-2xx with ready payload", http.StatusBadGateway, `{"data":{"status":"ready","token":"jwt"}}`, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			orig := deviceClient.Transport
+			t.Cleanup(func() { deviceClient.Transport = orig })
+			t.Setenv("ZCODE_OAUTH_ORIGIN", "https://zcode.test")
+			deviceClient.Transport = deviceRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: tc.status,
+					Header:     http.Header{},
+					Body:       io.NopCloser(strings.NewReader(tc.body)),
+				}, nil
+			})
+
+			tok, err := zcodePollContext(context.Background(), "zcode", "flow-1",
+				map[string]any{"pollToken": "poll-token"})
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("non-2xx poll body accepted: access=%q", tok.access)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("pending poll returned an error: %v", err)
+			}
+			if tok.access != "" {
+				t.Fatalf("pending poll returned tokens: %q", tok.access)
+			}
+		})
+	}
+}
+
+// A non-2xx poll error must not be reclassified as pending by the shared
+// devicePoll message matching even when the error body mentions "pending".
+func TestDevicePollZcodeRejectsNon2xxEvenWhenBodySaysPending(t *testing.T) {
+	orig := deviceClient.Transport
+	t.Cleanup(func() { deviceClient.Transport = orig })
+	t.Setenv("ZCODE_OAUTH_ORIGIN", "https://zcode.test")
+	deviceClient.Transport = deviceRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusBadGateway,
+			Header:     http.Header{},
+			Body:       io.NopCloser(strings.NewReader(`{"data":{"status":"ready","token":"jwt"},"message":"pending"}`)),
+		}, nil
+	})
+
+	_, status, errMsg := devicePoll(context.Background(), "zcode", "flow-1",
+		map[string]any{"pollToken": "poll-token"})
+	if status != "error" {
+		t.Fatalf("status = %q, want error", status)
+	}
+	if errMsg == "" {
+		t.Fatal("expected error message for non-2xx poll response")
+	}
+}
 
 // A re-login mints a new plan JWT and bumps token_version, which kills the
 // previously stored credential. Keying the connection on the token hash would

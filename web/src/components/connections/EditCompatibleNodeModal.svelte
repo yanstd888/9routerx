@@ -151,13 +151,13 @@
       label={t('Name')}
       bind:value={formName}
       placeholder={`${isAnthropic ? 'Anthropic' : 'OpenAI'} Compatible (Prod)`}
-      hint="Required. A friendly label for this node."
+      hint={t('Required. A friendly label for this node.')}
     />
     <Input
       label={t('Prefix')}
       bind:value={formPrefix}
       placeholder={isAnthropic ? 'ac-prod' : 'oc-prod'}
-      hint="Required. Used as the provider prefix for model IDs."
+      hint={t('Required. Used as the provider prefix for model IDs.')}
     />
     <Input
       label={t('Custom URL Suffix')}
@@ -210,7 +210,7 @@
       label={t('Model ID (optional)')}
       bind:value={checkModelId}
       placeholder={t('e.g. my-model-id')}
-      hint="If provider lacks /models endpoint, enter a model ID to validate via chat/completions instead."
+      hint={t('If provider lacks /models endpoint, enter a model ID to validate via chat/completions instead.')}
     />
     {#if validation}
       <Badge variant={validation === 'success' ? 'success' : 'error'}>

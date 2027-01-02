@@ -91,10 +91,8 @@ func ForwardAutoclaw(w http.ResponseWriter, req *Request) error {
 	// The identity gateway rotates refresh_token on every refresh. Persist the
 	// new pair so the next request (after the dedup cache expires) does not
 	// authenticate with a token the gateway already invalidated.
-	if result.RefreshToken != "" && result.RefreshToken != refreshToken && req.ConnectionID != "" && req.Connections != nil {
-		if err := persistAutoclawRefresh(req, result.RefreshToken, deviceID, appKey); err != nil {
-			return fmt.Errorf("autoclaw: persist rotated credentials: %w", err)
-		}
+	if refreshToken, err = autoclawAdoptRefresh(req, result, refreshToken, deviceID, appKey); err != nil {
+		return fmt.Errorf("autoclaw: persist rotated credentials: %w", err)
 	}
 
 	body, err := autoclawBody(req.Body, req.IsStream)
@@ -132,6 +130,11 @@ func ForwardAutoclaw(w http.ResponseWriter, req *Request) error {
 		if err != nil {
 			return fmt.Errorf("autoclaw: force refresh after 401: %w", err)
 		}
+		// The forced refresh rotates again: adopt its pair so the retry and the
+		// next turn present the token the gateway now considers current.
+		if _, err = autoclawAdoptRefresh(req, result, refreshToken, deviceID, appKey); err != nil {
+			return fmt.Errorf("autoclaw: persist rotated credentials: %w", err)
+		}
 		headers = autoclawHeaders(result.AccessToken, req.IsStream, model, appKey)
 		resp, err = proxy.DoRequest(req.Ctx, req.Client, http.MethodPost, autoclawBase(req)+autoclawChatPath, headers, body)
 		if err != nil {
@@ -161,12 +164,14 @@ func ForwardAutoclaw(w http.ResponseWriter, req *Request) error {
 		// the reader on every exit path or the armed timer fires after the budget
 		// and logs a false "stall detected" for a stream that already finished.
 		defer func() { _ = stream.Close() }()
+		usage := sseUsageCapture{ctx: req.Ctx}
+		defer usage.flush()
 		return proxy.SSECopy(w, stream, flusher, func(chunk []byte) {
 			if req.TTFT != nil && *req.TTFT == 0 && !req.StartTime.IsZero() {
 				*req.TTFT = time.Since(req.StartTime).Milliseconds()
 			}
 			if req.Ctx != nil {
-				captureUsageFromSSEChunk(req.Ctx, chunk)
+				usage.feed(chunk)
 			}
 		})
 	}
@@ -369,6 +374,25 @@ func autoclawBearer(token string) string {
 		return token
 	}
 	return "Bearer " + token
+}
+
+// autoclawAdoptRefresh returns the newest refresh token from a rotation and
+// persists it when the connection is writable. The identity gateway
+// invalidates a refresh token the moment it rotates it, so a later refresh in
+// the same request must present the newest one instead of the pre-rotation
+// value.
+func autoclawAdoptRefresh(req *Request, result *oauth.TokenResult, refreshToken, deviceID, appKey string) (string, error) {
+	latest := refreshToken
+	if result.RefreshToken != "" {
+		latest = result.RefreshToken
+	}
+	if latest == refreshToken || req.ConnectionID == "" || req.Connections == nil {
+		return latest, nil
+	}
+	if err := persistAutoclawRefresh(req, latest, deviceID, appKey); err != nil {
+		return latest, err
+	}
+	return latest, nil
 }
 
 // persistAutoclawRefresh writes the rotated refresh token back into the

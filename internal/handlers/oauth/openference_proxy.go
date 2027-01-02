@@ -26,6 +26,13 @@ func (h *OAuthHandler) HandleOpenferenceStartProxy(w http.ResponseWriter, r *htt
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "Openference requires "+openferenceRedirectURI)
 		return
 	}
+	// The pair must be one HandlePKCEAuthorize minted: a caller-supplied state
+	// and verifier would let a cross-site link plant a login for an account it
+	// owns (X-fb59c8c620). Claiming it makes the start single-use.
+	if _, ok := claimIssuedPKCESession(state, verifier); !ok {
+		handlerutil.WriteJSONError(w, http.StatusBadRequest, "unknown or expired login state; start the login again")
+		return
+	}
 	err := openferenceLoopback.start(q.Get("app_port"), func(ctx context.Context, code string, sess *codexSession) (pkceExchangeResult, error) {
 		cfg := pkceLookup("openference")
 		ex := &pkceExchange{cfg: cfg, provider: "openference", code: code, codeVerifier: sess.codeVerifier, redirectURI: sess.redirectURI, name: sess.name, clientID: cfg.clientID, tokenURL: cfg.tokenURL}

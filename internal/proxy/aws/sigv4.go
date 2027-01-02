@@ -120,22 +120,40 @@ type SignOptions struct {
 
 // canonicalHeaders builds the canonical headers block plus the matching SignedHeaders
 // list. Names are lowercased, values trimmed with internal whitespace runs collapsed,
-// and both sorted by name.
+// and both sorted by name. A name repeated in different cases collapses to one entry.
 func canonicalHeaders(headers map[string]string) (canonical string, signed string) {
-	names := make([]string, 0, len(headers))
-	values := make(map[string]string, len(headers))
-	for name, value := range headers {
-		lower := strings.ToLower(name)
-		names = append(names, lower)
-		values[lower] = strings.Join(strings.Fields(value), " ")
+	keys := make([]string, 0, len(headers))
+	for name := range headers {
+		keys = append(keys, name)
 	}
-	sort.Strings(names)
+	// Sort the original keys before deduplicating so the winner never depends on map
+	// iteration order. Among a name's case variants the canonical lowercase spelling
+	// comes first: that is the one the signer sets for host and the x-amz-* headers, so
+	// a caller's "Host" cannot override the URL's host.
+	sort.Slice(keys, func(i, j int) bool {
+		li, lj := strings.ToLower(keys[i]), strings.ToLower(keys[j])
+		if li != lj {
+			return li < lj
+		}
+		if (keys[i] == li) != (keys[j] == lj) {
+			return keys[i] == li
+		}
+		return keys[i] < keys[j]
+	})
 
 	var b strings.Builder
-	for _, name := range names {
-		b.WriteString(name)
+	names := make([]string, 0, len(headers))
+	last := ""
+	for _, name := range keys {
+		lower := strings.ToLower(name)
+		if lower == last {
+			continue
+		}
+		last = lower
+		names = append(names, lower)
+		b.WriteString(lower)
 		b.WriteByte(':')
-		b.WriteString(values[name])
+		b.WriteString(strings.Join(strings.Fields(headers[name]), " "))
 		b.WriteByte('\n')
 	}
 	return b.String(), strings.Join(names, ";")

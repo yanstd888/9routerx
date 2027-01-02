@@ -417,23 +417,25 @@ func TestGeminiWebRefusesAPrivateImageAddress(t *testing.T) {
 	}
 }
 
-// TestGeminiWebCarriesTheSessionToTheUploadHost pins the upload's cookie.
+// TestGeminiWebDoesNotCarryTheSessionToANonGoogleUploadHost pins where the
+// upload's cookie may go.
 //
 // The content-push service is a different host from the site, and a cookie jar
 // is per-host, so the session's cookies are not on the upload request unless
-// they are carried across. Google's own composer carries them. Without that,
-// a signed-in account's image is uploaded anonymously and the model cannot
-// resolve the attachment.
-//
-// The upload is served by a second server on purpose: an upload that went to
-// the site's own host would carry the cookie whether the copy happened or not.
-func TestGeminiWebCarriesTheSessionToTheUploadHost(t *testing.T) {
+// they are carried across. The upload host is named by the server, however, so
+// the copy stays inside Google and on https: a public but foreign host (this
+// test server) receives the upload without the session. The positive half of
+// the rule is pinned by
+// TestGeminiWebSharesTheSessionOnlyWithGoogleHostsOverHTTPS.
+func TestGeminiWebDoesNotCarryTheSessionToANonGoogleUploadHost(t *testing.T) {
 	upstream := newGeminiWebFakeUpstream(t)
 	upstream.streamBody = geminiWebStreamFixture("it is blue")
 	server := withGeminiWebUpstream(t, upstream)
 
 	var uploadCookie string
+	var uploadHits atomic.Int32
 	push := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		uploadHits.Add(1)
 		uploadCookie = r.Header.Get("cookie")
 		w.Write([]byte("/contrib_service/ttl_1d/test"))
 	}))
@@ -462,11 +464,11 @@ func TestGeminiWebCarriesTheSessionToTheUploadHost(t *testing.T) {
 		t.Fatalf("ForwardGeminiWeb() error = %v", err)
 	}
 
-	if !strings.Contains(uploadCookie, "__Secure-1PSID=psid-value") {
-		t.Errorf("the upload cookie = %q, want the session's __Secure-1PSID", uploadCookie)
+	if uploadHits.Load() == 0 {
+		t.Fatal("the upload host received no request; the test would prove nothing")
 	}
-	if !strings.Contains(uploadCookie, "SAPISID=sapisid-value") {
-		t.Errorf("the upload cookie = %q, want the session's SAPISID", uploadCookie)
+	if strings.Contains(uploadCookie, "__Secure-1PSID") || strings.Contains(uploadCookie, "SAPISID") {
+		t.Errorf("the upload cookie = %q, want no Google session cookie", uploadCookie)
 	}
 }
 

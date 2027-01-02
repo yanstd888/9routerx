@@ -166,16 +166,24 @@ func (b *ResponsesBridge) FeedFrames(frames []byte) {
 
 // OpenAIUsage returns the usage block accumulated from upstream Chat Completions chunks,
 // preserving cached tokens and reasoning tokens for usage accounting.
+//
+// The returned record is normalized for internal accounting: completion excludes
+// reasoning, because logUsage adds reasoning back into aggregates and pricing
+// charges it separately. The raw wire usage stays untouched in the bridge state.
 func (b *ResponsesBridge) OpenAIUsage() *translator.OpenAIUsage {
 	if b == nil {
 		return nil
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.state == nil {
+	if b.state == nil || b.state.RawUsage == nil {
 		return nil
 	}
-	return b.state.RawUsage
+	usage := *b.state.RawUsage
+	if usage.CompletionIncludesReasoning() {
+		usage.CompletionTokens = max(usage.CompletionTokens-usage.ReasoningTokens(), 0)
+	}
+	return &usage
 }
 
 // Close flushes whatever the upstream left open. A truncated stream must not

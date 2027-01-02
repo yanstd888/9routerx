@@ -114,7 +114,7 @@
       settings = data
       hydrate(data)
     } catch (err) {
-      const text = err instanceof Error ? err.message : 'Failed to load Hermes settings'
+      const text = err instanceof Error ? err.message : t('Failed to load Hermes settings')
       // A 404 means the profile vanished (deleted in another tab): fall back
       // to default and re-read the profile list rather than leaving a dead
       // selection on screen. The status code is the signal — the message text
@@ -292,7 +292,7 @@
               <button
                 type="button"
                 onclick={() => selectProfile(p.name)}
-                title="{p.isDefault ? 'Default profile' : p.command} — {STATUS_LABEL[status]}"
+                title="{p.isDefault ? t('Default profile') : p.command} — {t(STATUS_LABEL[status])}"
                 class="flex items-center gap-1.5 px-2 py-1 rounded border text-xs cursor-pointer transition-colors {p.name === activeProfile
                   ? 'border-brand-500 bg-brand-500/10 text-brand-500'
                   : 'bg-surface border-border text-text-muted hover:text-text-main'}"
@@ -449,7 +449,7 @@
       <div class="flex items-start justify-between pb-3 border-b border-border">
         <div>
           <h3 class="text-base font-bold text-text-main">{t('Hermes Agent — Manual Configuration')}</h3>
-          <p class="text-xs text-text-muted">Write these into {hermesHomeDir(activeProfile)} when you prefer to edit the files yourself.</p>
+          <p class="text-xs text-text-muted">{t("Write these into")} {hermesHomeDir(activeProfile)} {t("when you prefer to edit the files yourself.")}</p>
         </div>
         <button type="button" onclick={() => (showManualConfig = false)} class="text-text-muted hover:text-text-main cursor-pointer" title={t('Close')}>
           <X class="w-4 h-4" />

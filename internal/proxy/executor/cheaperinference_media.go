@@ -65,28 +65,12 @@ func cinfDetectMediaKinds(body []byte) cinfMediaKinds {
 			walk(nested, depth+1)
 		}
 	}
+	// The pin wraps all three carriers in one content array and inspects them
+	// generically (mediaParts.ts inspect), so a message whose content is a
+	// single object, an inline Responses input[] item, or Gemini
+	// contents[].parts[] all count. Walk each field with the same bounded
+	// walker instead of requiring an array-shaped content.
 	for _, field := range []json.RawMessage{probe.Messages, probe.Input, probe.Contents} {
-		var arr []json.RawMessage
-		if json.Unmarshal(field, &arr) == nil {
-			for _, message := range arr {
-				var m struct {
-					Content json.RawMessage `json:"content"`
-				}
-				if json.Unmarshal(message, &m) != nil || len(m.Content) == 0 {
-					continue
-				}
-				var parts []json.RawMessage
-				if json.Unmarshal(m.Content, &parts) != nil {
-					continue
-				}
-				for _, part := range parts {
-					walk(part, 0)
-				}
-			}
-			continue
-		}
-		// input/contents may be single objects or arrays of content parts
-		// (Responses shape) rather than message objects; scan them directly.
 		walk(field, 0)
 	}
 	return kinds
@@ -244,7 +228,7 @@ func cinfNormalizeMixedMedia(body []byte) []byte {
 		if !ok {
 			continue
 		}
-		rewritten, did := cinfRewriteCarriers(raw, &index)
+		rewritten, did := cinfRewriteCarriers(raw, &index, 0)
 		if did {
 			root[key] = rewritten
 			changed = true
@@ -262,7 +246,12 @@ func cinfNormalizeMixedMedia(body []byte) []byte {
 
 // cinfRewriteCarriers walks bounded content converting input_audio and
 // base64-data-URI video_url parts into {type:"file", file:{filename,file_data}}.
-func cinfRewriteCarriers(raw json.RawMessage, index *int) (json.RawMessage, bool) {
+// The walk is capped at cinfMaxDepth like cinfDetectMediaKinds so a deeply
+// nested body cannot drive quadratic re-unmarshal/re-marshal work.
+func cinfRewriteCarriers(raw json.RawMessage, index *int, depth int) (json.RawMessage, bool) {
+	if depth > cinfMaxDepth {
+		return raw, false
+	}
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
 		return raw, false
@@ -272,7 +261,7 @@ func cinfRewriteCarriers(raw json.RawMessage, index *int) (json.RawMessage, bool
 		changed := false
 		out := make([]json.RawMessage, len(arr))
 		for i, item := range arr {
-			out[i], _ = cinfRewriteCarriers(item, index)
+			out[i], _ = cinfRewriteCarriers(item, index, depth+1)
 			if string(out[i]) != string(item) {
 				changed = true
 			}
@@ -344,7 +333,7 @@ func cinfRewriteCarriers(raw json.RawMessage, index *int) (json.RawMessage, bool
 	}
 	changed := false
 	for key, nested := range obj {
-		rewritten, did := cinfRewriteCarriers(nested, index)
+		rewritten, did := cinfRewriteCarriers(nested, index, depth+1)
 		if did {
 			obj[key] = rewritten
 			changed = true

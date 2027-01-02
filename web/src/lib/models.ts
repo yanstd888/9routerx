@@ -33,6 +33,7 @@ export const PROVIDER_ID_TO_ALIAS: Record<string, string> = {
   "sumopod": "sp",
   "aimlapi": "aimlapi",
   "martllm": "martllm",
+  "aiapi-network": "aiapi-network",
   "subq": "subq",
   "cheapllm": "cheapllm",
   "powertokens": "pt",
@@ -2712,6 +2713,20 @@ export const BUILTIN_MODELS_BY_PROVIDER: Record<string, ProviderModel[]> = {
     {
       "id": "minimax/minimax-m3-1-flash",
       "name": "MiniMax M3.1 Flash"
+    }
+  ],
+"aiapi-network": [
+    {
+      "id": "deepseek-v4.1-flash",
+      "name": "DeepSeek V4.1 Flash"
+    },
+    {
+      "id": "glm-5.3-flash",
+      "name": "GLM 5.3 Flash"
+    },
+    {
+      "id": "gpt-6.1-terra",
+      "name": "GPT-6.1 Terra"
     }
   ],
 "sumopod": [

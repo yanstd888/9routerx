@@ -60,6 +60,11 @@ var (
 	// element formed a complete block or not.
 	deepSeekDSMLAnyOpen  = regexp.MustCompile(`<[｜|]{1,2}\s*DSML\s*[｜|]{1,2}`)
 	deepSeekDSMLAnyClose = regexp.MustCompile(`</[｜|]{1,2}\s*DSML\s*[｜|]{1,2}`)
+
+	// The element name of a tag. A closer may be spelled without its slash, so
+	// the name is the only way to tell `<｜｜invoke>` closing an invoke from the
+	// opener that starts one.
+	deepSeekDSMLTagName = regexp.MustCompile(`</?[｜|]{1,2}\s*DSML\s*[｜|]{1,2}\s*([A-Za-z][A-Za-z0-9]*)`)
 )
 
 // deepSeekHasDSML reports whether an answer contains the namespace at all.
@@ -273,6 +278,28 @@ type deepSeekDSMLScrubber struct {
 	// depth counts unclosed DSML elements while standing inside a block.
 	// Positive means the current position is markup being dropped.
 	depth int
+	// open names every element whose closer has not arrived, innermost last.
+	// A closer may be written without its slash, so the name is what tells
+	// `<｜｜invoke>` closing a block from `<｜｜invoke>` starting one.
+	open []string
+}
+
+// track folds one tag into the open-element stack.
+//
+// A tag with a slash always closes. A tag without one closes only when it
+// names the innermost open element: the format spells closers both ways, and
+// counting a no-slash closer as an opener left the depth positive forever, so
+// the prose after a balanced block was dropped as if it were still markup.
+func (s *deepSeekDSMLScrubber) track(tag deepSeekDSMLTag) {
+	switch {
+	case tag.openDelta < 0 && len(s.open) > 0:
+		s.open = s.open[:len(s.open)-1]
+	case tag.openDelta > 0 && len(s.open) > 0 && s.open[len(s.open)-1] == tag.name:
+		s.open = s.open[:len(s.open)-1]
+	case tag.openDelta > 0:
+		s.open = append(s.open, tag.name)
+	}
+	s.depth = len(s.open)
 }
 
 // scrub consumes as much of tail as is decidable and returns the clean text
@@ -288,10 +315,7 @@ func (s *deepSeekDSMLScrubber) scrub(tail string) (string, int) {
 				return out.String(), off
 			}
 			off += tag.end
-			s.depth += tag.openDelta
-			if s.depth < 0 {
-				s.depth = 0
-			}
+			s.track(tag)
 			continue
 		}
 
@@ -315,6 +339,9 @@ func (s *deepSeekDSMLScrubber) scrub(tail string) (string, int) {
 			// the markup leak through as text while the rest is skipped. The
 			// next fragment decides whether it was markup or prose.
 			if cut := dsmlTagPrefixCut(tail[off:]); cut >= 0 {
+				// Only the undecided `<` prefix is held; the prose in front
+				// of it is decided, so emit it before reporting it consumed.
+				out.WriteString(tail[off : off+cut])
 				return out.String(), off + cut
 			}
 			out.WriteString(tail[off:])
@@ -328,9 +355,7 @@ func (s *deepSeekDSMLScrubber) scrub(tail string) (string, int) {
 			// The tag is not complete yet; hold from its start.
 			return out.String(), off
 		}
-		if tag.openDelta > 0 {
-			s.depth = 1
-		}
+		s.track(tag)
 		off += tag.end
 	}
 	return out.String(), off
@@ -406,8 +431,9 @@ func dsmlTagPrefixCut(s string) int {
 
 // deepSeekDSMLTag is one complete DSML tag found in text.
 type deepSeekDSMLTag struct {
-	openDelta int // +1 opening, -1 closing
-	end       int // offset just past the tag's `>`
+	openDelta int    // +1 opening, -1 closing
+	end       int    // offset just past the tag's `>`
+	name      string // element name, e.g. "invoke"
 }
 
 // deepSeekNextDSMLTag finds the next complete DSML tag — open or close — in
@@ -439,7 +465,11 @@ func deepSeekNextDSMLTag(text string) (deepSeekDSMLTag, bool) {
 	if len(text) > start+1 && text[start+1] == '/' {
 		openDelta = -1
 	}
-	return deepSeekDSMLTag{openDelta: openDelta, end: start + tagEnd + 1}, true
+	tag := deepSeekDSMLTag{openDelta: openDelta, end: start + tagEnd + 1}
+	if name := deepSeekDSMLTagName.FindStringSubmatch(text[start:tag.end]); name != nil {
+		tag.name = name[1]
+	}
+	return tag, true
 }
 
 // deepSeekStripDSML removes every DSML element from an answer.

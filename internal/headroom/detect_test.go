@@ -1,7 +1,11 @@
 // 9RouterX — ported & modified by https://github.com/yanstd888/ — https://t.me/aiclub_id
 package headroom
 
-import "testing"
+import (
+	"context"
+	"testing"
+	"time"
+)
 
 func TestIsLoopbackHeadroomUrl(t *testing.T) {
 	loopback := []string{
@@ -83,15 +87,71 @@ func TestParsePipList(t *testing.T) {
 }
 
 func TestGetInstalledHeadroomExtras(t *testing.T) {
-	python := FindPython310()
+	python := FindPython310(context.Background())
 	if python == "" {
 		t.Skip("no python found")
 	}
-	st := GetInstalledHeadroomExtras(python)
+	st := GetInstalledHeadroomExtras(context.Background(), python)
 	if !st.Installed {
 		t.Skip("headroom-ai not installed in environment")
 	}
 	if st.Version == "" {
 		t.Errorf("expected non-empty version")
+	}
+}
+
+func TestAbsentHeadroomSkipsPythonProbe(t *testing.T) {
+	orig := runOutput
+	defer func() { runOutput = orig }()
+
+	var calls [][]string
+	runOutput = func(ctx context.Context, name string, args ...string) (string, error) {
+		calls = append(calls, append([]string{name}, args...))
+		return "", context.DeadlineExceeded
+	}
+
+	start := time.Now()
+	if got := FindPython310(context.Background()); got != "" {
+		t.Fatalf("FindPython310() = %q, want empty when headroom absent", got)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("FindPython310() spawned %d probes (%v), want only which/where headroom", len(calls), calls)
+	}
+	if calls[0][0] != whichCommand() || len(calls[0]) != 2 || calls[0][1] != "headroom" {
+		t.Fatalf("unexpected probe: %v", calls[0])
+	}
+
+	calls = nil
+	st := GetHeadroomStatus(context.Background(), "http://127.0.0.1:1")
+	if st["installed"] != false {
+		t.Errorf("installed = %v, want false", st["installed"])
+	}
+	if st["python"] != nil {
+		t.Errorf("python = %v, want nil", st["python"])
+	}
+	if len(calls) != 1 {
+		t.Fatalf("GetHeadroomStatus() spawned %d probes (%v), want only which/where headroom", len(calls), calls)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("absent-headroom detection took %s, want bounded", elapsed)
+	}
+}
+
+func TestFindHeadroomBinaryPassesContext(t *testing.T) {
+	orig := runOutput
+	defer func() { runOutput = orig }()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var sawDone bool
+	runOutput = func(c context.Context, name string, args ...string) (string, error) {
+		sawDone = c.Err() != nil
+		return "", c.Err()
+	}
+	if got := FindHeadroomBinary(ctx); got != "" {
+		t.Fatalf("FindHeadroomBinary(cancelled) = %q, want empty", got)
+	}
+	if !sawDone {
+		t.Fatal("FindHeadroomBinary did not propagate the caller context")
 	}
 }

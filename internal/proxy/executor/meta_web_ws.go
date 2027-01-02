@@ -380,17 +380,27 @@ func (r *metaWSChatResult) accumulate(events []map[string]any) {
 				viewModel, _ := s["view_model"].(map[string]any)
 				primitive, _ := viewModel["primitive"].(map[string]any)
 				text, _ := primitive["text"].(string)
-				if text != "" && text != accumulated.String() {
-					delta := text
-					if accumulated.Len() > 0 && strings.HasPrefix(text, accumulated.String()) {
-						delta = text[accumulated.Len():]
-					}
-					if delta != "" {
+				if text == "" {
+					continue
+				}
+				// Only the first text-bearing section carries the streamed
+				// answer; patch events also target sections/0 only.
+				switch {
+				case accumulated.Len() == 0:
+					r.deltas = append(r.deltas, text)
+				case strings.HasPrefix(text, accumulated.String()):
+					if delta := text[accumulated.Len():]; delta != "" {
 						r.deltas = append(r.deltas, delta)
 					}
-					accumulated.Reset()
-					accumulated.WriteString(text)
+				default:
+					// Snapshot was rewritten, not extended: the earlier deltas
+					// no longer describe the text, so replace them instead of
+					// appending the whole snapshot as a duplicate.
+					r.deltas = []string{text}
 				}
+				accumulated.Reset()
+				accumulated.WriteString(text)
+				break
 			}
 		case "patch":
 			// operations[].op = "delta", path = "/sections/0/view_model/primitive/text".

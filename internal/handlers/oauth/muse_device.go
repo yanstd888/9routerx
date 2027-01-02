@@ -63,10 +63,48 @@ func musePendingMintGet(code string) (musePendingMint, bool) {
 	}
 	pm, ok := v.(musePendingMint)
 	if !ok || time.Since(pm.createdAt) > musePendingMintTTL {
-		musePendingMints.Delete(code)
+		// CompareAndDelete, not Delete: an unconditional delete could drop
+		// a fresh entry a concurrent poll stored after our Load.
+		musePendingMints.CompareAndDelete(code, v)
 		return musePendingMint{}, false
 	}
 	return pm, true
+}
+
+// musePendingMintClaim records one mint attempt for code and reports whether
+// this poll may run the mint, together with the entry it now owns. A
+// Load-then-Store is not atomic: two concurrent polls could both mint past the
+// retry cap, and a Store after another poll's Delete resurrected a spent
+// entry. CompareAndSwap makes exactly one poll win the last attempt and can
+// never resurrect. reused says the account token came from the stored entry:
+// then the entry must still exist, so a swap against a deleted one is dropped
+// instead of recreated.
+func musePendingMintClaim(code, accountToken string, reused bool) (musePendingMint, bool) {
+	for {
+		pm, ok := musePendingMintGet(code)
+		if !ok {
+			if reused {
+				// Another poll already dropped the entry (exhausted or
+				// expired); recreating it would restart the retry budget
+				// for a device code that is already spent.
+				return musePendingMint{}, false
+			}
+			pm = musePendingMint{accountToken: accountToken, mintTries: 1, createdAt: time.Now()}
+			if _, loaded := musePendingMints.LoadOrStore(code, pm); !loaded {
+				return pm, true
+			}
+			continue
+		}
+		if pm.mintTries >= musePendingMintMaxTries {
+			return pm, false
+		}
+		next := pm
+		next.accountToken = accountToken
+		next.mintTries++
+		if musePendingMints.CompareAndSwap(code, pm, next) {
+			return next, true
+		}
+	}
 }
 
 // errMuseMintTransient marks a key-mint failure worth retrying on a later
@@ -122,8 +160,10 @@ func musePoll(ctx context.Context, code string) (deviceTokens, error) {
 	// key mint did not finish, reuse the remembered account token and skip the
 	// exchange: the user must not approve in the browser twice.
 	access := ""
+	reused := false
 	if pm, ok := musePendingMintGet(code); ok {
 		access = pm.accountToken
+		reused = true
 	}
 	if access == "" {
 		form := url.Values{
@@ -161,17 +201,18 @@ func musePoll(ctx context.Context, code string) (deviceTokens, error) {
 		}
 	}
 
+	// Claim the attempt before minting: concurrent polls of one device code
+	// serialize here, so the retry cap is counted exactly and only one poll
+	// mints the last allowed try.
+	pm, claimed := musePendingMintClaim(code, access, reused)
+	if !claimed {
+		return t, errors.New("mint_pending: Muse key mint already in flight or out of retries")
+	}
+
 	key, err := museMintKey(ctx, access)
 	if err != nil {
 		if errors.Is(err, errMuseMintTransient) {
-			pm, _ := musePendingMintGet(code)
-			pm.accountToken = access
-			pm.mintTries++
-			if pm.createdAt.IsZero() {
-				pm.createdAt = time.Now()
-			}
 			if pm.mintTries < musePendingMintMaxTries {
-				musePendingMints.Store(code, pm)
 				// devicePoll maps any "*pending*" message to the pending
 				// status, so the modal keeps polling with the same device
 				// code and the next poll retries only the mint.

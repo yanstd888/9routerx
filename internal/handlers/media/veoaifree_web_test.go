@@ -7,6 +7,8 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	json "encoding/json/v2"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -231,3 +233,48 @@ func TestVeoFreeArtifactGuards(t *testing.T) {
 		}
 	})
 }
+
+// The response body outlives veoFreeDo: reading it after the call returns must
+// not hit the call's timeout cancel (the body's Close releases it instead).
+func TestVeoFreeBodyReadAfterReturn(t *testing.T) {
+	var callCtx context.Context
+	prevClient, prevAllow := veoFreeClient, veoFreeAllowPrivateHosts
+	veoFreeAllowPrivateHosts = true
+	veoFreeClient = &http.Client{Transport: veoFreeRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		callCtx = r.Context()
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{},
+			Body:       io.NopCloser(strings.NewReader("payload")),
+		}, nil
+	})}
+	t.Cleanup(func() {
+		veoFreeClient = prevClient
+		veoFreeAllowPrivateHosts = prevAllow
+	})
+
+	resp, err := veoFreeDo(context.Background(), &veoFreeSession{}, http.MethodGet, veoFreeBaseURL, nil, nil)
+	if err != nil {
+		t.Fatalf("veoFreeDo: %v", err)
+	}
+	if err := callCtx.Err(); err != nil {
+		t.Fatalf("request context cancelled before the body was read: %v", err)
+	}
+	buf, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading the body after veoFreeDo returned: %v", err)
+	}
+	if got, want := string(buf), "payload"; got != want {
+		t.Fatalf("body = %q, want %q", got, want)
+	}
+	if err := resp.Body.Close(); err != nil {
+		t.Fatalf("Body.Close: %v", err)
+	}
+	if err := callCtx.Err(); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Body.Close must release the call timeout, context error = %v", err)
+	}
+}
+
+type veoFreeRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f veoFreeRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

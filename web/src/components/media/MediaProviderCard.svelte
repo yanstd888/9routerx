@@ -104,13 +104,13 @@
               <span class="text-xs text-text-muted">{t('No connections')}</span>
             {:else}
               {#if connected > 0}
-                <Badge variant="success" size="sm" dot>{connected} Connected</Badge>
+                <Badge variant="success" size="sm" dot>{connected} {t("Connected")}</Badge>
               {/if}
               {#if error > 0}
-                <Badge variant="error" size="sm" dot>{error} Error</Badge>
+                <Badge variant="error" size="sm" dot>{error} {t("Error")}</Badge>
               {/if}
               {#if connected === 0 && error === 0}
-                <Badge variant="default" size="sm">{total} Added</Badge>
+                <Badge variant="default" size="sm">{total} {t("Added")}</Badge>
               {/if}
             {/if}
           </div>

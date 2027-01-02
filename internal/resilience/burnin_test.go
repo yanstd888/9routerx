@@ -2,6 +2,7 @@
 package resilience
 
 import (
+	"sync"
 	"testing"
 	"time"
 )
@@ -134,6 +135,46 @@ func TestBurninNilSafe(t *testing.T) {
 		t.Error("nil tracker must dispatch")
 	}
 	tr.Record("c1", 429) // must not panic
+}
+
+// TestPackageBurninShouldDispatchExpiresHealEntry proves the package-level
+// entry point used by account selection drives the timer transitions and
+// drops an expired entry, instead of leaving it in the map forever.
+func TestPackageBurninShouldDispatchExpiresHealEntry(t *testing.T) {
+	t.Setenv("BURNIN_ENABLED", "1")
+	t.Cleanup(func() {
+		burnin = nil
+		burninOnce = sync.Once{}
+	})
+
+	// Create the package tracker, then pin its clock to the first failure's
+	// window start before feeding the second outcome.
+	BurninRecord("c1", 429)
+	burnin.mu.Lock()
+	base := burnin.conns["c1"].windowStart
+	burnin.mu.Unlock()
+	setNow := func(d time.Duration) {
+		burnin.mu.Lock()
+		burnin.now = func() time.Time { return base.Add(d) }
+		burnin.mu.Unlock()
+	}
+	setNow(0)
+	BurninRecord("c1", 429) // suspect
+
+	setNow(6 * time.Minute)          // suspect window elapsed
+	if !BurninShouldDispatch("c1") { // suspect → heal, first of the 1-in-5
+		t.Fatal("first heal probe must dispatch")
+	}
+	setNow(12 * time.Minute)         // heal window elapsed
+	if !BurninShouldDispatch("c1") { // heal → normal, entry deleted
+		t.Fatal("expired heal must dispatch")
+	}
+	burnin.mu.Lock()
+	_, ok := burnin.conns["c1"]
+	burnin.mu.Unlock()
+	if ok {
+		t.Fatal("expired heal entry must be removed from the map")
+	}
 }
 
 // TestWindowedLRUOnlyTopN proves that with ROTATION_WINDOW=3 out of 5

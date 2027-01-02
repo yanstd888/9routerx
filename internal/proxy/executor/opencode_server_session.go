@@ -195,8 +195,9 @@ func invalidateOpenCodeServerCatalog(base string) {
 }
 func opencodeServerCatalog(ctx context.Context, client *http.Client, base string) (map[string]opencodeServerModel, error) {
 	opencodeServerCatalogMu.Lock()
-	defer opencodeServerCatalogMu.Unlock()
-	if entry := opencodeServerCatalogs[base]; entry != nil && time.Since(entry.at) < opencodeServerCatalogTTL {
+	entry := opencodeServerCatalogs[base]
+	opencodeServerCatalogMu.Unlock()
+	if entry != nil && time.Since(entry.at) < opencodeServerCatalogTTL {
 		return entry.models, nil
 	}
 	var models map[string]opencodeServerModel
@@ -211,7 +212,9 @@ func opencodeServerCatalog(ctx context.Context, client *http.Client, base string
 		// A catalog outage must not break a model already known from the pin.
 		models = opencodeServerSeedCatalog()
 	}
+	opencodeServerCatalogMu.Lock()
 	opencodeServerCatalogs[base] = &opencodeServerCatalogEntry{at: time.Now(), models: models}
+	opencodeServerCatalogMu.Unlock()
 	return models, nil
 }
 func opencodeServerSeedCatalog() map[string]opencodeServerModel {

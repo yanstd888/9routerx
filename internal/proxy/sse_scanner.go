@@ -11,12 +11,21 @@ import (
 	"time"
 
 	"errors"
+	"fmt"
+
 	"github.com/yanstd888/9routerx/internal/constants"
 )
 
 // maxScanLineSize bounds one SSE line (a tool call or an inline image can be
 // megabytes), replacing the literal the Buffer call used to carry.
 const maxScanLineSize = 10 * 1024 * 1024
+
+// ErrUpstreamStreamTooLong reports a stream that ran past
+// constants.MaxUpstreamBodyBytes. A bare io.LimitReader stops at the cap and
+// hands the scanner a clean EOF, so a truncated response would be relayed as
+// a finished one; the extra byte read past the cap is what tells the two
+// apart.
+var ErrUpstreamStreamTooLong = fmt.Errorf("upstream stream exceeds %d bytes", constants.MaxUpstreamBodyBytes)
 
 // scanBufPool recycles the scanner's read buffer. Every relayed stream pays
 // one scanEvents call (a usage re-scan pays another), so allocating a fresh
@@ -172,7 +181,10 @@ func (w *idleWatch) scan(scanner *bufio.Scanner, r io.Reader) bool {
 func scanEvents(r io.Reader, w *idleWatch, onEvent func(SSEEvent) bool) error {
 	// EX-02: bound the whole stream, not just one line — a peer that keeps
 	// sending lines would otherwise grow the relay's buffers without limit.
-	scanner := bufio.NewScanner(io.LimitReader(r, constants.MaxUpstreamBodyBytes))
+	// One byte past the cap is read so an over-long stream is reported as an
+	// error (see ErrUpstreamStreamTooLong) instead of ending as a clean EOF.
+	limited := &io.LimitedReader{R: r, N: constants.MaxUpstreamBodyBytes + 1}
+	scanner := bufio.NewScanner(limited)
 	bufp := scanBufPool.Get().(*[]byte)
 	defer func() {
 		*bufp = (*bufp)[:cap(*bufp)]
@@ -227,7 +239,13 @@ func scanEvents(r io.Reader, w *idleWatch, onEvent func(SSEEvent) bool) error {
 			line = scanner.Bytes()
 		default:
 			emit()
-			return scanErr(scanner, w)
+			err := scanErr(scanner, w)
+			if err == nil && limited.N == 0 {
+				// The probe byte was consumed, so the upstream still had
+				// more to send: this is a truncation, not an end.
+				return ErrUpstreamStreamTooLong
+			}
+			return err
 		}
 
 		// Blank line terminates the current event.
@@ -248,7 +266,10 @@ func scanEvents(r io.Reader, w *idleWatch, onEvent func(SSEEvent) bool) error {
 			if len(chunk) > 0 && chunk[0] == ' ' {
 				chunk = chunk[1:]
 			}
-			dataLines = append(dataLines, chunk)
+			// chunk aliases the scanner's buffer, which the next Scan reuses
+			// (it can shift the stream's tail over the line just returned), so
+			// a line held until the event's blank line must own its bytes.
+			dataLines = append(dataLines, append([]byte(nil), chunk...))
 		case bytes.HasPrefix(line, []byte("event:")):
 			event = sseFieldValue(line, "event:")
 		case bytes.HasPrefix(line, []byte("id:")):

@@ -127,7 +127,7 @@
           <p class="mt-2 font-semibold text-text-main">{sourceLabel[s.source] ?? s.source}</p>
           {#each s.top5 ?? [] as row (row.provider ?? row.model)}
             <p class="text-text-muted">
-              {row.provider ?? row.model}: {row.tokensSaved.toLocaleString()} tokens
+              {row.provider ?? row.model}: {row.tokensSaved.toLocaleString()} {t("tokens")}
               {#if row.usd > 0}· ${row.usd.toFixed(2)}{/if}
             </p>
           {/each}

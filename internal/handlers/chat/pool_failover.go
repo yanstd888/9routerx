@@ -283,6 +283,12 @@ type poolAttempt struct {
 	url  string
 }
 
+// AssignedProxy reports that every member of the pool is an egress path the
+// operator chose. proxy.ProxiesViaAssignment reads it to refuse the direct
+// replay on a pool failure even when the pool is not strict: re-dialing direct
+// would answer the request from the host's real IP.
+func (t *poolFailoverTransport) AssignedProxy() bool { return true }
+
 func (t *poolFailoverTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	bodyHandedOff := false
 	defer func() {

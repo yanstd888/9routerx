@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	json "encoding/json/v2"
 	"fmt"
@@ -263,33 +264,39 @@ var (
 	pplxSessionStore  = pplxSessionStoreFn
 )
 
-// pplxSessionKey is FNV-1a 32-bit over "role:content" lines, hex 8 — the
-// same derivation the upstream uses for its session cache.
-func pplxSessionKey(history []pplxHistoryItem) string {
+// pplxSessionScope binds a continuation entry to the credential and system
+// contract that produced it: two callers sharing a prompt prefix can never
+// continue each other's backend conversation. The credential is hashed, never
+// kept in the clear.
+func pplxSessionScope(cookieHeader, system string) string {
+	sum := sha256.Sum256([]byte(cookieHeader + "\x00" + system))
+	return hex.EncodeToString(sum[:])
+}
+
+// pplxSessionKey is SHA-256 over the scope and the "role:content" lines, hex
+// 64. The scope keeps entries per credential/system; the 256-bit digest makes
+// an accidental collision between two histories implausible.
+func pplxSessionKey(scope string, history []pplxHistoryItem) string {
 	var parts strings.Builder
+	parts.WriteString(scope)
+	parts.WriteString("\n")
 	for _, h := range history {
 		parts.WriteString(h.role)
 		parts.WriteString(":")
 		parts.WriteString(h.content)
 		parts.WriteString("\n")
 	}
-	hash := uint64(0x811c9dc5)
-	for _, b := range []byte(parts.String()) {
-		hash ^= uint64(b)
-		hash *= 0x01000193
-		hash &^= 0 >> 63 // keep 32-bit semantics via mask below
-		hash &= 0xFFFFFFFF
-	}
-	return fmt.Sprintf("%08x", hash)
+	sum := sha256.Sum256([]byte(parts.String()))
+	return hex.EncodeToString(sum[:])
 }
 
-// pplxSessionLookupFn returns the stored backend uuid for this history when
-// one is fresh enough to continue the conversation.
-func pplxSessionLookupFn(history []pplxHistoryItem) string {
+// pplxSessionLookupFn returns the stored backend uuid for this scope and
+// history when one is fresh enough to continue the conversation.
+func pplxSessionLookupFn(scope string, history []pplxHistoryItem) string {
 	if len(history) == 0 {
 		return ""
 	}
-	key := pplxSessionKey(history)
+	key := pplxSessionKey(scope, history)
 	now := pplxSessionClock()
 	pplxSessionMu.Lock()
 	defer pplxSessionMu.Unlock()
@@ -305,9 +312,10 @@ func pplxSessionLookupFn(history []pplxHistoryItem) string {
 }
 
 // pplxSessionStoreFn records the backend uuid a completed turn produced,
-// keyed by the history that turn extended (history + current + answer), so
-// the next turn with the same prefix continues the same backend session.
-func pplxSessionStoreFn(history []pplxHistoryItem, current, answer, backendUUID string) {
+// keyed by the scope and the history that turn extended (history + current +
+// answer), so the next turn from the same credential and system contract
+// continues the same backend session.
+func pplxSessionStoreFn(scope string, history []pplxHistoryItem, current, answer, backendUUID string) {
 	if backendUUID == "" {
 		return
 	}
@@ -315,7 +323,7 @@ func pplxSessionStoreFn(history []pplxHistoryItem, current, answer, backendUUID 
 	extended = append(extended, history...)
 	extended = append(extended, pplxHistoryItem{role: "user", content: current})
 	extended = append(extended, pplxHistoryItem{role: "assistant", content: answer})
-	key := pplxSessionKey(extended)
+	key := pplxSessionKey(scope, extended)
 	now := pplxSessionClock()
 	pplxSessionMu.Lock()
 	defer pplxSessionMu.Unlock()
@@ -879,13 +887,14 @@ func ForwardPerplexityWeb(w http.ResponseWriter, req *Request) error {
 
 	parsed := pplxParseOpenAIMessages(messages)
 	toolsHint := pplxFormatToolsHint(body["tools"])
-	followUpUUID := pplxSessionLookup(parsed.history)
+	cookieHeader := pplxCookieHeader(req.APIKey)
+	sessionScope := pplxSessionScope(cookieHeader, parsed.system)
+	followUpUUID := pplxSessionLookup(sessionScope, parsed.history)
 	query := pplxBuildQuery(parsed, toolsHint, followUpUUID)
 	if strings.TrimSpace(query) == "" {
 		return proxy.UpstreamFailure(http.StatusBadRequest, "perplexity-web: empty query after processing")
 	}
 
-	cookieHeader := pplxCookieHeader(req.APIKey)
 	if cookieHeader == "" {
 		return proxy.UpstreamFailure(http.StatusUnauthorized,
 			"perplexity-web needs a __Secure-next-auth.session-token cookie — paste the session-token value (or the whole Cookie header) from a logged-in perplexity.ai browser into the connection")
@@ -928,9 +937,9 @@ func ForwardPerplexityWeb(w http.ResponseWriter, req *Request) error {
 
 	responseID := "chatcmpl-pplx-" + pplxUUID()[:12]
 	if req.IsStream {
-		return pplxStreamToClient(w, req, response.Body, modelName, responseID, parsed, followUpUUID)
+		return pplxStreamToClient(w, req, response.Body, modelName, responseID, parsed, followUpUUID, sessionScope)
 	}
-	return pplxCollectToClient(w, req, response.Body, modelName, responseID, parsed, followUpUUID)
+	return pplxCollectToClient(w, req, response.Body, modelName, responseID, parsed, followUpUUID, sessionScope)
 }
 
 // pplxStatusFailure maps a refused turn onto the failure the router acts on,
@@ -961,7 +970,7 @@ func pplxStatusFailure(status int, bodySnippet string) error {
 // pplxStreamToClient relays the upstream event stream as OpenAI SSE chunks:
 // a role chunk, thinking deltas under reasoning_content, content deltas
 // through the response cleaner, and a terminal stop + [DONE].
-func pplxStreamToClient(w http.ResponseWriter, req *Request, upstream io.Reader, model, responseID string, parsed pplxParsedMessages, followUpUUID string) error {
+func pplxStreamToClient(w http.ResponseWriter, req *Request, upstream io.Reader, model, responseID string, parsed pplxParsedMessages, followUpUUID, sessionScope string) error {
 	hw := proxy.NewHeartbeatWriter(req.Ctx, w, 0)
 	defer func() { _ = hw.Close() }()
 	flusher := proxy.WriteSSEHeaders(hw)
@@ -1027,14 +1036,23 @@ func pplxStreamToClient(w http.ResponseWriter, req *Request, upstream io.Reader,
 		emitErr = scanErr
 	}
 
-	// The turn's ledger entry: the answer as it finally stood, so the next
-	// request with the same history continues this backend session.
-	answer := state.currentAnswer()
-	pplxSessionStore(parsed.history, parsed.current, pplxCleanResponse(answer, true), state.backendUUID)
-
 	if emitErr != nil {
-		return proxy.UpstreamFailure(http.StatusBadGateway, "perplexity-web: upstream stream failed: "+emitErr.Error())
+		// HTTP 200 is already on the wire, so a returned error would be read
+		// as retryable by the fallback layer, which would append a second
+		// payload to this same response. Close the stream in-band instead.
+		_, _ = hw.Write(proxy.BuildStreamErrorBytes(http.StatusBadGateway,
+			"perplexity-web: upstream stream failed: "+emitErr.Error(), proxy.SSEFormatOpenAI))
+		if flusher != nil {
+			flusher.Flush()
+		}
+		return nil
 	}
+
+	// The turn's ledger entry: the answer as it finally stood, so the next
+	// request with the same history continues this backend session. Only a
+	// clean turn is recorded: a failed one must not be cached as complete.
+	answer := state.currentAnswer()
+	pplxSessionStore(sessionScope, parsed.history, parsed.current, pplxCleanResponse(answer, true), state.backendUUID)
 	_ = emit(map[string]any{}, "stop")
 	if _, err := hw.Write([]byte("data: [DONE]\n\n")); err == nil && flusher != nil {
 		flusher.Flush()
@@ -1045,7 +1063,7 @@ func pplxStreamToClient(w http.ResponseWriter, req *Request, upstream io.Reader,
 // pplxCollectToClient buffers the upstream event stream into one
 // chat.completion document, with the thinking narration under
 // reasoning_content and an estimated usage block.
-func pplxCollectToClient(w http.ResponseWriter, req *Request, upstream io.Reader, model, responseID string, parsed pplxParsedMessages, followUpUUID string) error {
+func pplxCollectToClient(w http.ResponseWriter, req *Request, upstream io.Reader, model, responseID string, parsed pplxParsedMessages, followUpUUID, sessionScope string) error {
 	state := &pplxExtractState{}
 	scanErr := pplxScanSSE(upstream, func(event map[string]any) bool {
 		_, _, done, err := state.pplxExtractContent(event)
@@ -1060,7 +1078,7 @@ func pplxCollectToClient(w http.ResponseWriter, req *Request, upstream io.Reader
 
 	answer := pplxCleanResponse(state.currentAnswer(), true)
 	thinking := strings.Join(state.thinkingParts, "\n")
-	pplxSessionStore(parsed.history, parsed.current, answer, state.backendUUID)
+	pplxSessionStore(sessionScope, parsed.history, parsed.current, answer, state.backendUUID)
 
 	message := map[string]any{"role": "assistant", "content": answer}
 	if thinking != "" {

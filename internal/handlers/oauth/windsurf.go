@@ -82,10 +82,10 @@ func windsurfSeatPost(ctx context.Context, baseURL, path string, body any) (map[
 // HandleWindsurfAuthorize returns the windsurf.com signin URL.
 // GET /api/oauth/windsurf/authorize
 func (h *OAuthHandler) HandleWindsurfAuthorize(w http.ResponseWriter, r *http.Request) {
-	redirectURI := callbackRedirectURI(r)
-	state := r.URL.Query().Get("state")
+	redirectURI := callbackRedirectURI(r, h.settingsRaw())
+	state := queryOrRandomState(w, r)
 	if state == "" {
-		state = randomString(32)
+		return
 	}
 	p := url.Values{
 		"response_type": {"token"}, "client_id": {windsurfClientID},

@@ -42,7 +42,7 @@
   function parse() {
     parseError = ''
     if (!pasted.trim()) {
-      parseError = 'Paste a share link, a 9routerx:// token, or the contents of a .9routerx.json file.'
+      parseError = t('Paste a share link, a 9routerx:// token, or the contents of a .9routerx.json file.')
       return
     }
     let links: ProviderShareLink[] | null

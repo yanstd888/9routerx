@@ -366,3 +366,50 @@ func TestStripCodexStoredItemReferences_PreserveLitePrefix(t *testing.T) {
 		t.Errorf("expected msg_dev1 to be stripped on classic model, got %v", devItemClassic["id"])
 	}
 }
+
+// A client include list (e.g. logprobs) must be preserved, but the reasoning
+// continuity entry is still required when reasoning effort is active: the old
+// early return on any non-nil include dropped reasoning.encrypted_content.
+func TestInjectCodexReasoningInclude_MergesClientInclude(t *testing.T) {
+	envelope := map[string]any{
+		"include":   []any{"logprobs"},
+		"reasoning": map[string]any{"effort": "high"},
+		"store":     false,
+	}
+
+	if !injectCodexReasoningInclude(envelope) {
+		t.Fatal("expected include to be changed when reasoning.encrypted_content is missing")
+	}
+	list, ok := envelope["include"].([]any)
+	if !ok || len(list) != 2 || list[0] != "logprobs" || list[1] != "reasoning.encrypted_content" {
+		t.Errorf("include = %v, want [logprobs reasoning.encrypted_content]", envelope["include"])
+	}
+}
+
+func TestInjectCodexReasoningInclude_DoesNotDuplicate(t *testing.T) {
+	envelope := map[string]any{
+		"include":   []any{"reasoning.encrypted_content"},
+		"reasoning": map[string]any{"effort": "high"},
+	}
+
+	if injectCodexReasoningInclude(envelope) {
+		t.Error("include already carries reasoning.encrypted_content, expected no change")
+	}
+	if list := envelope["include"].([]any); len(list) != 1 {
+		t.Errorf("include = %v, want exactly one entry", list)
+	}
+}
+
+func TestInjectCodexReasoningInclude_LeavesNonArrayIncludeAlone(t *testing.T) {
+	envelope := map[string]any{
+		"include":   "logprobs",
+		"reasoning": map[string]any{"effort": "high"},
+	}
+
+	if injectCodexReasoningInclude(envelope) {
+		t.Error("a non-array include must be left untouched")
+	}
+	if envelope["include"] != "logprobs" {
+		t.Errorf("include = %v, want %q", envelope["include"], "logprobs")
+	}
+}

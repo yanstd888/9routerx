@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -353,5 +354,57 @@ func TestSuggestedModelsFreepiNoModelsFailsSoft(t *testing.T) {
 	}
 	if len(out.Data) != 0 {
 		t.Errorf("models:null produced %d rows, want 0", len(out.Data))
+	}
+}
+
+// TestSuggestedModelsRedirectIsGuarded pins triage 203: the URL guard judged
+// only the first URL, and behind an egress proxy the dialer sees only the
+// proxy's address, so a 302 Location pointed the fetch at an internal target
+// unchecked. Every hop must pass the same guards as the initial URL.
+func TestSuggestedModelsRedirectIsGuarded(t *testing.T) {
+	t.Setenv("ALLOW_PRIVATE_NETWORKING", "true")
+
+	var targetHits int
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetHits++
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"data":[]}`))
+	}))
+	defer target.Close()
+
+	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/metadata" {
+			http.Redirect(w, r, "http://169.254.169.254/latest/meta-data/", http.StatusFound)
+			return
+		}
+		// Loopback is permitted above, so the dialer would follow this hop;
+		// only the URL guard (embedded credentials) refuses it. Without the
+		// CheckRedirect hook the target below is fetched.
+		http.Redirect(w, r, strings.Replace(target.URL, "http://", "http://user:pass@", 1)+"/", http.StatusFound)
+	}))
+	defer feed.Close()
+
+	for _, tc := range []struct{ name, path string }{
+		{"metadata", "/metadata"},
+		{"credentials", "/feed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet,
+				"/api/providers/suggested-models?url="+url.QueryEscape(feed.URL+tc.path)+"&type=opencode-free", nil)
+			rec := httptest.NewRecorder()
+			HandleSuggestedModels(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+			}
+			var out struct {
+				Data []suggestedModel `json:"data"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Data) != 0 {
+				t.Fatalf("expected empty data, got %s (%v)", rec.Body.String(), err)
+			}
+		})
+	}
+	if targetHits != 0 {
+		t.Fatalf("redirect target fetched %d times, want 0", targetHits)
 	}
 }

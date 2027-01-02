@@ -349,6 +349,13 @@ type ProxyPoolData struct {
 // dashboard create form sends its Active switch here, while programmatic
 // creators (relay deploys) keep the active default.
 func (r *Repo) InsertProxyPool(d ProxyPoolData, active ...bool) (map[string]any, error) {
+	return r.InsertProxyPoolWithID(randomID(), d, active...)
+}
+
+// InsertProxyPoolWithID inserts a new proxy pool row under a caller-supplied
+// id. Callers that must find the row again (the proxy harvester keeps one pool
+// at a fixed id) use this instead of InsertProxyPool's random id.
+func (r *Repo) InsertProxyPoolWithID(id string, d ProxyPoolData, active ...bool) (map[string]any, error) {
 	activeVal := true
 	if len(active) > 0 {
 		activeVal = active[0]
@@ -357,7 +364,6 @@ func (r *Repo) InsertProxyPool(d ProxyPoolData, active ...bool) (map[string]any,
 	if activeVal {
 		activeInt = 1
 	}
-	id := randomID()
 	now := time.Now().UTC().Format(time.RFC3339)
 	dataBytes, err := json.Marshal(d)
 	if err != nil {

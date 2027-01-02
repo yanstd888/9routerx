@@ -4,6 +4,7 @@ package executor
 import (
 	"context"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -150,7 +151,13 @@ func qoderModelConfig(ctx context.Context, do QoderDoer, creds QoderCosyCreds, r
 
 	refreshed, refreshErr := qoderFetchCatalog(ctx, do, creds, region, true)
 	if refreshErr != nil {
-		return nil, refreshErr
+		// The static blocks are still the last resort: an upstream outage must
+		// not make a model chat would accept look unavailable.
+		if config := qoderStaticModelConfig(modelKey); config != nil {
+			return config, nil
+		}
+		// Keep the first fetch error too: it is often the one that explains why.
+		return nil, errors.Join(err, refreshErr)
 	}
 	if refreshed == nil {
 		return nil, fmt.Errorf("qoder: model catalogue unavailable for %s", region)

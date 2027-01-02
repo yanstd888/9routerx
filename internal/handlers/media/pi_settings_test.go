@@ -138,6 +138,26 @@ func TestPiSettingsPost(t *testing.T) {
 		}
 	})
 
+	t.Run("a corrupt config is not overwritten", func(t *testing.T) {
+		piTestHome(t)
+		corrupt := `{"providers": {"9router": `
+		path := piWriteConfig(t, filepath.Join(".pi", "agent", "models.json"), corrupt)
+		rec := httptest.NewRecorder()
+		NewPiHandler(nil).HandlePost(rec, httptest.NewRequest(http.MethodPost, "/api/cli-tools/pi-settings",
+			strings.NewReader(`{"baseUrl":"http://x"}`)))
+
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("expected 500, got %d %s", rec.Code, rec.Body.String())
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read back: %v", err)
+		}
+		if string(raw) != corrupt {
+			t.Errorf("corrupt config was rewritten: %s", raw)
+		}
+	})
+
 	t.Run("a fresh config gets the default model block", func(t *testing.T) {
 		piTestHome(t)
 		rec := httptest.NewRecorder()

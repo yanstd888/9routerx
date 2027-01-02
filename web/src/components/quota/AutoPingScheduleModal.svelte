@@ -128,8 +128,9 @@
 <Modal isOpen={open} title={t('Auto-ping settings')} size="lg" onClose={onClose}>
   <div class="flex flex-col gap-4">
     <p class="text-sm text-text-muted">
-      Configure automated quota pings{connectionName ? ` for ${connectionName}` : ''} — pick one
-      mode.
+      {connectionName
+        ? t('Configure automated quota pings for {name} — pick one mode.').replace('{name}', () => connectionName)
+        : t('Configure automated quota pings — pick one mode.')}
     </p>
 
     <div class="grid grid-cols-3 gap-1 rounded-[10px] bg-surface-2 p-1">
@@ -189,11 +190,11 @@
       {#if previewSlots.length > 0}
         <div class="rounded-[10px] bg-surface-2 px-3 py-2.5">
           <p class="text-xs font-medium uppercase tracking-wide text-text-muted">
-            Daily slots ({timezone})
+            {t("Daily slots (")}{timezone})
           </p>
           <p class="mt-1 text-sm font-medium text-text-main">{previewSlots.join('  →  ')}</p>
           <p class="mt-1 text-xs text-text-muted">
-            Covers {previewSlots[0]} – {coverageEnd}, then pauses until {previewSlots[0]} next day.
+            {t("Covers")} {previewSlots[0]} – {coverageEnd}{t(", then pauses until")} {previewSlots[0]} {t("next day.")}
           </p>
         </div>
       {/if}

@@ -47,7 +47,7 @@
       void reloadProviderCatalog().catch(() => {})
       notifications.success(enabled
         ? 'Claude Web enabled — the provider appears in the catalog while the toggle (or CLAUDE_WEB_ENABLED) stays on.'
-        : 'Claude Web disabled — the provider is hidden from the catalog and rejected at dispatch.')
+        : t('Claude Web disabled — the provider is hidden from the catalog and rejected at dispatch.'))
     } catch {
       notifications.error('Failed to update the Claude Web toggle.')
     } finally {
@@ -69,7 +69,7 @@
       globalOn = res.globalEnabled === true
       notifications.success(globalOn
         ? 'Web executors enabled globally. Per-provider switches still apply.'
-        : 'Web executors disabled globally. Every web-session executor is rejected at dispatch.')
+        : t('Web executors disabled globally. Every web-session executor is rejected at dispatch.'))
     } catch {
       notifications.error('Failed to update the global Web Executors toggle.')
     } finally {
@@ -298,7 +298,7 @@
             </Button>
             {#if result}
               {#if result.ok}
-                <Badge tone="success">{t('OK')} · {result.accounts} accounts</Badge>
+                <Badge tone="success">{t('OK')} · {result.accounts} {t("accounts")}</Badge>
               {:else}
                 <Badge tone="danger">{t('Failed')}</Badge>
               {/if}

@@ -265,3 +265,84 @@ func TestSemaphoreStatsReportsBlock(t *testing.T) {
 		t.Error("SemaphoreStats() is missing the blocked gate")
 	}
 }
+
+// A 429 block carries no concurrency setting of its own, so it must not raise
+// an operator-configured cap back to DefaultMaxConcurrency: after the block
+// expires the gate may only admit up to the configured limit.
+func TestBlockDoesNotRaiseConcurrencyCap(t *testing.T) {
+	ResetSemaphores()
+	defer ResetSemaphores()
+
+	key := "k12"
+	const limit = 4
+
+	queued := func() int {
+		for _, s := range SemaphoreStats() {
+			if s.Key == key {
+				return s.Queued
+			}
+		}
+		return 0
+	}
+
+	// in-flight requests, held slots included, and the highest value seen.
+	var inFlight, peak atomic.Int32
+	track := func(delta int32) {
+		n := inFlight.Add(delta)
+		for {
+			p := peak.Load()
+			if n <= p || peak.CompareAndSwap(p, n) {
+				return
+			}
+		}
+	}
+
+	held := make([]func(), 0, limit)
+	for range limit {
+		release, err := Acquire(context.Background(), key, SemaphoreOptions{MaxConcurrency: limit, Timeout: time.Second})
+		if err != nil {
+			t.Fatalf("Acquire: %v", err)
+		}
+		held = append(held, release)
+	}
+	track(limit)
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			release, err := Acquire(context.Background(), key, SemaphoreOptions{MaxConcurrency: limit, Timeout: 5 * time.Second})
+			if err != nil {
+				t.Errorf("queued Acquire: %v", err)
+				return
+			}
+			track(1)
+			time.Sleep(10 * time.Millisecond)
+			track(-1)
+			release()
+		}()
+	}
+
+	// Every waiter must be queued before the block lands: a later Acquire
+	// would restore the cap and hide the bug.
+	deadline := time.Now().Add(2 * time.Second)
+	for queued() != 8 {
+		if time.Now().After(deadline) {
+			t.Fatal("waiters never queued")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	Block(key, 100*time.Millisecond)
+
+	for _, release := range held {
+		track(-1)
+		release()
+	}
+	wg.Wait()
+
+	if got := int(peak.Load()); got > limit {
+		t.Fatalf("peak in-flight = %d, want <= %d: the 429 block raised the cap", got, limit)
+	}
+}

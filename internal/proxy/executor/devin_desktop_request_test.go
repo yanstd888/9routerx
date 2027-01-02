@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json/jsontext"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -150,6 +151,28 @@ func TestDevinDesktopToolChoicesAndEmptyPrompt(t *testing.T) {
 			choice := devinDesktopTestFields(t, devinDesktopTestField(t, fields, 12).bytes)
 			if string(devinDesktopTestField(t, choice, 1).bytes) != option {
 				t.Error("option choice")
+			}
+		})
+	}
+}
+
+func TestDevinDesktopTextContentShapes(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"string", `"hi"`, "hi"},
+		{"object", `{"type":"text","text":"x"}`, "x"},
+		{"input text", `[{"type":"input_text","text":"hi"}]`, "hi"},
+		{"output text", `[{"type":"output_text","text":"hi"}]`, "hi"},
+		{"mixed", `[{"type":"text","text":"a"},{"type":"image_url","image_url":{"url":"ignored"}},{"type":"input_text","text":"b"}]`, "ab"},
+		{"tool result", `[{"type":"tool_result","content":"found"}]`, "found"},
+		{"null", `null`, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := devinDesktopText(jsontext.Value(test.raw)); got != test.want {
+				t.Fatalf("devinDesktopText(%s) = %q, want %q", test.raw, got, test.want)
 			}
 		})
 	}

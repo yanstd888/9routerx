@@ -7,6 +7,7 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"strings"
@@ -349,11 +350,21 @@ func geminiWebImageName(name, mime string) string {
 // multipart envelope.
 func sanitizedGeminiWebFileName(name string) string {
 	return strings.Map(func(r rune) rune {
-		if r == '"' || r == '\r' || r == '\n' {
+		if r == '"' || r == '\\' || r == '\r' || r == '\n' {
 			return '_'
 		}
 		return r
 	}, name)
+}
+
+// sanitizedGeminiWebMIME returns a valid media type, so a client-supplied data
+// URL header cannot inject part headers.
+func sanitizedGeminiWebMIME(value string) string {
+	mediaType, _, err := mime.ParseMediaType(value)
+	if err != nil || mediaType == "" {
+		return "image/png"
+	}
+	return mediaType
 }
 
 // geminiWebUploadImage uploads one image and returns the path the site
@@ -502,8 +513,8 @@ func (s *geminiWebSession) uploadResumable(ctx context.Context, image geminiWebI
 func geminiWebMultipartBody(boundary string, image geminiWebImage) string {
 	var b strings.Builder
 	b.WriteString("--" + boundary + "\r\n")
-	b.WriteString("Content-Disposition: form-data; name=\"file\"; filename=\"" + image.Name + "\"\r\n")
-	b.WriteString("Content-Type: " + image.MIME + "\r\n\r\n")
+	b.WriteString("Content-Disposition: form-data; name=\"file\"; filename=\"" + sanitizedGeminiWebFileName(image.Name) + "\"\r\n")
+	b.WriteString("Content-Type: " + sanitizedGeminiWebMIME(image.MIME) + "\r\n\r\n")
 	b.Write(image.Data)
 	b.WriteString("\r\n--" + boundary + "--\r\n")
 	return b.String()

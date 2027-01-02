@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -363,6 +364,59 @@ func TestProxyIdentityIsUnchanged(t *testing.T) {
 		tr := NewDirectSafeTransport()
 		if tr.Proxy != nil {
 			t.Error("an unparseable proxy URL must not install a Proxy func")
+		}
+	})
+}
+
+// TestMalformedProxyURLIsRejected pins the contract for a non-empty proxy URL
+// that cannot be parsed: it is an assigned egress, so the request must fail
+// instead of falling back to the ambient proxy or to a direct dial.
+func TestMalformedProxyURLIsRejected(t *testing.T) {
+	// Direct dials have to be possible for the bug to be observable; otherwise
+	// the SSRF guard, not the transport, is what refuses the request.
+	t.Setenv("ALLOW_PRIVATE_NETWORKING", "true")
+
+	newTarget := func() (*httptest.Server, *atomic.Int32) {
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+		t.Cleanup(srv.Close)
+		return srv, &hits
+	}
+
+	t.Run("no ambient proxy: no direct dial", func(t *testing.T) {
+		withProxyResolver(t, "")
+		target, hits := newTarget()
+		tr := NewSafeTransportForProxy("http://")
+		if !proxiesViaAssignment(&http.Client{Transport: tr}) {
+			t.Error("a malformed assigned proxy URL reads as ambient; a failed attempt could then be replayed direct")
+		}
+		client := &http.Client{Transport: tr, Timeout: 10 * time.Second}
+		resp, err := client.Get(target.URL)
+		if err == nil {
+			resp.Body.Close()
+			t.Fatal("request with a malformed proxy URL succeeded, want an error")
+		}
+		if n := hits.Load(); n != 0 {
+			t.Errorf("target was reached %d times; a malformed proxy URL must not turn into a direct dial", n)
+		}
+	})
+
+	t.Run("ambient proxy: no ambient fallback", func(t *testing.T) {
+		ambient, ambientHits := newTarget()
+		withProxyResolver(t, ambient.URL)
+		target, targetHits := newTarget()
+		tr := NewSafeTransportForProxy("://malformed")
+		client := &http.Client{Transport: tr, Timeout: 10 * time.Second}
+		resp, err := client.Get(target.URL)
+		if err == nil {
+			resp.Body.Close()
+			t.Fatal("request with a malformed proxy URL succeeded, want an error")
+		}
+		if n := ambientHits.Load(); n != 0 {
+			t.Errorf("ambient proxy was used %d times; a malformed proxy URL must not fall back to it", n)
+		}
+		if n := targetHits.Load(); n != 0 {
+			t.Errorf("target was reached %d times; a malformed proxy URL must not turn into a direct dial", n)
 		}
 	})
 }

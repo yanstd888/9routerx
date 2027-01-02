@@ -65,6 +65,9 @@ func cinfForwardChat(w http.ResponseWriter, req *Request, cfg *providers.Provide
 	defer guard.Cleanup()
 	req.Config = sendCfg
 	req.Body = sendBody
+	// One dispatch, no transient retry: a retried inference request would run
+	// a second generation behind the client's back (see the file header).
+	req.Ctx = proxy.WithoutTransientRetry(reqCtx(req))
 	err = ForwardOpenAI(w, req)
 	if err == nil {
 		guard.MarkOK()
@@ -82,7 +85,9 @@ func cinfForwardResponses(w http.ResponseWriter, req *Request, cfg *providers.Pr
 		return err
 	}
 	defer guard.Cleanup()
-	resp, err := proxy.ForwardOpenAI(reqCtx(req), req.Client, sendCfg, req.APIKey, sendBody, req.IsStream)
+	// One dispatch, no transient retry: a retried inference request would run
+	// a second generation behind the client's back (see the file header).
+	resp, err := proxy.ForwardOpenAI(proxy.WithoutTransientRetry(reqCtx(req)), req.Client, sendCfg, req.APIKey, sendBody, req.IsStream)
 	if err != nil {
 		return fmt.Errorf("ForwardCheaperInference (responses): %w", err)
 	}
@@ -91,6 +96,7 @@ func cinfForwardResponses(w http.ResponseWriter, req *Request, cfg *providers.Pr
 		_ = resp.Body.Close()
 		return &proxy.UpstreamError{StatusCode: resp.StatusCode, Body: errBody}
 	}
+	defer func() { _ = resp.Body.Close() }()
 	guard.MarkOK()
 	if req.IsStream {
 		stallReader := proxy.NewStallReaderWithContext(reqCtx(req), resp.Body, sendCfg.ResolveStallTimeout(proxy.ResolveDefaultStallTimeout()), "cheaperinference-responses")

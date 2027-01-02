@@ -3,6 +3,7 @@ package handlers
 
 import (
 	json "encoding/json/v2"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -385,6 +386,23 @@ func HandleSuggestedModels(w http.ResponseWriter, r *http.Request) {
 	client := &http.Client{
 		Timeout:   15 * time.Second,
 		Transport: proxy.NewSafeTransport(),
+		// The checks above judge only the initial URL. A 3xx is the next URL
+		// fetched, and behind an egress proxy the dialer sees only the proxy's
+		// address, so a public feed answering Location: http://169.254.169.254/
+		// would be fetched unchecked. Re-run both guards on every hop.
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			target := req.URL.String()
+			if err := proxy.AssertDispatchURLAllowed(target, allowLocal); err != nil {
+				return err
+			}
+			if !allowLocal {
+				return handlerutil.AssertPublicURLContext(req.Context(), target)
+			}
+			return nil
+		},
 	}
 	resp, err := client.Do(req)
 	if err != nil {

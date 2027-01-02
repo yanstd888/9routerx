@@ -49,7 +49,11 @@ func (h *OAuthHandler) HandleZedAuthorize(w http.ResponseWriter, r *http.Request
 	pubB64 := base64.URLEncoding.EncodeToString(derPub)
 	privPEM := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(priv)})
 	verifier := zedKeyPrefix + base64.RawURLEncoding.EncodeToString(privPEM)
-	systemID := randomUUID()
+	systemID, err := randomUUID()
+	if err != nil {
+		handlerutil.WriteJSONError(w, http.StatusInternalServerError, "generate system id failed")
+		return
+	}
 
 	u, _ := url.Parse(zedWebBase + zedSignInPath)
 	q := u.Query()

@@ -19,6 +19,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/yanstd888/9routerx/internal/proxy"
 )
 
@@ -37,6 +39,9 @@ type gigachatToken struct {
 var (
 	gigachatCacheMu sync.Mutex
 	gigachatCache   = map[string]gigachatToken{}
+	// gigachatFlights collapses concurrent cache-miss exchanges for the same
+	// credential so a burst of requests performs one token exchange, not N.
+	gigachatFlights singleflight.Group
 )
 
 // ForwardGigaChat resolves the current access token, then hands the request to
@@ -84,17 +89,45 @@ func gigachatAccess(ctx context.Context, req *Request, basic string) (string, er
 	}
 	digest := sha256.Sum256([]byte(authURL + "::" + scope + "::" + basic))
 	key := hex.EncodeToString(digest[:])
+	if access, ok := gigachatCached(key); ok {
+		return access, nil
+	}
+	// A cold cache under a burst must not fan out into one exchange per
+	// request: DoChan lets each waiter stop on its own ctx while the shared
+	// flight keeps running on a detached ctx (it has its own timeout).
+	result := gigachatFlights.DoChan(key, func() (any, error) {
+		if access, ok := gigachatCached(key); ok {
+			return access, nil
+		}
+		access, expiry, err := gigachatExchange(context.WithoutCancel(ctx), req.Client, authURL, scope, basic)
+		if err != nil {
+			return "", err
+		}
+		gigachatCacheMu.Lock()
+		gigachatCache[key] = gigachatToken{access: access, expiry: expiry}
+		gigachatCacheMu.Unlock()
+		return access, nil
+	})
+	select {
+	case res := <-result:
+		if res.Err != nil {
+			return "", res.Err
+		}
+		return res.Val.(string), nil
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+// gigachatCached returns a cached token that is still valid past the skew.
+func gigachatCached(key string) (string, bool) {
 	gigachatCacheMu.Lock()
-	defer gigachatCacheMu.Unlock()
-	if cached, ok := gigachatCache[key]; ok && time.Until(cached.expiry) > gigachatCacheSkew {
-		return cached.access, nil
+	cached, ok := gigachatCache[key]
+	gigachatCacheMu.Unlock()
+	if ok && time.Until(cached.expiry) > gigachatCacheSkew {
+		return cached.access, true
 	}
-	access, expiry, err := gigachatExchange(ctx, req.Client, authURL, scope, basic)
-	if err != nil {
-		return "", err
-	}
-	gigachatCache[key] = gigachatToken{access: access, expiry: expiry}
-	return access, nil
+	return "", false
 }
 
 func gigachatExchange(ctx context.Context, client *http.Client, authURL, scope, basic string) (string, time.Time, error) {

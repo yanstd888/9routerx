@@ -155,6 +155,13 @@ exports.handler = async (event) => {
     upstream.headers.forEach((value, key) => {
       responseHeaders[key] = value;
     });
+    // fetch decompresses the body, so the upstream framing headers describe
+    // bytes that no longer exist here: returning them makes the client try to
+    // gunzip plain text or truncate it at the old length. transfer-encoding is
+    // hop-by-hop and must never be relayed.
+    for (const key of ["content-encoding", "content-length", "transfer-encoding"]) {
+      delete responseHeaders[key];
+    }
     const contentType = upstream.headers.get("content-type") || "";
     const isText = new RegExp("^(text/|[^;]*json|[^;]*event-stream|[^;]*javascript|[^;]*xml|[^;]*urlencoded)", "i").test(contentType);
     const rawBody = await upstream.arrayBuffer();

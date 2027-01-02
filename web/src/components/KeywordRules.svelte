@@ -1,5 +1,6 @@
 <!-- 9RouterX — ported & modified by https://github.com/yanstd888/ — https://t.me/aiclub_id -->
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte'
   import {
     JAILBREAK_KEYWORD_PARTIAL,
     JAILBREAK_KEYWORD_REGEX,
@@ -61,7 +62,7 @@
           class="inline-flex items-center gap-1.5 px-2 py-1 rounded-[8px] bg-surface-2 border border-border text-xs text-text-main font-code"
         >
           <span class="break-all">{rule.text}</span>
-          <span class="text-[10px] text-text-subtle">{modeLabel(rule.mode)}</span>
+          <span class="text-[10px] text-text-subtle">{t(modeLabel(rule.mode))}</span>
           <button
             type="button"
             onclick={() => remove(rule.text)}
@@ -88,16 +89,16 @@
       bind:value={mode}
       class="px-3 py-2 rounded-[10px] bg-surface-2 border border-border text-text-main text-sm outline-none focus:border-brand-500"
     >
-      <option value={JAILBREAK_KEYWORD_WORD}>word</option>
-      <option value={JAILBREAK_KEYWORD_PARTIAL}>partial</option>
-      <option value={JAILBREAK_KEYWORD_REGEX}>regex</option>
+      <option value={JAILBREAK_KEYWORD_WORD}>{t("word")}</option>
+      <option value={JAILBREAK_KEYWORD_PARTIAL}>{t("partial")}</option>
+      <option value={JAILBREAK_KEYWORD_REGEX}>{t("regex")}</option>
     </select>
     <button
       type="button"
       onclick={add}
       class="px-3 py-2 rounded-[10px] border border-border text-text-main text-sm font-medium hover:bg-surface-2"
     >
-      Add
+      {t("Add")}
     </button>
   </div>
   {#if error}<p class="text-xs text-error">{error}</p>{/if}

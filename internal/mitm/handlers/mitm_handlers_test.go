@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/yanstd888/9routerx/internal/constants"
 )
 
 func TestHandleKiro_RemoveSystemPrompt(t *testing.T) {
@@ -163,5 +165,46 @@ func TestHandleAntigravity_CatalogPreserve(t *testing.T) {
 	}
 	if capturedUA != "antigravity/2.23.0" {
 		t.Errorf("generation should override User-Agent to 2.23.0, got %q", capturedUA)
+	}
+}
+
+func pipeJSONTestServer(t *testing.T, payload string) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(payload))
+	}))
+	t.Cleanup(srv.Close)
+	oldBase := proxyBase
+	proxyBase = srv.URL
+	t.Cleanup(func() { proxyBase = oldBase })
+}
+
+func TestPipeJSON_BodyCap(t *testing.T) {
+	normal := `{"choices":[{"message":{"content":"ok"}}]}`
+	exactCap := strings.Repeat("y", constants.MaxUpstreamBodyBytes)
+	tests := []struct {
+		name        string
+		payload     string
+		wantStatus  int
+		wantPayload string
+	}{
+		{name: "normal body passes through", payload: normal, wantStatus: http.StatusOK, wantPayload: normal},
+		{name: "exact cap passes byte for byte", payload: exactCap, wantStatus: http.StatusOK, wantPayload: exactCap},
+		{name: "body over cap rejected", payload: strings.Repeat("x", constants.MaxUpstreamBodyBytes+1), wantStatus: http.StatusBadGateway},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pipeJSONTestServer(t, tt.payload)
+			body := []byte(`{"model":"test-model","messages":[{"role":"user","content":"hi"}]}`)
+			w := httptest.NewRecorder()
+			HandleKiro(w, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(string(body))), body)
+			if w.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d", w.Code, tt.wantStatus)
+			}
+			if tt.wantPayload != "" && w.Body.String() != tt.wantPayload {
+				t.Fatalf("body mismatch: got %d bytes, want %d bytes byte for byte", w.Body.Len(), len(tt.wantPayload))
+			}
+		})
 	}
 }

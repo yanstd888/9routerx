@@ -156,3 +156,79 @@ func TestParseWebCookieToolCallReply(t *testing.T) {
 		}
 	})
 }
+
+func TestParseWebCookieToolCallReplyFencedCleanup(t *testing.T) {
+	t.Run("keeps_ordinary_json_example", func(t *testing.T) {
+		text := "Here is the payload shape:\n```json\n{\"foo\": \"bar\", \"count\": 2}\n```\nNow calling:\n```tool_call\n{\"name\": \"run_cmd\", \"arguments\": {\"cmd\": \"pwd\"}}\n```\nDone."
+		content, calls := ParseWebCookieToolCallReply(text)
+		if len(calls) != 1 || calls[0].Name != "run_cmd" {
+			t.Fatalf("expected one run_cmd call, got %+v", calls)
+		}
+		if !strings.Contains(content, `{"foo": "bar", "count": 2}`) {
+			t.Errorf("ordinary json example fence was removed: %q", content)
+		}
+		if strings.Contains(content, "```tool_call") || strings.Contains(content, "run_cmd") {
+			t.Errorf("tool call fence was not removed: %q", content)
+		}
+	})
+
+	t.Run("removes_untagged_parsed_call", func(t *testing.T) {
+		text := "```\n{\"name\": \"run_cmd\", \"arguments\": {\"cmd\": \"pwd\"}}\n```"
+		content, calls := ParseWebCookieToolCallReply(text)
+		if len(calls) != 1 || calls[0].Name != "run_cmd" {
+			t.Fatalf("expected one run_cmd call, got %+v", calls)
+		}
+		if strings.Contains(content, "run_cmd") {
+			t.Errorf("untagged tool call fence was not removed: %q", content)
+		}
+	})
+}
+
+func TestParseWebCookieToolCallReplyStripsRawBraceCall(t *testing.T) {
+	text := "Here is the call: {\"name\": \"calc\", \"arguments\": {\"expr\": \"2+2\"}}"
+	content, calls := ParseWebCookieToolCallReply(text)
+	if len(calls) != 1 || calls[0].Name != "calc" {
+		t.Fatalf("expected 1 calc call, got %+v", calls)
+	}
+	if strings.Contains(content, `"arguments"`) || strings.Contains(content, "calc") {
+		t.Errorf("raw tool call JSON still visible: %q", content)
+	}
+	if content != "Here is the call:" {
+		t.Errorf("unexpected content: %q", content)
+	}
+}
+
+func TestParseWebCookieToolCallReplyMultipleCalls(t *testing.T) {
+	t.Run("marker_two_blocks", func(t *testing.T) {
+		text := "<<TOOL_CALL>> {\"name\": \"run_cmd\", \"arguments\": {\"cmd\": \"pwd\"}} <<TOOL_CALL>>\n" +
+			"<<TOOL_CALL>> {\"name\": \"view_file\", \"arguments\": {\"path\": \"README.md\"}} <<TOOL_CALL>>"
+		_, calls := ParseWebCookieToolCallReply(text)
+		if len(calls) != 2 {
+			t.Fatalf("expected 2 calls, got %d: %+v", len(calls), calls)
+		}
+		if calls[0].Name != "run_cmd" || calls[0].Arguments["cmd"] != "pwd" {
+			t.Errorf("unexpected first call: %+v", calls[0])
+		}
+		if calls[1].Name != "view_file" || calls[1].Arguments["path"] != "README.md" {
+			t.Errorf("unexpected second call: %+v", calls[1])
+		}
+	})
+
+	t.Run("fenced_two_blocks", func(t *testing.T) {
+		text := "```tool_call\n{\"name\": \"a\", \"arguments\": {\"x\": 1}}\n```\n" +
+			"```tool_call\n{\"name\": \"b\", \"arguments\": {\"y\": 2}}\n```"
+		_, calls := ParseWebCookieToolCallReply(text)
+		if len(calls) != 2 || calls[0].Name != "a" || calls[1].Name != "b" {
+			t.Fatalf("expected calls a and b, got %+v", calls)
+		}
+	})
+
+	t.Run("mixed_two_styles", func(t *testing.T) {
+		text := "<<TOOL_CALL>> {\"name\": \"a\", \"arguments\": {\"x\": 1}} <<TOOL_CALL>>\n" +
+			"```tool_call\n{\"name\": \"b\", \"arguments\": {\"y\": 2}}\n```"
+		_, calls := ParseWebCookieToolCallReply(text)
+		if len(calls) != 2 || calls[0].Name != "a" || calls[1].Name != "b" {
+			t.Fatalf("expected calls a and b, got %+v", calls)
+		}
+	})
+}

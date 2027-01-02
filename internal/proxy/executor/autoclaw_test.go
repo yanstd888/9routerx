@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -683,5 +684,138 @@ func TestAutoclawPersistsRotatedRefreshToken(t *testing.T) {
 	}
 	if persistedAccess != "" {
 		t.Errorf("access token is not the durable credential, got %q", persistedAccess)
+	}
+}
+
+// TestAutoclaw401RetryUsesRotatedRefreshToken pins the 401 retry to the latest
+// rotated refresh token. The identity gateway invalidates a refresh token as
+// soon as it rotates it, so a forced refresh that replays the pre-rotation
+// token cannot succeed; its rotated pair must also be persisted for the next
+// turn. The fake endpoint accepts only the current token and rotates on every
+// refresh, while the chat endpoint 401s the first call of each turn so the
+// forced branch runs on both turns.
+func TestAutoclaw401RetryUsesRotatedRefreshToken(t *testing.T) {
+	oauth.ResetRefreshCache()
+
+	var (
+		mu        sync.Mutex
+		current   = "rt-0"
+		rotations int
+		presented []string
+	)
+	rotate := func(token string) (access, refresh string, ok bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		presented = append(presented, token)
+		if token != current {
+			return "", "", false
+		}
+		rotations++
+		access = fmt.Sprintf("at-%d", rotations)
+		refresh = fmt.Sprintf("rt-%d", rotations)
+		current = refresh
+		return access, refresh, true
+	}
+
+	var chatCalls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/userapi/v1/refresh":
+			var body struct {
+				RefreshToken string `json:"refresh_token"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			access, refresh, ok := rotate(body.RefreshToken)
+			w.Header().Set("Content-Type", "application/json")
+			if !ok {
+				_, _ = w.Write([]byte(`{"code":400001,"message":"refresh token already rotated"}`))
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"code":0,"data":{"access_token":%q,"refresh_token":%q}}`, access, refresh)
+		case autoclawChatPath:
+			if atomic.AddInt32(&chatCalls, 1)%2 == 1 {
+				http.Error(w, `{"code":401,"message":"token expired"}`, http.StatusUnauthorized)
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte(`data: {"choices":[{"delta":{"content":"ok"}}]}` + "\n\n"))
+		default:
+			http.Error(w, "not found", http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	oldBase := autoclawExecutorBaseURL
+	autoclawExecutorBaseURL = srv.URL
+	defer func() { autoclawExecutorBaseURL = oldBase }()
+	oldRefreshBase := oauth.SetAutoclawBaseURLForTest(srv.URL)
+	defer func() { oauth.SetAutoclawBaseURLForTest(oldRefreshBase) }()
+
+	sqldb, err := db.OpenDatabase(t.TempDir() + "/autoclaw-401.sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqldb.Close() })
+	if err := db.EnsureCoreSchema(sqldb); err != nil {
+		t.Fatal(err)
+	}
+	repo := db.NewRepo(sqldb)
+	const connID = "autoclaw-conn-250"
+	if err := repo.CreateProviderConnectionFull(connID, "autoclaw", "oauth", "401-rotation-test", nil, `{"apiKey":"rt-0|device-9|app-key-1"}`); err != nil {
+		t.Fatal(err)
+	}
+
+	credential := func() string {
+		conn, err := repo.GetProviderConnectionByID(connID)
+		if err != nil || conn == nil {
+			t.Fatalf("read connection: %v", err)
+		}
+		var data map[string]any
+		if err := json.Unmarshal([]byte(conn.Data), &data); err != nil {
+			t.Fatal(err)
+		}
+		apiKey, _ := data["apiKey"].(string)
+		return apiKey
+	}
+
+	turn := func(n int) {
+		oauth.ResetRefreshCache()
+		rec := httptest.NewRecorder()
+		err := ForwardAutoclaw(rec, &Request{
+			Ctx:          t.Context(),
+			Client:       http.DefaultClient,
+			Provider:     "autoclaw",
+			APIKey:       credential(),
+			Body:         []byte(`{"model":"zai_glm-5.3-flash","stream":false}`),
+			IsStream:     true,
+			ModelName:    "zai_glm-5.3-flash",
+			ConnectionID: connID,
+			Connections:  repo,
+		})
+		if err != nil {
+			t.Fatalf("turn %d: ForwardAutoclaw: %v", n, err)
+		}
+		if rec.Code != http.StatusOK {
+			t.Errorf("turn %d: status = %d, want 200", n, rec.Code)
+		}
+	}
+
+	turn(1)
+	if got, want := credential(), "rt-2|device-9|app-key-1"; got != want {
+		t.Errorf("after turn 1 persisted apiKey = %q, want %q", got, want)
+	}
+	turn(2)
+	if got, want := credential(), "rt-4|device-9|app-key-1"; got != want {
+		t.Errorf("after turn 2 persisted apiKey = %q, want %q", got, want)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	wantPresented := []string{"rt-0", "rt-1", "rt-2", "rt-3"}
+	if fmt.Sprint(presented) != fmt.Sprint(wantPresented) {
+		t.Errorf("refresh tokens presented = %v, want %v (each refresh must use the latest rotated token)", presented, wantPresented)
 	}
 }

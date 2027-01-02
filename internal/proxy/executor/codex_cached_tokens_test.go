@@ -28,8 +28,10 @@ func TestCaptureUsageFromSSEChunk_ResponsesSSE(t *testing.T) {
 	if usage.PromptTokens != 5200 {
 		t.Errorf("PromptTokens = %d, want 5200", usage.PromptTokens)
 	}
-	if usage.CompletionTokens != 180 {
-		t.Errorf("CompletionTokens = %d, want 180", usage.CompletionTokens)
+	// Responses output_tokens (180) already includes reasoning_tokens (64);
+	// CompletionTokens excludes reasoning so pricing does not count it twice.
+	if usage.CompletionTokens != 116 {
+		t.Errorf("CompletionTokens = %d, want 116", usage.CompletionTokens)
 	}
 	if usage.GetCachedTokens() != 4096 {
 		t.Errorf("CachedTokens = %d, want 4096", usage.GetCachedTokens())

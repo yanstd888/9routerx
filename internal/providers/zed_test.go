@@ -68,7 +68,7 @@ func TestZedTokenExpiry(t *testing.T) {
 	// A readable exp claim is honoured, minus the safety skew.
 	exp := now.Add(10 * time.Minute).Unix()
 	got := zedTokenExpiry(zedToken(t, exp), now)
-	want := time.Unix(exp, 0)
+	want := time.Unix(exp, 0).Add(-zedLLMTokenSkew)
 	if !got.Equal(want) {
 		t.Errorf("expiry = %v, want %v", got, want)
 	}
@@ -80,11 +80,50 @@ func TestZedTokenExpiry(t *testing.T) {
 		t.Errorf("fallback expiry = %v, want %v", got, want)
 	}
 
-	// A token that is already expired is retired almost immediately, so the
-	// next caller mints a fresh one instead of reusing a dead token.
+	// A token that is already expired keeps its own (past) expiry, so the
+	// cache check rejects it and the next caller mints a fresh one.
 	got = zedTokenExpiry(zedToken(t, now.Add(-time.Hour).Unix()), now)
-	if !got.After(now) || got.After(now.Add(time.Minute)) {
-		t.Errorf("expired token expiry = %v, want ~now", got)
+	if got.After(now) {
+		t.Errorf("expired token expiry = %v, want a time before %v", got, now)
+	}
+}
+
+// TestZedLLMTokenRemintsExpiredToken guards against serving a cached LLM
+// token whose JWT exp claim is already in the past: the expiry must be the
+// token's own exp (minus skew), not now+skew, or the dead token stays cached
+// for the whole skew window.
+func TestZedLLMTokenRemintsExpiredToken(t *testing.T) {
+	origBase := zedCloudBaseURL
+	defer func() { zedCloudBaseURL = origBase }()
+
+	var mints int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mints++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"token":"` + zedToken(t, time.Now().Add(-time.Minute).Unix()) + `"}`))
+	}))
+	defer srv.Close()
+	zedCloudBaseURL = srv.URL
+
+	// Isolate the package-level token cache.
+	zedTokens.mu.Lock()
+	saved := zedTokens.tokens
+	zedTokens.tokens = map[string]zedCachedToken{}
+	zedTokens.mu.Unlock()
+	defer func() {
+		zedTokens.mu.Lock()
+		zedTokens.tokens = saved
+		zedTokens.mu.Unlock()
+	}()
+
+	creds := ZedCredentials{AccessToken: "raw-token", UserID: "493663", OrganizationID: "org_1"}
+	for i := 0; i < 2; i++ {
+		if _, err := ZedLLMToken(context.Background(), srv.Client(), creds); err != nil {
+			t.Fatalf("ZedLLMToken #%d: %v", i+1, err)
+		}
+	}
+	if mints != 2 {
+		t.Fatalf("mints = %d, want 2: an expired token must not be served from cache", mints)
 	}
 }
 

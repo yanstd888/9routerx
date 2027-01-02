@@ -118,6 +118,10 @@ func acpStream(w http.ResponseWriter, req *Request, lane acpLane, model, prompt 
 	ctx, cancel := context.WithCancel(reqCtx(req))
 	defer cancel()
 	pr, pw := io.Pipe()
+	// Close the read end when the stream returns early (client gone, write
+	// error): pending pw writes then fail with ErrClosedPipe instead of
+	// blocking the turn goroutine forever.
+	defer func() { _ = pr.Close() }()
 	go func() {
 		defer func() { _ = pw.Close() }()
 		first := true

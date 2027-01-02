@@ -56,13 +56,16 @@ func (h *OAuthHandler) HandleClineAuthorize(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	state := r.URL.Query().Get("state")
+	state := queryOrRandomState(w, r)
 	if state == "" {
-		state = randomString(32)
+		return
 	}
-	verifier := randomString(64)
+	verifier := randomStringOr500(w, 64)
+	if verifier == "" {
+		return
+	}
 	challenge := sha256Base64(verifier)
-	redirectURI := callbackRedirectURI(r)
+	redirectURI := callbackRedirectURI(r, h.settingsRaw())
 
 	params := url.Values{
 		"client_type":  {"extension"},
@@ -109,7 +112,7 @@ func (h *OAuthHandler) HandleClineExchange(w http.ResponseWriter, r *http.Reques
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing code parameter")
 		return
 	}
-	redirectURI := exchangeRedirectURI(r, body.RedirectURI, body.RedirectUri)
+	redirectURI := exchangeRedirectURI(r, body.RedirectURI, body.RedirectUri, h.settingsRaw())
 
 	tokenURL := clineOAuthTokenURL
 	accessToken, refreshToken := "", ""

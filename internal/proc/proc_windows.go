@@ -33,7 +33,9 @@ func pidAlive(pid int) bool {
 	}
 	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
-		return false
+		// ACCESS_DENIED means the process exists but belongs to another user or
+		// is elevated; only a lookup failure means the PID is gone.
+		return errors.Is(err, windows.ERROR_ACCESS_DENIED)
 	}
 	defer func() { _ = windows.CloseHandle(handle) }()
 

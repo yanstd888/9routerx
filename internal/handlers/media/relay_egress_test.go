@@ -142,3 +142,65 @@ global.fetch = async (url) => {
 		t.Fatalf("relay gate failed: %v: %s", err, out)
 	}
 }
+
+// TestNetlifyRelayStripsStaleFramingHeaders runs the deployed relay source in
+// node against a gzip upstream. fetch hands the relay a decompressed body but
+// keeps the upstream content-encoding/content-length, so forwarding them tells
+// the client to gunzip plain text or truncate it at the compressed length.
+// transfer-encoding is hop-by-hop and must never be relayed at all.
+func TestNetlifyRelayStripsStaleFramingHeaders(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	dir := t.TempDir()
+	script := filepath.Join(dir, "relay.js")
+	if err := os.WriteFile(script, []byte(relayScript(netlifyRelayCode, "s3cret", nil)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	harness := filepath.Join(dir, "harness.js")
+	const code = `
+const http = require("node:http");
+const zlib = require("node:zlib");
+const { handler } = require(process.argv[2]);
+const baseHeaders = { "x-relay-secret": "s3cret", "x-relay-path": "/" };
+
+const gzipped = zlib.gzipSync(Buffer.from('{"ok":true}'));
+const server = http.createServer((req, res) => {
+  res.writeHead(200, { "content-type": "application/json", "content-encoding": "gzip", "content-length": String(gzipped.length) });
+  res.end(gzipped);
+});
+server.listen(0, "127.0.0.1", async () => {
+  try {
+    const port = server.address().port;
+    const gz = await handler({ headers: { ...baseHeaders, "x-relay-target": "http://127.0.0.1:" + port }, httpMethod: "GET" });
+    const realFetch = global.fetch;
+    global.fetch = async () => new Response('{"ok":true}', { status: 200, headers: { "content-type": "application/json", "transfer-encoding": "chunked" } });
+    const chunked = await handler({ headers: { ...baseHeaders, "x-relay-target": "http://127.0.0.1:1" }, httpMethod: "GET" });
+    global.fetch = realFetch;
+    const stale = ["content-encoding", "content-length", "transfer-encoding"];
+    const out = {
+      leakedGzip: stale.filter((k) => k in gz.headers),
+      leakedChunked: stale.filter((k) => k in chunked.headers),
+      contentType: gz.headers["content-type"],
+      body: gz.body,
+      base64: gz.isBase64Encoded,
+      chunkedBody: chunked.body,
+    };
+    if (out.leakedGzip.length || out.leakedChunked.length || out.contentType !== "application/json" ||
+        out.body !== '{"ok":true}' || out.base64 !== false || out.chunkedBody !== '{"ok":true}') {
+      console.error(JSON.stringify(out));
+      process.exit(1);
+    }
+  } finally {
+    server.close();
+  }
+});
+`
+	if err := os.WriteFile(harness, []byte(code), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(node, harness, script).CombinedOutput(); err != nil {
+		t.Fatalf("relay returned a stale framing header: %v: %s", err, out)
+	}
+}

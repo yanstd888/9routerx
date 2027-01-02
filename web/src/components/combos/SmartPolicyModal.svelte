@@ -74,12 +74,12 @@
       badge: `Adaptive ≥${threshold}%`,
       badgeVariant: 'default',
       icon: 'tune',
-      desc: 'Configure your own confidence threshold required to trigger a model switch.',
+      desc: t('Configure your own confidence threshold required to trigger a model switch.'),
     },
   ])
 </script>
 
-<Modal {isOpen} {onClose} title="Router Policy — {comboName || 'Combo'}" size="lg">
+<Modal {isOpen} {onClose} title={t('Router Policy') + ' — ' + (comboName || t('Combo'))} size="lg">
   <div class="flex flex-col gap-4">
     <p class="text-xs text-text-muted">{t('Choose how the System One router manages model selection across conversation turns:')}</p>
 

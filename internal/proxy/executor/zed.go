@@ -785,7 +785,11 @@ func ForwardZed(w http.ResponseWriter, req *Request) error {
 // Zed frames its stream as JSON Lines, so the events are re-framed as SSE
 // before they reach a bridge that only speaks SSE.
 func zedPipeStream(w http.ResponseWriter, req *Request, wire ZedWireModel, upstream io.Reader) error {
-	framed := zedJSONLToSSE(upstream)
+	rc := zedJSONLToSSE(upstream)
+	// Closing the pipe reader is what unblocks the framing goroutine when a
+	// bridge stops reading early (client disconnect, translator error).
+	defer func() { _ = rc.Close() }()
+	var framed io.Reader = rc
 	// Zed's bridges do not set TTFT themselves (the Claude one only does on
 	// its TranslateResp passthrough), so the first frame read off the stream
 	// is what marks the metric. Without this the request is logged with no

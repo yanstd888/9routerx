@@ -4,7 +4,9 @@ package executor
 import (
 	"context"
 	json "encoding/json/v2"
+	"fmt"
 	"os"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -116,7 +118,12 @@ func geminiWebRotationEnabled() bool {
 }
 
 // geminiWebRotationTick renews every Gemini Web connection that is due.
+//
+// The loop runs in a detached goroutine, so a panic in the lookups or the
+// cookie helpers is recovered and logged instead of ending the process: a
+// third-party refusal must not take the gateway down.
 func geminiWebRotationTick(ctx context.Context, repo *db.Repo) {
+	defer geminiWebRotationRecover()
 	if repo == nil {
 		return
 	}
@@ -169,7 +176,6 @@ func geminiWebRotateConnection(ctx context.Context, repo *db.Repo, conn *models.
 
 	session := geminiWebSessionForCredential(cookie)
 	result := geminiWebRotate(ctx, session, cookie)
-	geminiWebRotationNote(conn.ID, result.NextInterval)
 	if !result.Rotated {
 		log.Warn("gemini-web", "the rotation renewed nothing", "conn", conn.ID, "status", result.Status)
 		return
@@ -187,11 +193,26 @@ func geminiWebRotateConnection(ctx context.Context, repo *db.Repo, conn *models.
 		log.Warn("gemini-web", "rotation could not store the new credential", "conn", conn.ID, "error", err)
 		return
 	}
+	// Record the next renewal only after the new credential is stored. A
+	// failed rotation or a failed write leaves the account due, so the next
+	// tick retries instead of waiting a full interval plus grace.
+	geminiWebRotationNote(conn.ID, result.NextInterval)
 	// The session is keyed by the credential it was built from, so the new
 	// credential is a different session. The old one is dropped here rather
 	// than left in the map: every renewal would otherwise leave one behind.
 	geminiWebEvictSession(cookie)
 	log.Info("gemini-web", "renewed the session cookie", "conn", conn.ID, "status", result.Status)
+}
+
+// geminiWebRotationRecover contains a panic from the detached rotation loop.
+//
+// The loop runs in its own goroutine with no caller to return to, so an
+// unrecovered panic would end the process: the file's contract is that a
+// third-party refusal never takes the gateway down.
+func geminiWebRotationRecover() {
+	if r := recover(); r != nil {
+		log.Error("gemini-web", "rotation panicked", "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
+	}
 }
 
 // geminiWebRotationIsDue reports whether an account is due for a renewal.

@@ -304,7 +304,7 @@
           {s.family}
         </span>
       {/each}
-      <span class="ml-auto font-mono">Peak {fmtTokens(maxTotal)}</span>
+      <span class="ml-auto font-mono">{t("Peak")} {fmtTokens(maxTotal)}</span>
     </div>
 
     <div class="flex justify-between text-[10px] text-text-subtle">

@@ -18,6 +18,11 @@ import (
 // carry their own ceiling instead — see MediaMaxBodySize (#125).
 const DefaultMaxBodySize = 10 * 1024 * 1024 // 10MB
 
+// MediaMaxFileUploadBytes caps one uploaded batch file. It matches the file
+// handler's own ceiling so the middleware never rejects an upload the handler
+// itself would accept.
+const MediaMaxFileUploadBytes = 32 << 20 // 32 MiB
+
 // MediaMaxBodySize caps multipart uploads. Video generation accepts clips of
 // 15-50MB and /audio/transcriptions accepts 30-60 minute recordings that can
 // exceed 100MB, so the media ceiling is a separate, deliberately larger limit
@@ -49,6 +54,10 @@ func MediaBodyLimitRules() []BodyLimitRule {
 		// optional mask; providers accept images far past the 10MB JSON default,
 		// so without the rule a legitimate edit answered 413.
 		{Suffix: "/images/edits", MaxBytes: MediaMaxBodySize},
+		// Batch file uploads match the handler's own ceiling; without the
+		// rule an upload between the JSON default and that ceiling answered
+		// 413 before the handler ever saw it.
+		{Suffix: "/files", MaxBytes: MediaMaxFileUploadBytes},
 	}
 }
 

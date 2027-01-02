@@ -162,6 +162,36 @@ func TestFreepiHandshakeFailOpen(t *testing.T) {
 	}
 }
 
+// TestFreepiHandshakeFailureIsNotCached pins that a failed banner fetch buys no
+// warm TTL: the next call must retry the ad endpoint instead of being reported
+// as an already-warm handshake.
+func TestFreepiHandshakeFailureIsNotCached(t *testing.T) {
+	var banner int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ads/next" {
+			banner++
+		}
+		// 200 with no ad_id: the fetch is a failure for the handshake.
+		_ = json.NewEncoder(w).Encode(map[string]any{})
+	}))
+	defer server.Close()
+	origBase := freepiAdBaseForTest()
+	setFreepiAdBaseForTest(server.URL)
+	defer setFreepiAdBaseForTest(origBase)
+	freepiHandshakeMu.Lock()
+	freepiHandshakeMap = map[string]freepiHandshakeEntry{}
+	freepiHandshakeMu.Unlock()
+
+	for i := 0; i < 2; i++ {
+		if FreepiLaunchSessionHandshake(context.Background(), server.Client(), "tok-fail-cache", "s") {
+			t.Fatalf("call %d reported a warm handshake despite a failed ad fetch", i+1)
+		}
+	}
+	if banner != 2 {
+		t.Errorf("banner fetched %d times across two failed calls, want 2 (a failure must not be cached as warm)", banner)
+	}
+}
+
 // TestFreepiEvictExpiredHandshakes pins the TTL housekeeping.
 func TestFreepiEvictExpiredHandshakes(t *testing.T) {
 	freepiHandshakeMu.Lock()

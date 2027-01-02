@@ -35,12 +35,28 @@ func proxiesViaAssignment(client *http.Client) bool {
 // failed proxied request may be retried direct.
 func ProxiesViaAssignment(client *http.Client) bool { return proxiesViaAssignment(client) }
 
+// assignedProxyReporter is implemented by a RoundTripper that carries an
+// operator-assigned proxy but is not one of the concrete transports named in
+// transportProxyIsAssigned (a proxy-pool failover transport, for example).
+// Without it such a wrapper falls through to default and is mistaken for
+// ambient egress, which re-opens the direct replay the assignment forbids.
+type assignedProxyReporter interface {
+	AssignedProxy() bool
+}
+
 func transportProxyIsAssigned(rt http.RoundTripper) bool {
 	switch t := rt.(type) {
 	case nil:
 		return false
 	case *http.Transport:
 		return proxyFuncIsAssigned(t.Proxy)
+	case directReplayForbidder:
+		// A transport marked no-direct-replay is an operator-assigned egress
+		// path by construction (a relay or a strict pool), whatever its
+		// concrete type.
+		return t.forbidsDirectReplay()
+	case assignedProxyReporter:
+		return t.AssignedProxy()
 	case *FallbackTransport:
 		// FallbackTransport owns a Base/Direct pair and already escapes an
 		// ambient proxy through its own Direct leg. Base is the path the caller

@@ -69,16 +69,18 @@ func (c *HeadroomClient) Compress(ctx context.Context, body []byte, model string
 		return body, false, nil // fail-open
 	}
 
-	rawMessages, ok := reqMap["messages"].([]any)
-	if !ok || len(rawMessages) == 0 {
-		return c.compressNativeToolOutputs(ctx, reqMap, model, timeoutMs, body, intensity)
-	}
-
 	// A body carrying an error result or a tool the compressor was never cleared
 	// for is not compressed at all. Checked here, before any network call, so the
 	// proxy never reads content the gateway decided is not its to shorten.
+	// Native Responses bodies live in input[] instead of messages and must be
+	// guarded before they take the native compression branch.
 	if unsafeForCompression(reqMap, intensity) {
 		return body, false, nil
+	}
+
+	rawMessages, ok := reqMap["messages"].([]any)
+	if !ok || len(rawMessages) == 0 {
+		return c.compressNativeToolOutputs(ctx, reqMap, model, timeoutMs, body, intensity)
 	}
 
 	if model == "" {
@@ -322,21 +324,30 @@ func (c *HeadroomClient) compressNativeToolOutputs(ctx context.Context, reqMap m
 		}
 		return body, false, nil
 	}
+	newBody, compressed := applyNativeToolOutputs(proj, respMsgs, reqMap, body)
+	return newBody, compressed, nil
+}
+
+// applyNativeToolOutputs writes a validated compressor response back into the
+// native request body. It commits only when at least one leaf was actually
+// updated (a mismatch returns -1 and an unchanged response returns 0) and the
+// re-serialized body shrank.
+func applyNativeToolOutputs(proj *toolOutputProjection, respMsgs []any, reqMap map[string]any, body []byte) ([]byte, bool) {
 	updates := applyToolOutputText(proj, respMsgs)
-	if updates == 0 {
-		return body, false, nil
+	if updates <= 0 {
+		return body, false
 	}
 
 	newBody, err := json.Marshal(reqMap)
 	if err != nil {
-		return body, false, nil
+		return body, false
 	}
 	// Every write-back is strictly shorter than its source, so the committed
 	// body can only shrink.
 	if len(newBody) >= len(body) {
-		return body, false, nil
+		return body, false
 	}
-	return newBody, true, nil
+	return newBody, true
 }
 
 // collectNativeToolOutputText projects a native body's eligible tool-output
@@ -568,9 +579,11 @@ func validateContentBlocks(srcContent, candContent any) bool {
 	}
 
 	// Case A: string content
-	if _, ok := srcContent.(string); ok {
-		_, cOk := candContent.(string)
-		return cOk
+	if sText, ok := srcContent.(string); ok {
+		cText, cOk := candContent.(string)
+		// Mirror the array text-block rule: a non-empty string replaced by ""
+		// deletes the message instead of compressing it.
+		return cOk && (sText == "" || cText != "")
 	}
 
 	// Case B: array of content blocks

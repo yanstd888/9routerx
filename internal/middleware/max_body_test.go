@@ -126,6 +126,17 @@ func TestBodyLimitRulesCoverMediaUploads(t *testing.T) {
 		})
 	}
 
+	t.Run("batch file upload matches handler cap", func(t *testing.T) {
+		for _, path := range []string{"/files", "/v1/files"} {
+			if got := BodyLimitForPath(path, DefaultMaxBodySize, rules); got != MediaMaxFileUploadBytes {
+				t.Errorf("limit for %s = %d, want %d", path, got, MediaMaxFileUploadBytes)
+			}
+		}
+		if MediaMaxFileUploadBytes != 32<<20 {
+			t.Errorf("MediaMaxFileUploadBytes = %d, want %d", MediaMaxFileUploadBytes, 32<<20)
+		}
+	})
+
 	t.Run("json route is not raised", func(t *testing.T) {
 		if got := BodyLimitForPath("/v1/chat/completions", DefaultMaxBodySize, rules); got != DefaultMaxBodySize {
 			t.Errorf("limit = %d, want the %d default", got, DefaultMaxBodySize)
@@ -193,7 +204,7 @@ func TestCapBodyHonorsRequestCeiling(t *testing.T) {
 		want     int
 	}{
 		{name: "default ceiling without middleware", bodySize: DefaultMaxBodySize + 1, want: http.StatusRequestEntityTooLarge},
-		{name: "raised context ceiling is kept", ctxLimit: 4096, bodySize: 2048, want: http.StatusOK},
+		{name: "raised context ceiling is kept", ctxLimit: DefaultMaxBodySize + 2, bodySize: DefaultMaxBodySize + 1, want: http.StatusOK},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -12,6 +12,7 @@ import (
 func TestHandleClineAuthorize(t *testing.T) {
 	handler := NewOAuthHandler(nil)
 	req := httptest.NewRequest("GET", "/api/oauth/cline/authorize?provider=clinepass", nil)
+	req.Host = "localhost:20131"
 	rec := httptest.NewRecorder()
 	handler.HandleClineAuthorize(rec, req)
 
@@ -22,8 +23,8 @@ func TestHandleClineAuthorize(t *testing.T) {
 	for _, want := range []string{
 		`"authUrl":"https://api.cline.bot/api/v1/auth/authorize?`,
 		`client_type=extension`,
-		// Callback follows the request host (httptest => example.com), not a hardcoded port.
-		`example.com%2Fcallback`,
+		// Callback follows the dashboard host and port, not a hardcoded one.
+		`localhost%3A20131%2Fcallback`,
 		`"state":`, `"codeVerifier":`, `"codeChallenge":`,
 		`"flowType":"authorization_code"`, `"provider":"clinepass"`,
 	} {

@@ -4,6 +4,7 @@ package oauth
 import (
 	"context"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -23,9 +24,15 @@ type freebuffUpstreamSession struct {
 	ExpiresAt    string
 }
 
+// errFreebuffSessionAuth marks a Freebuff credential the upstream refused
+// (401/403). It is distinct from "no seat": the switch must stop and ask for a
+// new sign-in instead of mutating a session it could not read.
+var errFreebuffSessionAuth = errors.New("freebuff session credential refused")
+
 // fetchFreebuffUpstreamSession reads the caller's current Freebuff session.
-// A nil session with a nil error means the account holds no seat, which is a
-// normal precondition for a switch rather than a failure.
+// A nil session with a nil error means the account holds no seat (upstream
+// 404), which is a normal precondition for a switch rather than a failure. A
+// refused credential returns errFreebuffSessionAuth instead.
 func fetchFreebuffUpstreamSession(ctx context.Context, token string) (*freebuffUpstreamSession, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, freebuffAPIBaseURL+"/api/v1/freebuff/session", nil)
 	if err != nil {
@@ -41,9 +48,10 @@ func fetchFreebuffUpstreamSession(ctx context.Context, token string) (*freebuffU
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode == http.StatusUnauthorized ||
-		resp.StatusCode == http.StatusForbidden ||
-		resp.StatusCode == http.StatusNotFound {
+	switch resp.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return nil, fmt.Errorf("%w: upstream returned %d", errFreebuffSessionAuth, resp.StatusCode)
+	case http.StatusNotFound:
 		return nil, nil
 	}
 
@@ -150,6 +158,12 @@ func (h *OAuthHandler) HandleFreebuffSessionSwitch(w http.ResponseWriter, r *htt
 	ctx := r.Context()
 	current, err := fetchFreebuffUpstreamSession(ctx, token)
 	if err != nil {
+		if errors.Is(err, errFreebuffSessionAuth) {
+			log.Warn("oauth", "freebuff session credential refused before switch", "conn", conn.ID, "error", err)
+			handlerutil.WriteJSONError(w, http.StatusUnauthorized,
+				"freebuff connection credential was refused; sign in again or add another account")
+			return
+		}
 		log.Error("oauth", "freebuff session lookup failed before switch", "conn", conn.ID, "error", err)
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, err.Error())
 		return

@@ -3,6 +3,8 @@ package executor
 import (
 	"context"
 	json "encoding/json/v2"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -70,6 +72,38 @@ func TestForwardConolWeb(t *testing.T) {
 	}
 	if len(paths) < 6 {
 		t.Fatalf("paths = %v", paths)
+	}
+}
+
+// errorReadCloser fails every Read so the body-read error path is exercised.
+type errorReadCloser struct{}
+
+func (errorReadCloser) Read([]byte) (int, error) { return 0, errors.New("body exploded") }
+func (errorReadCloser) Close() error             { return nil }
+
+// A body read error on a 200 must be reported as a read failure, not as
+// "conol upstream HTTP 200"; a real non-2xx still reports the status.
+func TestConolDoDistinguishesBodyReadErrorFromStatus(t *testing.T) {
+	okClient := &http.Client{Transport: roundTripFunc(func(*http.Request) *http.Response {
+		return &http.Response{StatusCode: http.StatusOK, Body: errorReadCloser{}, Header: http.Header{}}
+	})}
+	_, err := conolDo(context.Background(), okClient, http.MethodGet, "http://conol.test", "", "", "", nil)
+	if err == nil {
+		t.Fatal("conolDo swallowed a body read error on HTTP 200")
+	}
+	if !strings.Contains(err.Error(), "read body") || !strings.Contains(err.Error(), "body exploded") {
+		t.Fatalf("error = %q, want the read failure", err)
+	}
+	if strings.Contains(err.Error(), "HTTP 200") {
+		t.Fatalf("error = %q, must not report a status error for HTTP 200", err)
+	}
+
+	badClient := &http.Client{Transport: roundTripFunc(func(*http.Request) *http.Response {
+		return &http.Response{StatusCode: http.StatusBadGateway, Body: io.NopCloser(strings.NewReader("nope")), Header: http.Header{}}
+	})}
+	_, err = conolDo(context.Background(), badClient, http.MethodGet, "http://conol.test", "", "", "", nil)
+	if err == nil || !strings.Contains(err.Error(), "HTTP 502") {
+		t.Fatalf("error = %v, want the upstream status", err)
 	}
 }
 

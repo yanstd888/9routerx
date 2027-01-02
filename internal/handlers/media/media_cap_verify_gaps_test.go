@@ -107,6 +107,74 @@ func TestMediaInputCap_RefusesOversizedFilenamelessPart(t *testing.T) {
 	}
 }
 
+// TestMediaInputCap_FilenamelessAudioIsExemptFromItemCap is finding 175: a
+// part with no filename and a generic Content-Type was classified as an image
+// by elimination, so a recording over the per-item cap was refused even though
+// audio is exempt. The caps are lowered instead of the payload enlarged, the
+// same shape the other cap tests use: 8KB against a 4KB cap is a 60MB
+// recording against the 25MB one.
+func TestMediaInputCap_FilenamelessAudioIsExemptFromItemCap(t *testing.T) {
+	lowerMediaCaps(t, 16, 4096)
+	pad := bytes.Repeat([]byte{0}, 8<<10)
+	for _, tc := range []struct {
+		name    string
+		payload []byte
+	}{
+		{"wav", append([]byte("RIFF\x24\x08\x00\x00WAVEfmt "), pad...)},
+		{"mp3-id3", append([]byte("ID3\x04\x00"), pad...)},
+		{"flac", append([]byte("fLaC"), pad...)},
+		{"m4a", append([]byte("\x00\x00\x00\x20ftypM4A "), pad...)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var hits int32
+			upstream := newCountingUpstream(t, &hits)
+			defer upstream.Close()
+
+			body, ct := noFilenamePart(t, "whisper-1", tc.payload, "application/octet-stream")
+			rec := runSTT(t, upstream.URL, body, ct)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("8KB filename-less %s part with a 4KB image cap: expected 200, got %d: %s",
+					tc.name, rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+// TestMediaInputCap_FilenamelessOpaquePartIsStillCapped is the other half: the
+// payload sniff must exempt audio, not everything sent as octet-stream.
+func TestMediaInputCap_FilenamelessOpaquePartIsStillCapped(t *testing.T) {
+	lowerMediaCaps(t, 16, 4096)
+	var hits int32
+	upstream := newCountingUpstream(t, &hits)
+	defer upstream.Close()
+
+	body, ct := noFilenamePart(t, "dall-e-3", bytes.Repeat([]byte("a"), 8192), "application/octet-stream")
+	rec := runSTT(t, upstream.URL, body, ct)
+
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("8KB filename-less opaque part with a 4KB cap: expected 413, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestMediaInputCap_LabelledImageIsNotSniffedAsAudio pins that the sniff only
+// speaks for parts that carry no label: an image/png part full of WAV bytes is
+// still an image, because the caller said so.
+func TestMediaInputCap_LabelledImageIsNotSniffedAsAudio(t *testing.T) {
+	lowerMediaCaps(t, 16, 4096)
+	var hits int32
+	upstream := newCountingUpstream(t, &hits)
+	defer upstream.Close()
+
+	wav := append([]byte("RIFF\x24\x08\x00\x00WAVEfmt "), bytes.Repeat([]byte{0}, 8<<10)...)
+	body, ct := noFilenamePart(t, "dall-e-3", wav, "image/png")
+	rec := runSTT(t, upstream.URL, body, ct)
+
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("8KB image/png part with a 4KB cap: expected 413, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
 // TestMediaInputCap_CountsBareBase64ImageFields is red before the fix: the
 // image lanes accept bare base64 and wrap it into a data URI themselves, but
 // the measurement only counted strings starting with "data:", so a multi-megabyte
@@ -136,6 +204,37 @@ func TestMediaInputCap_CountsBareBase64ImageFields(t *testing.T) {
 	}
 	if use.Items != 2 {
 		t.Errorf("bare base64 in \"images\": measured %d items, want 2", use.Items)
+	}
+}
+
+// TestMediaInputCap_ChargesSiblingKeysToTheirOwnMember is red before the fix:
+// member[depth] was only ever grown, never refreshed, so a container reopening
+// at a depth an earlier sibling had used inherited that sibling's name. Base64
+// under the second key was charged to the first: {"images":[…],"notes":[…]} counted
+// the notes payload as an image, and the reverse order made images measure as
+// notes and vanish.
+func TestMediaInputCap_ChargesSiblingKeysToTheirOwnMember(t *testing.T) {
+	payload := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("a"), 8<<10))
+	if len(payload) < 1024 {
+		t.Fatalf("fixture too small to be treated as base64: %d bytes", len(payload))
+	}
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"images first", `{"images":["` + payload + `"],"notes":["` + payload + `"]}`},
+		{"notes first", `{"notes":["` + payload + `"],"images":["` + payload + `"]}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			use, err := measureMediaInput("application/json", []byte(tc.body))
+			if err != nil {
+				t.Fatalf("measure: %v", err)
+			}
+			if use.Items != 1 {
+				t.Errorf("measured %d item(s), want 1: only the payload under \"images\" is media", use.Items)
+			}
+		})
 	}
 }
 

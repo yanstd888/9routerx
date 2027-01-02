@@ -62,7 +62,7 @@
     if (!key) return ''
     const nameError = headerNameError(key)
     if (nameError) return nameError
-    if (blockedSet.has(key.toLowerCase())) return 'The gateway owns this header.'
+    if (blockedSet.has(key.toLowerCase())) return t('The gateway owns this header.')
     return headerValueError(row.value)
   }
 
@@ -167,7 +167,7 @@
         {#if Object.keys(builtin).length > 0}
           <details class="mb-4 rounded-lg border border-border-subtle bg-surface-2 px-3 py-2">
             <summary class="cursor-pointer text-xs font-medium text-text-muted">
-              Sent by default ({Object.keys(builtin).length})
+              {t("Sent by default (")}{Object.keys(builtin).length})
             </summary>
             <dl class="mt-2 space-y-1">
               {#each Object.entries(builtin) as [name, value] (name)}
@@ -252,7 +252,7 @@
         </div>
 
         {#if tooMany}
-          <p class="mt-2 text-[11px] text-red-600 dark:text-red-400">At most {MAX_HEADERS} headers.</p>
+          <p class="mt-2 text-[11px] text-red-600 dark:text-red-400">{t("At most")} {MAX_HEADERS} {t("headers.")}</p>
         {/if}
         {#if error}
           <p class="mt-2 text-[11px] text-red-600 dark:text-red-400" role="alert">{error}</p>

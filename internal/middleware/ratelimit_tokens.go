@@ -58,11 +58,42 @@ func estimatePromptTokens(body []byte) int {
 	return tokens
 }
 
+// mediaBlockTokens is the flat charge for one image/audio/video block. These
+// payloads are base64, so counting their characters would charge a few-MB
+// attachment as a million text tokens; the real cost is roughly constant per
+// block, and over-counting a little is the safe direction for a limit.
+const mediaBlockTokens = 1024
+
+// mediaBlockChars is mediaBlockTokens in the character unit valueChars uses.
+const mediaBlockChars = mediaBlockTokens * 4
+
+// isMediaDataURL reports a base64 data URL, the inline form of a media part.
+func isMediaDataURL(s string) bool {
+	return strings.HasPrefix(s, "data:") && strings.Contains(s, ";base64,")
+}
+
+// isMediaBlock reports a content block that carries media rather than text.
+func isMediaBlock(m map[string]any) bool {
+	switch typ, _ := m["type"].(string); typ {
+	case "image", "input_image", "image_url", "audio", "input_audio", "video", "input_video", "inline_data":
+		return true
+	}
+	if src, ok := m["source"].(map[string]any); ok {
+		if typ, _ := src["type"].(string); typ == "base64" {
+			return true
+		}
+	}
+	return false
+}
+
 // valueChars counts the character length of a decoded JSON value, recursing into
 // objects and arrays so nested tool schemas are not free.
 func valueChars(v any) int {
 	switch t := v.(type) {
 	case string:
+		if isMediaDataURL(t) {
+			return mediaBlockChars
+		}
 		return len(t)
 	case float64, bool, nil:
 		return 4
@@ -73,6 +104,9 @@ func valueChars(v any) int {
 		}
 		return total
 	case map[string]any:
+		if isMediaBlock(t) {
+			return mediaBlockChars
+		}
 		total := 0
 		for key, item := range t {
 			// Include the key: field names are part of what the model reads.

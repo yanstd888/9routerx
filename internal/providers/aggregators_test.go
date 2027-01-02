@@ -82,6 +82,12 @@ func TestAggregatorProviders(t *testing.T) {
 			modelsList: "https://api.martllm.com/v1/models", wantFetcher: true,
 		},
 		{
+			// AI API (aiapi.network) — hosted OpenAI-compatible API with bare ids.
+			id: "aiapi-network", baseURL: "https://api.aiapi.network/v1/chat/completions",
+			models:     []string{"deepseek-v4.1-flash", "glm-5.3-flash", "gpt-6.1-terra"},
+			modelsList: "https://api.aiapi.network/v1/models", wantFetcher: true,
+		},
+		{
 			id: "tinyfish", baseURL: "https://api.tinyfish.ai",
 			authHeader: "x-api-key", authScheme: "raw",
 		},

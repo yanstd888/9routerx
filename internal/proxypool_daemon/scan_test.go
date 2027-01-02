@@ -68,3 +68,53 @@ func TestScanCycle(t *testing.T) {
 		}
 	})
 }
+
+// blockingProber signals started, then only returns once ctx is cancelled:
+// a probe cut short by shutdown must not count as a failed URL.
+type blockingProber struct{ started chan struct{} }
+
+func (p blockingProber) Probe(ctx context.Context, _ string) bool {
+	close(p.started)
+	<-ctx.Done()
+	return false
+}
+
+func TestScanCycleAbortsOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	pools := fakeLister{{"id": "slow", "urls": []any{"http://slow:1"}}}
+	prober := blockingProber{started: make(chan struct{})}
+	del := &fakeDeleter{deleted: map[string]bool{}}
+	go func() {
+		<-prober.started
+		cancel()
+	}()
+	res := ScanCycle(ctx, pools, del, nil, prober, false)
+	if del.deleted["slow"] {
+		t.Error("cancelled scan must not delete the pool")
+	}
+	if len(res.Dead) != 0 {
+		t.Errorf("dead = %v, want none after cancellation", res.Dead)
+	}
+}
+
+// TestScanCycleNoProbeableURLs pins that a pool with no usable URL is left
+// untouched: an empty or malformed URL list must not read as "all URLs dead".
+func TestScanCycleNoProbeableURLs(t *testing.T) {
+	pools := fakeLister{
+		{"id": "empty", "urls": []any{}},
+		{"id": "malformed", "urls": []any{"", 42}},
+	}
+	prober := fakeProber{}
+	del := &fakeDeleter{deleted: map[string]bool{}}
+	res := ScanCycle(context.Background(), pools, del, fakeBindings{}, prober, false)
+	if len(del.deleted) != 0 {
+		t.Errorf("deleted %v, want nothing", del.deleted)
+	}
+	if len(res.Dead) != 0 {
+		t.Errorf("dead = %v, want nothing", res.Dead)
+	}
+	if res.Checked != 0 {
+		t.Errorf("checked = %d, want 0 (nothing was probed)", res.Checked)
+	}
+}

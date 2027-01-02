@@ -84,7 +84,7 @@
     <span class="flex flex-col gap-0.5">
       <span class="text-sm font-medium text-text-main">{t('Capacity limits')}</span>
       <span class="text-xs text-text-muted">
-        {#if open}Optional. Applied to every request routed through this node.{:else}{nodeLimitsSummary(draft)}{/if}
+        {#if open}{t("Optional. Applied to every request routed through this node.")}{:else}{nodeLimitsSummary(draft)}{/if}
       </span>
     </span>
     <span class="material-symbols-outlined text-[20px] text-text-muted shrink-0" aria-hidden="true">
@@ -112,7 +112,7 @@
           min="0"
           bind:value={draft.queueTimeoutMs}
           placeholder="0"
-          hint="How long a request waits for a slot before the node counts as full."
+          hint={t('How long a request waits for a slot before the node counts as full.')}
         />
         <Input
           id="node-limits-quota"
@@ -121,14 +121,14 @@
           min="0"
           bind:value={draft.tokenQuota}
           placeholder="0"
-          hint="Prompt + completion tokens for this node. Once spent, requests to it answer 403."
+          hint={t('Prompt + completion tokens for this node. Once spent, requests to it answer 403.')}
         />
         <Input
           id="node-limits-expiry"
           label={t('Contract ends (optional)')}
           type="date"
           bind:value={draft.contractExpiresAt}
-          hint="Last day the subscription is valid. Empty means no expiry."
+          hint={t('Last day the subscription is valid. Empty means no expiry.')}
         />
       </div>
 
@@ -150,9 +150,9 @@
             <div class="flex flex-wrap items-center justify-between gap-2">
               <p class="text-xs text-text-muted">
                 {#if usage.tokenQuota > 0}
-                  Quota counts from the last reset. Restarting it starts a fresh allowance without touching history.
+                  {t("Quota counts from the last reset. Restarting it starts a fresh allowance without touching history.")}
                 {:else}
-                  Set a lifetime quota above, then this counter is what it is measured against.
+                  {t("Set a lifetime quota above, then this counter is what it is measured against.")}
                 {/if}
               </p>
               <Button variant="secondary" size="sm" onclick={() => (confirmingReset = true)} disabled={!nodeId}>{t('Reset token count')}</Button>

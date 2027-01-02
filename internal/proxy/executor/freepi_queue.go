@@ -21,6 +21,7 @@ type freepiTokenQueue struct {
 	mu      sync.Mutex
 	slots   map[string]chan struct{}
 	inUse   map[string]int
+	waiters map[string]int
 	waitMax time.Duration
 }
 
@@ -28,19 +29,24 @@ func newFreepiTokenQueue(waitMax time.Duration) *freepiTokenQueue {
 	return &freepiTokenQueue{
 		slots:   make(map[string]chan struct{}),
 		inUse:   make(map[string]int),
+		waiters: make(map[string]int),
 		waitMax: waitMax,
 	}
 }
 
+// slot resolves the token's channel and joins its waiter set under one lock: a
+// sweep in between would otherwise drop the channel this caller is about to
+// block on.
 func (q *freepiTokenQueue) slot(token string) chan struct{} {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if s, ok := q.slots[token]; ok {
-		return s
+	s, ok := q.slots[token]
+	if !ok {
+		s = make(chan struct{}, 1)
+		s <- struct{}{}
+		q.slots[token] = s
 	}
-	s := make(chan struct{}, 1)
-	s <- struct{}{}
-	q.slots[token] = s
+	q.waiters[token]++
 	return s
 }
 
@@ -53,6 +59,7 @@ func (q *freepiTokenQueue) Acquire(ctx context.Context, token string) (func(), e
 	select {
 	case <-s:
 		q.mu.Lock()
+		q.waiters[token]--
 		q.inUse[token]++
 		q.mu.Unlock()
 		var once sync.Once
@@ -65,19 +72,31 @@ func (q *freepiTokenQueue) Acquire(ctx context.Context, token string) (func(), e
 			})
 		}, nil
 	case <-timer.C:
+		q.leave(token)
 		return nil, ErrFreepiQueueTimeout
 	case <-ctx.Done():
+		q.leave(token)
 		return nil, ctx.Err()
 	}
 }
 
+// leave drops a waiter that gave up so its token can be swept once idle.
+func (q *freepiTokenQueue) leave(token string) {
+	q.mu.Lock()
+	q.waiters[token]--
+	q.mu.Unlock()
+}
+
 // sweep drops slots for tokens no longer in use. Callers supply the set of
 // live token keys so a token that never returns cannot pin a channel forever.
+// A token with waiters is never dropped: a released permit sitting in the
+// buffer is indistinguishable from an idle slot, and dropping it would orphan
+// the waiter blocked on that channel.
 func (q *freepiTokenQueue) sweep(live map[string]bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	for token := range q.slots {
-		if q.inUse[token] > 0 || live[token] {
+		if q.inUse[token] > 0 || q.waiters[token] > 0 || live[token] {
 			continue
 		}
 		// A buffered permit means nobody holds the slot. Drop the entry only
@@ -87,8 +106,9 @@ func (q *freepiTokenQueue) sweep(live map[string]bool) {
 		case <-q.slots[token]:
 			delete(q.slots, token)
 			delete(q.inUse, token)
+			delete(q.waiters, token)
 		default:
-			// Slot is held by a waiter that has not yet incremented inUse;
+			// No buffered permit: a holder or a just-woken waiter owns it;
 			// leave it alone.
 		}
 	}

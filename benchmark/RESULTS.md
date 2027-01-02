@@ -4,15 +4,40 @@
 > for context and are not comparable with each other. **Current release facts**
 > are the only numbers safe to quote today.
 
-## Current release facts (v1.9.0, 2026-12-15)
+## Current release facts (v1.14.0, 2026-12-29)
 
 | Metric | 9RouterX | How measured |
 |---|---|---|
-| Binary size (linux-amd64) | **56 MB** (56,230,151 bytes) | `gh release download v1.9.0 -p 9routerx-linux-amd64`, then file size |
+| Binary size (linux-amd64) | **58.3 MB** (58,339,488 bytes; 55.6 MiB) | `gh release view v1.14.0 --json assets`, asset `9routerx-linux-amd64` |
 | Runtime dependencies | None (single Go binary) | Native Go build, `CGO_ENABLED=0` |
 
 The release artifact is the source of truth for installation footprint. Older
 Go proxy builds were smaller, and quotes of those sizes are historical.
+
+## In-process performance audit (2027-01-01)
+
+Measured on `main` at `941a92a7` (VERSION 1.14.0) with an external, uncommitted
+integration/perf harness, repeated, and key items crosschecked a third time.
+Verdict: **HEALTHY on the request/stream path, WARY overall**. Two measured
+items are BAD: the `caveman` token saver (p50 493.00 ms at 1 MB; third run
+497.90 ms, within 1 %) and stream peek on a pathological 100 ms-drip upstream
+(5114.79 ms held before the first client byte; the fast path adds +0.95 ms).
+Large bodies are the next watch item: 1 MB parse p50 20.55 ms, 10 230 KB parse
+p50 169.54 ms, and ~100-120 MB transient heap per 9 MB concurrent request.
+
+| Item | Measured |
+|---|---|
+| Rate limiter acquire+release | 18 616 / 18 289 / 18 294 ops/s at c=1/8/64 |
+| ITL, whole / split SSE events | p50 5.21 / 5.52 ms, jitter 0.40 / 2.49 ms |
+| Peek overhead over 20 ms upstream | +0.95 ms (fast path); 5.1 s hold on a 100 ms-drip preamble |
+| Usage insert, disk vs memory | 143 µs / 5.5-5.8 k ops/s vs 28-38 µs / 79-81 k ops/s |
+| Boot until `/health` 200 | 688 ms cold, 168-213 ms warm |
+| Frontend entry JS | 301 099 B raw → 72 922 B brotli |
+
+Full ranked table, crosscheck agreement and the fix list:
+[`wiki/benchmark.md`](../wiki/benchmark.md). Limits: no `-race` (no CGO/gcc on
+the audit host), 400-concurrency ceiling from `ulimit -n` 3200, and only the
+paths listed there were exercised. No provider or account was contacted.
 
 ## Gateway comparison (2026-12-16)
 

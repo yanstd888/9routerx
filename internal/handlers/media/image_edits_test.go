@@ -477,3 +477,56 @@ func TestHandleImageEdits_WhitespacePrompt(t *testing.T) {
 		t.Errorf("expected 'Missing required field: prompt' in response, got %s", rec.Body.String())
 	}
 }
+
+func TestHandleImageEdits_ImageOverItemCap(t *testing.T) {
+	old := MediaMaxItemBytes
+	MediaMaxItemBytes = 16
+	defer func() { MediaMaxItemBytes = old }()
+
+	database, cleanup := setupMultimodalTestDB(t)
+	defer cleanup()
+	handler := newTestMediaHandler(db.NewRepo(database))
+
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	_ = mw.WriteField("prompt", "make it blue")
+	fw, _ := mw.CreateFormFile("image", "test.png")
+	_, _ = fw.Write(make([]byte, MediaMaxItemBytes+1))
+	_ = mw.Close()
+
+	req := httptest.NewRequest("POST", "/v1/images/edits", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	rec := httptest.NewRecorder()
+	handler.HandleImageEdits(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("expected 400 for image over cap, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "image exceeds") {
+		t.Errorf("expected cap error, got %s", rec.Body.String())
+	}
+}
+
+func TestFileToDataURI_AtItemCap(t *testing.T) {
+	old := MediaMaxItemBytes
+	MediaMaxItemBytes = 16
+	defer func() { MediaMaxItemBytes = old }()
+
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, _ := mw.CreateFormFile("image", "test.png")
+	_, _ = fw.Write(make([]byte, MediaMaxItemBytes))
+	_ = mw.Close()
+	req := httptest.NewRequest("POST", "/v1/images/edits", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	if err := req.ParseMultipartForm(1 << 20); err != nil {
+		t.Fatal(err)
+	}
+	uri, err := fileToDataURI(req.MultipartForm.File["image"][0])
+	if err != nil {
+		t.Fatalf("at-cap image rejected: %v", err)
+	}
+	if !strings.HasPrefix(uri, "data:") {
+		t.Errorf("unexpected uri prefix: %.20s", uri)
+	}
+}

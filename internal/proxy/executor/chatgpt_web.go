@@ -202,6 +202,7 @@ func streamChatGPTWebResponse(w http.ResponseWriter, upstream io.Reader, model s
 	var accumulated strings.Builder
 	id := fmt.Sprintf("chatcmpl-cweb-%d", time.Now().UnixMilli())
 	lastLen := 0
+	lastMsgID := ""
 
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -221,6 +222,19 @@ func streamChatGPTWebResponse(w http.ResponseWriter, upstream io.Reader, model s
 
 		// Extract text from parts
 		if msg, ok := event["message"].(map[string]any); ok {
+			// Only assistant text is part of the answer; the stream also
+			// echoes the user message and tool output.
+			if author, ok := msg["author"].(map[string]any); ok {
+				if role, _ := author["role"].(string); role != "assistant" {
+					continue
+				}
+			}
+			// Each message carries its own cumulative text, so the prefix
+			// length must restart when the message id changes.
+			if msgID, _ := msg["id"].(string); msgID != lastMsgID {
+				lastMsgID = msgID
+				lastLen = 0
+			}
 			if content, ok := msg["content"].(map[string]any); ok {
 				if parts, ok := content["parts"].([]any); ok && len(parts) > 0 {
 					if fullText, ok := parts[0].(string); ok {

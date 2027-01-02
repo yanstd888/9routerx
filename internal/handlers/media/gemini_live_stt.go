@@ -162,7 +162,7 @@ func (s *liveSTTSession) run(ctx context.Context) (*liveSTTResult, error) {
 // closed with a partial transcript, and (false, nil) when a goAway asked for a
 // rotation before the deadline.
 func (s *liveSTTSession) converse(ctx context.Context, socket *websocket.Conn, result *liveSTTResult) (bool, error) {
-	if err := socket.WriteJSON(map[string]any{"setup": map[string]any{
+	if err := s.writeJSON(ctx, socket, map[string]any{"setup": map[string]any{
 		"model": "models/" + s.model,
 		"generationConfig": map[string]any{
 			"responseModalities":      []string{"TEXT"},
@@ -222,7 +222,7 @@ func (s *liveSTTSession) converse(ctx context.Context, socket *websocket.Conn, r
 
 		if frame.ServerContent.SetupComplete {
 			s.streamed = true
-			if err := s.streamAudioAndPrompt(socket); err != nil {
+			if err := s.streamAudioAndPrompt(ctx, socket); err != nil {
 				return true, err
 			}
 			continue
@@ -242,6 +242,21 @@ func (s *liveSTTSession) nextTimeout() time.Duration {
 	return liveTimeoutField(s.form, "setup_timeout_ms", geminiLiveSetupTimeout)
 }
 
+// writeJSON sends one frame under a write deadline. WriteJSON does not observe
+// ctx, and only read deadlines were set, so a peer that stops draining the
+// socket would block this goroutine forever. The deadline is the current phase
+// budget, tightened to the caller's own deadline when it has one.
+func (s *liveSTTSession) writeJSON(ctx context.Context, socket *websocket.Conn, frame any) error {
+	deadline := time.Now().Add(s.nextTimeout())
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	if err := socket.SetWriteDeadline(deadline); err != nil {
+		return err
+	}
+	return socket.WriteJSON(frame)
+}
+
 // tryRotate spends one goAway advisory. The server names the instant it will
 // force-close; rotating before that is the graceful play. Once the budget is
 // spent a later goAway is left to the close path, which settles on the partial
@@ -256,7 +271,7 @@ func (s *liveSTTSession) tryRotate(goAwayTime string) bool {
 
 // streamAudioAndPrompt sends every audio byte not yet sent as realtimeInput
 // mediaChunks, then the flushing user turn that yields turnComplete.
-func (s *liveSTTSession) streamAudioAndPrompt(socket *websocket.Conn) error {
+func (s *liveSTTSession) streamAudioAndPrompt(ctx context.Context, socket *websocket.Conn) error {
 	for s.sent < len(s.audio) {
 		end := min(s.sent+geminiLiveChunkBytes, len(s.audio))
 		frame := map[string]any{
@@ -267,13 +282,13 @@ func (s *liveSTTSession) streamAudioAndPrompt(socket *websocket.Conn) error {
 				}},
 			},
 		}
-		if err := socket.WriteJSON(frame); err != nil {
+		if err := s.writeJSON(ctx, socket, frame); err != nil {
 			return liveErrf(http.StatusBadGateway, "Gemini Live socket closed while streaming audio")
 		}
 		s.sent = end
 	}
 	// Final user turn: flushes the recognizer and yields turnComplete.
-	err := socket.WriteJSON(map[string]any{
+	err := s.writeJSON(ctx, socket, map[string]any{
 		"clientContent": map[string]any{
 			"turns":        []any{map[string]any{"parts": []any{map[string]any{"text": s.system}}}},
 			"turnComplete": true,

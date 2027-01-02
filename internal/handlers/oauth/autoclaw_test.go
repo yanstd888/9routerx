@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAutoclawOAuthAuthorizeAndExchange(t *testing.T) {
@@ -124,5 +125,11 @@ func TestAutoclawUserEmail(t *testing.T) {
 
 	if got := autoclawUserEmail(t.Context(), "device-1", "Bearer at-1"); got != "user@example.com" {
 		t.Errorf("autoclawUserEmail = %q, want user@example.com", got)
+	}
+}
+
+func TestAutoclawOAuthClientHasTimeout(t *testing.T) {
+	if autoclawOAuthClient.Timeout != 15*time.Second {
+		t.Fatalf("autoclawOAuthClient.Timeout = %v, want 15s like sibling OAuth clients", autoclawOAuthClient.Timeout)
 	}
 }

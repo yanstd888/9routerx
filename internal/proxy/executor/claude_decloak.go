@@ -229,10 +229,12 @@ func (d *ClaudeStreamDecloaker) Events(chunk []byte) []SSEEvent {
 	}
 	changed := false
 	syntheticText := ""
+	syntheticIdx := 0
 	switch eventType {
 	case "content_block_start":
 		idxVal, _ := event["index"].(float64)
 		blockIdx := int(idxVal)
+		syntheticIdx = blockIdx
 		block, ok := event["content_block"].(map[string]any)
 		if ok && block["type"] == "tool_use" {
 			if name, ok := block["name"].(string); ok {
@@ -299,7 +301,7 @@ func (d *ClaudeStreamDecloaker) Events(chunk []byte) []SSEEvent {
 		events = append(events, SSEEvent{
 			Type: "content_block_delta",
 			Payload: []byte(fmt.Sprintf(`{"type":"content_block_delta","index":%d,"delta":{"type":"text_delta","text":%s}}`,
-				int(event["index"].(float64)), mustJSONString(syntheticText))),
+				syntheticIdx, mustJSONString(syntheticText))),
 		})
 	}
 	return events

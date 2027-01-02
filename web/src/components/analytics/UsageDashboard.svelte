@@ -194,7 +194,7 @@
           <h2 class="font-headline text-sm font-bold text-text-main">{t('Activity Heatmap')}</h2>
           <p class="font-body text-xs text-text-muted">{t('Requests per day')}</p>
         </div>
-        {@render panelToggle(heatmapOpen, 'Activity Heatmap', () => (heatmapOpen = !heatmapOpen))}
+        {@render panelToggle(heatmapOpen, t('Activity Heatmap'), () => (heatmapOpen = !heatmapOpen))}
       </div>
       {#if heatmapOpen}
         <div class="p-5">
@@ -213,7 +213,7 @@
           <h2 class="font-headline text-sm font-bold text-text-main">{t('Node Health')}</h2>
           <p class="font-body text-xs text-text-muted">{t('Last 7 days (≥50 real requests)')}</p>
         </div>
-        {@render panelToggle(healthOpen, 'Node Health', () => (healthOpen = !healthOpen))}
+        {@render panelToggle(healthOpen, t('Node Health'), () => (healthOpen = !healthOpen))}
       </div>
       {#if healthOpen}
         <div class="p-5">
@@ -230,7 +230,7 @@
   <button
     type="button"
     aria-expanded={open}
-    aria-label="Toggle {label}"
+    aria-label={t('Toggle') + ' ' + label}
     onclick={onToggle}
     class="shrink-0 cursor-pointer self-start rounded-lg p-1 text-text-muted transition-colors hover:bg-surface-3 hover:text-text-main focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50 sm:self-auto"
   >

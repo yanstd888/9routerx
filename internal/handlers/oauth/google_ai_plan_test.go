@@ -164,7 +164,10 @@ func TestHandleGoogleAiPlanExchange(t *testing.T) {
 	fake := newGoogleAiPlanTokenFake(t, "grant-token-abc")
 	t.Setenv(proxyoauth.GoogleAiPlanTokenURLEnv, fake.server.URL)
 
-	verifier := pkceVerifier()
+	verifier, err := pkceVerifier()
+	if err != nil {
+		t.Fatalf("pkceVerifier: %v", err)
+	}
 	body := `{"code":"auth-code-xyz","codeVerifier":"` + verifier +
 		`","redirectUri":"http://localhost:8080/callback"}`
 	req := httptest.NewRequest("POST", "/api/oauth/google-ai-plan/exchange", strings.NewReader(body))

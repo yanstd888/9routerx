@@ -263,9 +263,19 @@ func qoderLoginURL(provider string) string {
 }
 
 func qoderStart(ctx context.Context, provider string) (map[string]any, error) {
-	verifier := pkceVerifier()
+	verifier, err := pkceVerifier()
+	if err != nil {
+		return nil, err
+	}
 	challenge := sha256Base64(verifier)
-	nonce, machineID := randomUUID(), randomUUID()
+	nonce, err := randomUUID()
+	if err != nil {
+		return nil, err
+	}
+	machineID, err := randomUUID()
+	if err != nil {
+		return nil, err
+	}
 	loginURL := qoderLoginURL(provider)
 	p := url.Values{
 		"challenge": {challenge}, "challenge_method": {"S256"},
@@ -456,21 +466,32 @@ func kiroStart(ctx context.Context, region, startURL, authMethod string) (map[st
 
 // --- kimi: device flow with X-Msh headers ---
 
-func kimiHeaders(deviceID string) map[string]string {
+func kimiHeaders(deviceID string) (map[string]string, error) {
 	if strings.TrimSpace(deviceID) == "" {
-		deviceID = randomUUID()
+		id, err := randomUUID()
+		if err != nil {
+			return nil, err
+		}
+		deviceID = id
 	}
 	return map[string]string{
 		"X-Msh-Platform": "9router", "X-Msh-Version": "1.0",
 		"X-Msh-Device-Name": "unknown", "X-Msh-Device-Model": "server",
 		"X-Msh-Device-Id": strings.TrimSpace(deviceID),
-	}
+	}, nil
 }
 
 func kimiStart(ctx context.Context) (map[string]any, error) {
-	deviceID := randomUUID()
+	deviceID, err := randomUUID()
+	if err != nil {
+		return nil, err
+	}
 	form := url.Values{"client_id": {"17e5f671-d194-4dfb-9706-5516cb48c098"}}
-	data, status, err := postForm(ctx, "https://auth.kimi.com/api/oauth/device_authorization", form, kimiHeaders(deviceID))
+	headers, err := kimiHeaders(deviceID)
+	if err != nil {
+		return nil, err
+	}
+	data, status, err := postForm(ctx, "https://auth.kimi.com/api/oauth/device_authorization", form, headers)
 	if err != nil {
 		return nil, fmt.Errorf("device code request failed: %w", err)
 	}
@@ -634,6 +655,10 @@ func devicePoll(ctx context.Context, provider, code string, session map[string]a
 		return t, "error", "unsupported provider"
 	}
 	if err != nil {
+		var httpErr *pollHTTPStatusError
+		if errors.As(err, &httpErr) {
+			return t, "error", err.Error()
+		}
 		msg := err.Error()
 		if strings.Contains(msg, "authorization_pending") || strings.Contains(msg, "slow_down") || strings.Contains(msg, "pending") {
 			return t, "pending", ""
@@ -1389,7 +1414,11 @@ func kimiPoll(ctx context.Context, session map[string]any, code string) (deviceT
 		"client_id":   {"17e5f671-d194-4dfb-9706-5516cb48c098"},
 		"device_code": {code},
 	}
-	data, _, err := postForm(ctx, "https://auth.kimi.com/api/oauth/token", form, kimiHeaders(deviceID))
+	headers, err := kimiHeaders(deviceID)
+	if err != nil {
+		return t, err
+	}
+	data, _, err := postForm(ctx, "https://auth.kimi.com/api/oauth/token", form, headers)
 	if err != nil {
 		return t, fmt.Errorf("poll_failed: %w", err)
 	}

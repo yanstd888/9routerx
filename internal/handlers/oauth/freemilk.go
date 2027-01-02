@@ -51,7 +51,16 @@ func (login freeMilkLogin) authorize(w http.ResponseWriter) {
 		return
 	}
 	verifier := base64.RawURLEncoding.EncodeToString(seed[:])
-	state, device := randomUUID(), randomUUID()
+	state, err := randomUUID()
+	if err != nil {
+		handlerutil.WriteJSONError(w, 500, "Gagal memulai login.")
+		return
+	}
+	device, err := randomUUID()
+	if err != nil {
+		handlerutil.WriteJSONError(w, 500, "Gagal memulai login.")
+		return
+	}
 	params := url.Values{
 		"client_id": {login.clientID}, "redirect_uri": {login.redirect},
 		"response_type": {"code"}, "scope": {"openid email profile"}, "state": {state},

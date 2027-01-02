@@ -28,9 +28,18 @@ type claudeConversationEntry struct {
 	createdAt time.Time
 }
 
+// claudeConversationKey scopes the cache to the connection and the account it
+// was created under: a rotated cookie or a different organization must not
+// reuse a conversation the other account owns.
+type claudeConversationKey struct {
+	connectionID string
+	orgID        string
+	cookie       string
+}
+
 var (
 	claudeConversationMu  sync.Mutex
-	claudeConversations   = map[string]claudeConversationEntry{}
+	claudeConversations   = map[claudeConversationKey]claudeConversationEntry{}
 	claudeConversationTTL = 2 * time.Hour // idle conversations are dropped on next sight
 	claudeDeleteQueueMu   sync.Mutex
 	claudeDeletePending   []claudeDeleteEntry
@@ -63,10 +72,15 @@ func claudeOrganizationID(req *Request) string {
 // empty id means the turn runs without a conversation scope and claude.ai
 // manages the thread server-side.
 func ensureClaudeWebConversation(ctx context.Context, req *Request, cookie, connectionID string) (string, error) {
+	orgID := claudeOrganizationID(req)
+	if orgID == "" {
+		return "", nil
+	}
+	key := claudeConversationKey{connectionID: connectionID, orgID: orgID, cookie: cookie}
 	claudeConversationMu.Lock()
-	entry, ok := claudeConversations[connectionID]
+	entry, ok := claudeConversations[key]
 	if ok && time.Since(entry.createdAt) > claudeConversationTTL {
-		delete(claudeConversations, connectionID)
+		delete(claudeConversations, key)
 		ok = false
 	}
 	claudeConversationMu.Unlock()
@@ -74,16 +88,12 @@ func ensureClaudeWebConversation(ctx context.Context, req *Request, cookie, conn
 		return entry.id, nil
 	}
 
-	orgID := claudeOrganizationID(req)
-	if orgID == "" {
-		return "", nil
-	}
 	conversationID, err := claudeWebCreateConversation(ctx, cookie, orgID)
 	if err != nil {
 		return "", err
 	}
 	claudeConversationMu.Lock()
-	claudeConversations[connectionID] = claudeConversationEntry{id: conversationID, createdAt: time.Now()}
+	claudeConversations[key] = claudeConversationEntry{id: conversationID, createdAt: time.Now()}
 	claudeConversationMu.Unlock()
 	return conversationID, nil
 }
@@ -121,6 +131,16 @@ func claudeWebQueueConversationDelete(req *Request, cookie, conversationID strin
 		return
 	}
 	entry := claudeDeleteEntry{cookie: cookie, orgID: claudeOrganizationID(req), conversationID: conversationID}
+	// The conversation is about to be deleted upstream, so drop it from the
+	// reuse cache now: a later turn must create a fresh one instead of
+	// appending to a conversation that no longer exists.
+	claudeConversationMu.Lock()
+	for key, cached := range claudeConversations {
+		if cached.id == conversationID {
+			delete(claudeConversations, key)
+		}
+	}
+	claudeConversationMu.Unlock()
 	claudeDeleteQueueMu.Lock()
 	claudeDeletePending = append(claudeDeletePending, entry)
 	if claudeDeleteTimer == nil {
@@ -156,7 +176,7 @@ func claudeDeleteFlush(ctx context.Context) {
 // tests use it to run cases in isolation.
 func claudeWebResetSessionState() {
 	claudeConversationMu.Lock()
-	claudeConversations = map[string]claudeConversationEntry{}
+	claudeConversations = map[claudeConversationKey]claudeConversationEntry{}
 	claudeConversationMu.Unlock()
 	claudeDeleteQueueMu.Lock()
 	claudeDeletePending = nil

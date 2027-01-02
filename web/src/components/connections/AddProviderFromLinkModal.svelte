@@ -310,7 +310,7 @@
     // and adding it anyway would make the checkbox decorative.
     const selected = links.filter((l) => cardChecked[l.prov] !== false)
     if (selected.length === 0) {
-      error = 'Select at least one provider to add.'
+      error = t('Select at least one provider to add.')
       return
     }
     busy = true
@@ -364,7 +364,7 @@
     <div class="flex flex-col gap-4">
       <p class="text-sm text-text-muted">
         {links.length === 1
-          ? 'Review what this link will add, then confirm. Nothing is written until you press Add.'
+          ? t('Review what this link will add, then confirm. Nothing is written until you press Add.')
           : `This link adds ${links.length} providers. Review each one, then confirm.`}
       </p>
 
@@ -375,8 +375,8 @@
         {@const checked = cardChecked[link.prov] !== false}
         <div class="rounded-lg border border-border-subtle bg-surface-2/40 {checked ? '' : 'opacity-60'}">
           <!-- Header row: the checkbox selects this provider, the rest of the row
-               expands it. Two separate hit targets, because "don't add this one"
-               and "let me look at this one" are different intents. -->
+               expands it. Two separate hit targets, because t("don't add this one")
+               and t("let me look at this one") are different intents. -->
           <div class="flex items-center gap-2 p-3">
             <input
               type="checkbox"
@@ -507,7 +507,7 @@
             <!-- Bulk keys -->
             {#if keysOf(link).length > 1}
               <div class="mt-2 flex flex-col gap-1.5">
-                <span class="text-xs text-text-muted">Keys in this link ({keysOf(link).length})</span>
+                <span class="text-xs text-text-muted">{t("Keys in this link (")}{keysOf(link).length})</span>
                 <div class="flex flex-col gap-1 rounded-lg border border-border-subtle bg-surface-2/60 p-2">
                   {#each keysOf(link) as entry, index (index)}
                     <div class="flex items-center gap-2 text-xs text-text-main">
@@ -548,13 +548,13 @@
       <Button variant="secondary" onclick={onClose}>{t('Cancel')}</Button>
       <Button variant="primary" disabled={busy || checkedCount === 0} onclick={addAll}>
         {#if busy}
-          Adding…
+          {t("Adding…")}
         {:else if links.length === 1}
-          Add provider
+          {t("Add provider")}
         {:else if checkedCount === links.length}
-          Add all {links.length}
+          {t("Add all")} {links.length}
         {:else}
-          Add {checkedCount} of {links.length}
+          {t("Add")} {checkedCount} {t("of")} {links.length}
         {/if}
       </Button>
     </div>

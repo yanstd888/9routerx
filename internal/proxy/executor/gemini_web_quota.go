@@ -79,10 +79,24 @@ const (
 	geminiWebQuotaWeeklyTotal   = 48384
 )
 
+// geminiWebQuotaWeeklyThreshold separates the weekly pool from the 5-hour one
+// when a row does not name its window.
+const geminiWebQuotaWeeklyThreshold = 5000
+
+// geminiWebQuotaWindowFiveHour and geminiWebQuotaWindowWeekly are the window
+// ids the quota rows carry. The 5-hour window is 1 and the weekly pool 2.
+const (
+	geminiWebQuotaWindowFiveHour = 1
+	geminiWebQuotaWindowWeekly   = 2
+)
+
 // GeminiWebQuotaBucket is one allowance window.
 type GeminiWebQuotaBucket struct {
 	// ID names the window: "5h", "weekly", or the RPC's own bucket id.
 	ID string
+	// Unit is the RPC's window id: 1 for the 5-hour window, 2 for the weekly
+	// pool, 0 when the row does not carry one.
+	Unit int
 	// Label is the human-readable name.
 	Label string
 	// Used is how much of the window is spent.
@@ -168,8 +182,10 @@ func geminiWebQuotaBucketsFrom(payload any) []GeminiWebQuotaBucket {
 		}
 		total, _ := geminiWebIntAt(item, 4)
 		remaining, _ := geminiWebIntAt(item, 5)
+		unit, _ := geminiWebIntAt(item, 1)
 		bucket := GeminiWebQuotaBucket{
 			ID:        strings.Join(idParts, "-"),
+			Unit:      unit,
 			Label:     label,
 			Total:     total,
 			Remaining: remaining,
@@ -205,16 +221,7 @@ func (s *geminiWebSession) enrichWithUsagePools(ctx context.Context, buckets []G
 	if len(pools) == 0 {
 		return buckets
 	}
-	fiveHourTotal, fiveHourRemaining := geminiWebQuotaFiveHourTotal, -1
-	weeklyTotal, weeklyRemaining := geminiWebQuotaWeeklyTotal, -1
-	for _, bucket := range buckets {
-		switch {
-		case bucket.Total > 5000:
-			weeklyTotal, weeklyRemaining = bucket.Total, bucket.Remaining
-		case bucket.Total > 0:
-			fiveHourTotal, fiveHourRemaining = bucket.Total, bucket.Remaining
-		}
-	}
+	fiveHourTotal, fiveHourRemaining, weeklyTotal, weeklyRemaining := geminiWebQuotaWindowTotals(buckets)
 	var enriched []GeminiWebQuotaBucket
 	if pool, ok := pools["GXU_FIVE_HOURLY"]; ok {
 		remaining := fiveHourRemaining
@@ -263,6 +270,44 @@ func (s *geminiWebSession) enrichWithUsagePools(ctx context.Context, buckets []G
 	// buckets the RPC reported follow: the windows are what the account can
 	// spend, and the buckets are the per-model detail underneath them.
 	return append(enriched, buckets...)
+}
+
+// geminiWebQuotaWindowTotals folds the RPC buckets into the two account
+// windows.
+//
+// A row names its window in Unit, and several per-model rows share one
+// window, so the last row in slice order is not the window's value. Rows are
+// merged by window: the largest total wins, and the smallest remaining breaks
+// a tie, so the answer is the same whatever order the RPC returns. A row that
+// carries no window id falls back to the credit magnitude.
+func geminiWebQuotaWindowTotals(buckets []GeminiWebQuotaBucket) (fiveHourTotal, fiveHourRemaining, weeklyTotal, weeklyRemaining int) {
+	fiveHourTotal, fiveHourRemaining = geminiWebQuotaFiveHourTotal, -1
+	weeklyTotal, weeklyRemaining = geminiWebQuotaWeeklyTotal, -1
+	merge := func(total, remaining, candidateTotal, candidateRemaining int) (int, int) {
+		if candidateTotal <= 0 {
+			return total, remaining
+		}
+		if remaining < 0 || candidateTotal > total || (candidateTotal == total && candidateRemaining < remaining) {
+			return candidateTotal, candidateRemaining
+		}
+		return total, remaining
+	}
+	for _, bucket := range buckets {
+		switch bucket.Unit {
+		case geminiWebQuotaWindowFiveHour:
+			fiveHourTotal, fiveHourRemaining = merge(fiveHourTotal, fiveHourRemaining, bucket.Total, bucket.Remaining)
+		case geminiWebQuotaWindowWeekly:
+			weeklyTotal, weeklyRemaining = merge(weeklyTotal, weeklyRemaining, bucket.Total, bucket.Remaining)
+		default:
+			switch {
+			case bucket.Total > geminiWebQuotaWeeklyThreshold:
+				weeklyTotal, weeklyRemaining = merge(weeklyTotal, weeklyRemaining, bucket.Total, bucket.Remaining)
+			case bucket.Total > 0:
+				fiveHourTotal, fiveHourRemaining = merge(fiveHourTotal, fiveHourRemaining, bucket.Total, bucket.Remaining)
+			}
+		}
+	}
+	return fiveHourTotal, fiveHourRemaining, weeklyTotal, weeklyRemaining
 }
 
 // geminiWebUsagePool is one window the GraphQL query reports.

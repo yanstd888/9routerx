@@ -1,6 +1,6 @@
 <!-- 9RouterX — all source code port and modification by https://github.com/yanstd888/ — https://t.me/aiclub_id -->
 <script lang="ts">
-  import { t } from '../../lib/i18n.svelte'
+  import { t, tCount } from '../../lib/i18n.svelte'
   import {
     Check,
     Copy,
@@ -142,7 +142,7 @@
             title="{ruleCount} smart rule{ruleCount === 1 ? '' : 's'} keep this combo in step with the catalog"
           >
             <Wand2 class="w-2.5 h-2.5" />
-            {ruleCount} smart rule{ruleCount === 1 ? '' : 's'}
+            {tCount(ruleCount, '{count} smart rule', '{count} smart rules')}
           </span>
         {/if}
         <div class="mt-1 flex min-w-0 flex-wrap items-center gap-1.5">
@@ -194,13 +194,13 @@
                 }}
                 class="text-[11px] font-medium text-brand-500 hover:underline cursor-pointer"
               >
-                {expandedModels ? 'Show less' : `+${modelsList.length - 3} more`}
+                {expandedModels ? t('Show less') : `+${modelsList.length - 3} ${t('more')}`}
               </button>
             {/if}
             {#if testData?.summary}
               <span class="inline-flex items-center gap-1 ml-1">
                 <span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium {testData.summary.dead > 0 ? 'bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/30' : testData.summary.skipped ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400' : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30'}">
-                  {testData.summary.alive}/{testData.summary.total} Alive{#if testData.summary.skipped} · {testData.summary.skipped} skipped{/if}
+                  {testData.summary.alive}/{testData.summary.total} {t("Alive")}{#if testData.summary.skipped} · {testData.summary.skipped} {t("skipped")}{/if}
                 </span>
               </span>
             {/if}
@@ -271,7 +271,9 @@
           class="w-full bg-surface-2 border border-border rounded-lg px-2.5 py-1.5 text-xs text-text-main focus:outline-none focus:border-brand-500 cursor-pointer font-body"
         >
           {#each strategyOptions as strategy (strategy.value)}
-            <option value={strategy.value}>{strategy.label}</option>
+            <option value={strategy.value}>{strategy.value === INHERIT_STRATEGY
+              ? t('Inherit global') + ' — ' + t(strategy.label.slice('Inherit global — '.length))
+              : t(strategy.label)}</option>
           {/each}
         </select>
         <!-- Respect stored order: skip the rotation and walk the list as it

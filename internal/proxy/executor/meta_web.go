@@ -230,6 +230,11 @@ func FetchMetaAiFreshCookie(ctx context.Context, client *http.Client, rawCookieI
 		ctx = context.Background()
 	}
 	refreshed := metaAiHeisenbergRefresh(ctx, client, normalized)
-	rememberMetaAiCookie(key, refreshed)
+	if refreshed != normalized {
+		// Only cache a refresh that actually changed the cookie. Caching a
+		// failed refresh would pin the stale cookie for the whole TTL and
+		// suppress every retry after one transient error.
+		rememberMetaAiCookie(key, refreshed)
+	}
 	return refreshed
 }

@@ -580,17 +580,26 @@ func NewSafeTransport() *http.Transport {
 
 // NewSafeTransportForProxy returns NewSafeTransport's transport for a caller
 // that installs its own proxy: the proxy is set on the transport and its
-// endpoint is exempted from the private-IP guard. An empty or unparseable
-// proxyURL falls back to the ambient path, so a malformed pool URL cannot
-// silently turn into a direct dial.
+// endpoint is exempted from the private-IP guard. An empty proxyURL is the
+// ambient path. A non-empty but unparseable proxyURL is rejected by the
+// transport instead of falling back to the ambient proxy (or a direct dial): a
+// malformed pool URL is an assigned egress that failed to parse, and silently
+// answering from another route would hide the misconfiguration.
 func NewSafeTransportForProxy(proxyURL string) *http.Transport {
 	t := constants.DefaultHTTPTransportConfig.NewTransport()
 	if proxyURL != "" {
-		if u, err := url.Parse(proxyURL); err == nil && u.Host != "" {
-			t.Proxy = http.ProxyURL(u)
-			t.DialContext = newSafeDialerForProxyWithCache(newProxyAllowlist(proxyAllowlistHost(u)), sharedAddrCache).DialContext
+		u, err := url.Parse(proxyURL)
+		if err != nil || u.Host == "" {
+			// No URL in the message: proxy URLs can carry credentials.
+			t.Proxy = func(*http.Request) (*url.URL, error) {
+				return nil, errors.New("malformed proxy URL")
+			}
+			t.DialContext = newSafeDialerForProxy(nil).DialContext
 			return t
 		}
+		t.Proxy = http.ProxyURL(u)
+		t.DialContext = newSafeDialerForProxyWithCache(newProxyAllowlist(proxyAllowlistHost(u)), sharedAddrCache).DialContext
+		return t
 	}
 	t.Proxy = proxyFromEnvironment
 	t.DialContext = newSafeDialerForProxyWithCache(ambientProxyAllowlist(), sharedAddrCache).DialContext

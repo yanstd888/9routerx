@@ -99,14 +99,19 @@ func (h *ChatHandler) LogFailure(
 	// error-status ledger row (tokens kept, cost 0, no client attribution) so
 	// it is visible in usage history without charging the client's budget —
 	// the client pays for the attempt that answered.
-	if usage.PromptTokens+usage.CompletionTokens > 0 {
+	if usage.PromptTokens+usage.CompletionTokens+usage.ReasoningTokens() > 0 {
 		failRepo := h.Repo
 		failProvider, failModel := info.Provider, info.Model
 		failConn, failKey, failEndpoint := info.ConnectionID, maskAPIKey(info.APIKey), info.Endpoint
-		failPrompt, failCompletion := usage.PromptTokens, usage.CompletionTokens
+		failPrompt := usage.PromptTokens
+		failReasoning := usage.ReasoningTokens()
+		// Same contract as the success ledger: the column is
+		// reasoning-inclusive for aggregate readers, the JSON keeps the
+		// pricing split.
+		failCompletion := usage.CompletionTokens + failReasoning
 		failTotal := failPrompt + failCompletion
 		failTokensJSON := fmt.Sprintf(`{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d,"cached_tokens":%d,"cache_creation_input_tokens":%d,"reasoning_tokens":%d}`,
-			failPrompt, failCompletion, failTotal, usage.GetCachedTokens(), usage.CacheCreationInputTokens, usage.ReasoningTokens())
+			failPrompt, usage.CompletionTokens, failTotal, usage.GetCachedTokens(), usage.CacheCreationInputTokens, failReasoning)
 		enqueueCriticalUsageWrite(func() {
 			if err := failRepo.InsertUsageHistory(failProvider, failModel, failConn, failKey, failEndpoint,
 				failPrompt, failCompletion, 0, "error", failTotal, "{}", failTokensJSON, "", "", ""); err != nil {
@@ -253,7 +258,7 @@ func (h *ChatHandler) LogFailure(
 		Model:            info.Model,
 		Provider:         info.Provider,
 		PromptTokens:     usage.PromptTokens,
-		CompletionTokens: usage.CompletionTokens,
+		CompletionTokens: usage.CompletionTokens + usage.ReasoningTokens(),
 		CachedTokens:     usage.GetCachedTokens(),
 		Status:           status,
 		RequestedModel:   info.RequestedModel,
@@ -402,11 +407,17 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 			usage.PromptTokens = 1
 		}
 	}
-	if usage.CompletionTokens == 0 && len(respContent) > 0 {
+	// A reported reasoning count means completion usage was reported too:
+	// an all-reasoning turn legitimately has zero visible completion
+	// tokens, and estimating from the buffer would invent some.
+	if usage.CompletionTokens == 0 && usage.ReasoningTokens() == 0 && len(respContent) > 0 {
 		usage.CompletionTokens = estimateCompletionTokens(respContent)
 	}
 
-	totalTokens := usage.PromptTokens + usage.CompletionTokens
+	// CompletionTokens excludes reasoning (pricing charges it separately),
+	// but aggregate accounting — TPM settlement, fair-share, the ledger
+	// total — must count every token the turn actually used.
+	totalTokens := usage.PromptTokens + usage.CompletionTokens + usage.ReasoningTokens()
 	cachedTokens := usage.GetCachedTokens()
 	cacheCreationTokens := usage.CacheCreationInputTokens
 
@@ -475,7 +486,12 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	repo := h.Repo
 	usageProvider, usageModel := info.Provider, info.Model
 	usageConnID, usageAPIKey, usageEndpoint := info.ConnectionID, info.APIKey, info.Endpoint
-	usagePrompt, usageCompletion := usage.PromptTokens, usage.CompletionTokens
+	usagePrompt := usage.PromptTokens
+	// The ledger completionTokens column carries visible completion plus
+	// reasoning: quota, budget and chart readers sum prompt+completion
+	// columns, so storing the pricing split there would under-count every
+	// reasoning turn. The tokens JSON keeps the split.
+	usageCompletion := usage.CompletionTokens + usage.ReasoningTokens()
 	usageTotal := totalTokens
 	// N3: the combo the request walked, stamped on the ledger row so the
 	// combo budget's spend read sees it. Read before the enqueue: the
@@ -531,7 +547,7 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 	observ.RecordUsage(
 		info.Provider, info.Model, info.Endpoint, http.StatusOK,
 		time.Duration(latencyMs)*time.Millisecond,
-		usage.PromptTokens, usage.CompletionTokens,
+		usage.PromptTokens, usage.CompletionTokens+usage.ReasoningTokens(),
 		cost*1_000_000, ttftMs,
 	)
 
@@ -644,7 +660,8 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 
 	dailyProvider, dailyModel, dailyEndpoint := info.Provider, info.Model, info.Endpoint
 	dailyConn, dailyAPIKey := info.ConnectionID, info.APIKey
-	dailyPrompt, dailyCompletion, dailyCached := usage.PromptTokens, usage.CompletionTokens, cachedTokens
+	dailyPrompt, dailyCached := usage.PromptTokens, cachedTokens
+	dailyCompletion := usage.CompletionTokens + usage.ReasoningTokens() // same ledger-column contract as usageCompletion
 	enqueueUsageWrite(func() {
 		h.upsertDailyUsage(dailyProvider, dailyModel, dailyEndpoint, dailyConn, dailyAPIKey, dailyPrompt, dailyCompletion, dailyCached, cost)
 	})
@@ -657,7 +674,7 @@ func (h *ChatHandler) logUsage(ctx context.Context, info *UsageLogInfo, usage *t
 		ComboName:        info.ComboName,
 		LatencyMs:        latencyMs,
 		PromptTokens:     usage.PromptTokens,
-		CompletionTokens: usage.CompletionTokens,
+		CompletionTokens: usage.CompletionTokens + usage.ReasoningTokens(),
 		CachedTokens:     cachedTokens,
 		Status:           "ok",
 		LoopWarning:      loopWarning,

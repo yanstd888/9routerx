@@ -79,7 +79,7 @@
       modelIdPlaceholder: 'e.g. claude-3-opus',
       nameHint: 'Required. A friendly label for this node.',
       prefixHint: 'Required. Used as the provider prefix for model IDs.',
-      modelIdHint: 'If provider lacks /models endpoint, enter a model ID to validate via messages instead.',
+      modelIdHint: t('If provider lacks /models endpoint, enter a model ID to validate via messages instead.'),
       hasApiType: false,
     },
     'custom-embedding': {
@@ -91,9 +91,9 @@
       prefixPlaceholder: 'voyage',
       baseUrlHint: 'Most embedding APIs are OpenAI-compatible: Voyage, Cohere, Jina, Mistral, Together...',
       modelIdPlaceholder: 'e.g. voyage-3, embed-english-v3.0, text-embedding-3-small',
-      nameHint: 'Required. A friendly label for this embedding provider.',
+      nameHint: t('Required. A friendly label for this embedding provider.'),
       prefixHint: 'Required. Used as the provider prefix for model IDs (e.g. voyage/voyage-3).',
-      modelIdHint: 'Required for validation. Will send a test embeddings request.',
+      modelIdHint: t('Required for validation. Will send a test embeddings request.'),
       hasApiType: false,
     },
   }
@@ -306,7 +306,7 @@
             {#if validationResult.method === 'chat'}
               <span class="text-sm text-text-muted">{t('(via inference test)')}</span>
             {:else if validationResult.dimensions}
-              <span class="text-sm text-text-muted">{validationResult.dimensions} dims</span>
+              <span class="text-sm text-text-muted">{validationResult.dimensions} {t("dims")}</span>
             {/if}
           </span>
         {:else}

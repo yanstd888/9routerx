@@ -410,6 +410,42 @@ func TestGeminiWebStreamsAnAnonymousTurn(t *testing.T) {
 	}
 }
 
+// TestGeminiWebAbortsAStreamThatOpenedWithoutAnAnswer proves a streamed turn
+// that already committed HTTP 200 reports its failure in-band.
+//
+// The site can send a frame that opens the stream (a whitespace-only answer)
+// and then end without ever completing it. Returning a bare UpstreamError there
+// is a status the client never sees: 200 is already on the wire, so the only
+// failure it can read is an SSE error frame followed by the terminator.
+func TestGeminiWebAbortsAStreamThatOpenedWithoutAnAnswer(t *testing.T) {
+	upstream := newGeminiWebFakeUpstream(t)
+	// A whitespace answer opens the stream but is not an answer: answered()
+	// trims it, so the turn ends with no content and no done frame.
+	upstream.streamBody = ")]}'\n\n" + geminiWebFrameLine(" ", false, "cf41b0e0dd7d53e5") + `[["e",11,null,null,22118]]` + "\n"
+	server := withGeminiWebUpstream(t, upstream)
+
+	rec := httptest.NewRecorder()
+	err := ForwardGeminiWeb(rec, &Request{
+		Ctx:      context.Background(),
+		Config:   geminiWebTestConfig(server),
+		Body:     geminiWebTestBody(t, "gemini-3.1-flash-lite", "hi", nil),
+		IsStream: true,
+	})
+	if err == nil {
+		t.Fatal("a stream that ended without an answer must be reported as a failure")
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (the stream is already committed)", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `"error"`) {
+		t.Errorf("body = %q, want an in-band SSE error frame", body)
+	}
+	if !strings.Contains(body, "data: [DONE]") {
+		t.Errorf("body = %q, want the stream terminated after the error frame", body)
+	}
+}
+
 // TestGeminiWebStreamsTheAnswerIntoTheResponseBuffer proves a streamed turn is
 // recorded for usage and for the request-details log.
 //

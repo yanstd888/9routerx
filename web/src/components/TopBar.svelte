@@ -232,9 +232,9 @@
     }
   )
 
-  let displayTitle = $derived(pageTitle || currentMeta.title)
+  let displayTitle = $derived(pageTitle || t(currentMeta.title))
   let displayDescription = $derived(
-    pageDescription !== undefined ? pageDescription : currentMeta.description
+    pageDescription !== undefined ? pageDescription : t(currentMeta.description)
   )
 </script>
 
@@ -347,7 +347,7 @@
       <div class="my-1 border-t border-border-subtle" role="separator"></div>
 
       <MenuItem
-        label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+        label={isDark ? t('Switch to light mode') : t('Switch to dark mode')}
         icon={isDark ? 'light_mode' : 'dark_mode'}
         onSelect={toggleTheme}
       />
@@ -409,7 +409,7 @@
           </div>
           <div class="min-w-0">
             <div class="text-sm font-semibold text-text-main group-hover:text-brand-500 transition-colors">{t('GitHub Repository')}</div>
-            <div class="text-xs text-text-muted">Star & contribute on GitHub</div>
+            <div class="text-xs text-text-muted">{t("Star & contribute on GitHub")}</div>
           </div>
         </a>
 
@@ -424,9 +424,9 @@
           </div>
           <div class="min-w-0">
             <div class="text-sm font-semibold text-text-main group-hover:text-pink-500 transition-colors">
-              Releases & Updates
+              {t("Releases & Updates")}
             </div>
-            <div class="text-xs text-text-muted">Latest releases & changelog</div>
+            <div class="text-xs text-text-muted">{t("Latest releases & changelog")}</div>
           </div>
         </a>
 

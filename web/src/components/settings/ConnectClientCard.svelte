@@ -21,7 +21,7 @@
 
   async function run(dryRun: boolean) {
     if (!apiKey.trim()) {
-      notifications.error('A gateway API key is required — create one in Endpoint & Key first.')
+      notifications.error(t('A gateway API key is required — create one in Endpoint & Key first.'))
       return
     }
     if (client === 'opencode' && !model.trim()) {
@@ -45,7 +45,7 @@
         lastDiff = (data.edits ?? []).map(
           (e: { file: string; keyPath: string; value: string }) => `${e.file}: ${e.keyPath} = ${e.value}`,
         )
-        notifications.success('Dry run complete — no file was written.')
+        notifications.success(t('Dry run complete — no file was written.'))
       } else {
         notifications.success(`Client config updated${data.backups?.length ? ` (backups: ${data.backups.join(', ')})` : ''}.`)
       }

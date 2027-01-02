@@ -154,7 +154,7 @@ func forwardOpenCode(ctx context.Context, send, sendDirect func() (*http.Respons
 		}
 		resp, err = send()
 		if err == nil {
-			if refusal := refusedResponseToError(resp); refusal != nil && (isOpenCodeRefusal(refusal) || isOpencodeUsageLimit(refusal)) {
+			if refusal := refusedResponseToError(resp); refusal != nil {
 				return nil, refusal
 			}
 			if overloaded := overloadResponseToError(resp); overloaded != nil {

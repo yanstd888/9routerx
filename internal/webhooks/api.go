@@ -185,9 +185,10 @@ func (h *Handler) HandleTest(w http.ResponseWriter, r *http.Request) {
 // decodeTargetRequest reads and parses the request body. The bool return is
 // false when the error response has already been written.
 func decodeTargetRequest(w http.ResponseWriter, r *http.Request) (targetRequest, bool) {
+	middleware.CapBody(w, r)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		handlerutil.WriteJSONError(w, http.StatusBadRequest, "failed to read body")
+		middleware.WriteBodyReadError(w, r, err)
 		return targetRequest{}, false
 	}
 	defer func() { _ = r.Body.Close() }()

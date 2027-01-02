@@ -3,6 +3,7 @@ package executor
 
 import (
 	"fmt"
+	"reflect"
 	"regexp"
 	"strings"
 
@@ -245,21 +246,32 @@ func balancedBraceEnd(s string) (int, bool) {
 	return 0, false
 }
 
+// toolCandidate is one span of raw text that may hold a tool call. The
+// marker, fenced and brace scans can all match the same block, so the span is
+// kept to deduplicate overlapping parses.
+type toolCandidate struct {
+	text       string
+	start, end int
+}
+
 // ParseWebCookieToolCallReply parses model response text and extracts embedded tool calls.
 func ParseWebCookieToolCallReply(text string) (content string, calls []WebCookieToolCall) {
 	raw := strings.TrimSpace(text)
-	var candidates []string
+	var candidates []toolCandidate
 
 	// 1. Marker candidates
+	offset := 0
 	parts := strings.Split(raw, ToolMarker)
 	for i := 1; i < len(parts); i += 2 {
-		candidates = append(candidates, parts[i])
+		offset += len(parts[i-1]) + len(ToolMarker)
+		candidates = append(candidates, toolCandidate{parts[i], offset, offset + len(parts[i])})
+		offset += len(parts[i]) + len(ToolMarker)
 	}
 
 	// 2. Fenced candidates
-	for _, m := range fencedToolRe.FindAllStringSubmatch(raw, -1) {
-		if len(m) > 1 {
-			candidates = append(candidates, m[1])
+	for _, m := range fencedToolRe.FindAllStringSubmatchIndex(raw, -1) {
+		if len(m) > 3 && m[2] >= 0 {
+			candidates = append(candidates, toolCandidate{raw[m[2]:m[3]], m[2], m[3]})
 		}
 	}
 
@@ -269,18 +281,29 @@ func ParseWebCookieToolCallReply(text string) (content string, calls []WebCookie
 	if len(candidates) == 0 {
 		if idx := strings.Index(raw, `{"name"`); idx >= 0 {
 			if end, ok := balancedBraceEnd(raw[idx:]); ok {
-				candidates = append(candidates, raw[idx:idx+end])
+				candidates = append(candidates, toolCandidate{raw[idx : idx+end], idx, idx + end})
 			}
 		}
 	}
 
+	var parsedSpans [][2]int
 	for _, cand := range candidates {
-		cand = strings.TrimSpace(cand)
+		overlaps := false
+		for _, span := range parsedSpans {
+			if cand.start < span[1] && span[0] < cand.end {
+				overlaps = true
+				break
+			}
+		}
+		if overlaps {
+			continue
+		}
+		candText := strings.TrimSpace(cand.text)
 		var callObj struct {
 			Name      string         `json:"name"`
 			Arguments map[string]any `json:"arguments"`
 		}
-		if err := json.Unmarshal([]byte(cand), &callObj); err == nil && callObj.Name != "" {
+		if err := json.Unmarshal([]byte(candText), &callObj); err == nil && callObj.Name != "" {
 			if callObj.Arguments == nil {
 				callObj.Arguments = map[string]any{}
 			}
@@ -288,7 +311,7 @@ func ParseWebCookieToolCallReply(text string) (content string, calls []WebCookie
 				Name:      callObj.Name,
 				Arguments: callObj.Arguments,
 			})
-			break
+			parsedSpans = append(parsedSpans, [2]int{cand.start, cand.end})
 		}
 	}
 
@@ -296,18 +319,38 @@ func ParseWebCookieToolCallReply(text string) (content string, calls []WebCookie
 	cleaned := raw
 	if len(calls) > 0 {
 		cleaned = strings.ReplaceAll(cleaned, ToolMarker, "\n")
-		cleaned = fencedToolRe.ReplaceAllString(cleaned, "")
-		cleaned = balancedBraceRe.ReplaceAllStringFunc(cleaned, func(m string) string {
+		cleaned = fencedToolRe.ReplaceAllStringFunc(cleaned, func(m string) string {
+			if strings.HasPrefix(m, ToolFenceOpen) || fencedBlockIsParsedCall(m, calls) {
+				return ""
+			}
+			return m
+		})
+		// A regex cannot match balanced braces: find each `{"name"` start,
+		// then cut the full balanced object span the depth scan locates.
+		var kept strings.Builder
+		last := 0
+		for _, loc := range balancedBraceRe.FindAllStringIndex(cleaned, -1) {
+			if loc[0] < last {
+				continue
+			}
+			end, ok := balancedBraceEnd(cleaned[loc[0]:])
+			if !ok {
+				continue
+			}
 			// Only strip the brace blob when it parses as a tool call; a
 			// non-tool JSON object in the prose must survive untouched.
 			var probe struct {
 				Name string `json:"name"`
 			}
-			if err := json.Unmarshal([]byte(m), &probe); err == nil && probe.Name != "" {
-				return ""
+			blob := cleaned[loc[0] : loc[0]+end]
+			if err := json.Unmarshal([]byte(blob), &probe); err != nil || probe.Name == "" {
+				continue
 			}
-			return m
-		})
+			kept.WriteString(cleaned[last:loc[0]])
+			last = loc[0] + end
+		}
+		kept.WriteString(cleaned[last:])
+		cleaned = kept.String()
 		cleaned = strings.TrimSpace(cleaned)
 	}
 
@@ -317,4 +360,27 @@ func ParseWebCookieToolCallReply(text string) (content string, calls []WebCookie
 	}
 
 	return cleaned, calls
+}
+
+// fencedBlockIsParsedCall reports whether a fenced block holds one of the tool
+// calls already parsed from the reply. A ```json example the model shows the
+// user must survive cleanup; only fences whose JSON really is a call go away.
+func fencedBlockIsParsedCall(block string, calls []WebCookieToolCall) bool {
+	m := fencedToolRe.FindStringSubmatch(block)
+	if len(m) < 2 {
+		return false
+	}
+	var probe WebCookieToolCall
+	if err := json.Unmarshal([]byte(m[1]), &probe); err != nil || probe.Name == "" {
+		return false
+	}
+	if probe.Arguments == nil {
+		probe.Arguments = map[string]any{}
+	}
+	for _, c := range calls {
+		if c.Name == probe.Name && reflect.DeepEqual(c.Arguments, probe.Arguments) {
+			return true
+		}
+	}
+	return false
 }

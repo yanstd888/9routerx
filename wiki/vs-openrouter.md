@@ -22,7 +22,7 @@ on your own box, and not depend on a third party being up.
 | Setup | Install a binary and run it | Sign up, get an API key |
 | Data location | Local — prompts and keys stay on your box | Sent to a third party |
 | Cost model | Free software; you pay providers directly | They meter and bill usage |
-| Providers/models | <!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> registry entries; you bring the keys | Their curated catalog (<!-- GEN:COMP:openrouter:models -->472<!-- /GEN --> model entries listed by its public API) |
+| Providers/models | <!-- GEN:PROVIDERCOUNT total -->417<!-- /GEN --> registry entries; you bring the keys | Their curated catalog (<!-- GEN:COMP:openrouter:models -->472<!-- /GEN --> model entries listed by its public API) |
 | Dashboard | Embedded Svelte 5 | Their web console |
 | Free tier | Your own provider free tiers | Their free-model lineup (varies) |
 | License | MIT (software) | Proprietary service |

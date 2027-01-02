@@ -1,6 +1,6 @@
 <!-- 9RouterX — this file is part of a port maintained by https://github.com/yanstd888/ — https://t.me/aiclub_id -->
 <script lang="ts">
-  import { t } from '../../lib/i18n.svelte'
+  import { t, tCount } from '../../lib/i18n.svelte'
   import { onDestroy, onMount, tick, untrack } from 'svelte'
   import { notifications } from '../../lib/notifications'
   import {
@@ -142,7 +142,7 @@
   // Upstream parity: "Get API Key" when the notice links straight to a key
   // page, otherwise "Sign up / Learn more".
   let providerWebsiteLabel = $derived(
-    selectedCatalogItem?.notice?.apiKeyUrl ? 'Get API Key' : 'Sign up / Learn more'
+    selectedCatalogItem?.notice?.apiKeyUrl ? 'Get API Key' : t('Sign up / Learn more')
   )
   let providerNoticeText = $derived(selectedCatalogItem?.notice?.text || '')
   let providerNoticeApiKeyUrl = $derived(selectedCatalogItem?.notice?.apiKeyUrl || '')
@@ -664,7 +664,7 @@
         showOAuthModal = false
         onRefresh()
       } else if (e.data?.type === '9router-oauth-error' && e.data?.provider === 'antigravity') {
-        oauthError = `Login failed: ${e.data.error || 'Unknown error'}`
+        oauthError = `Login failed: ${e.data.error || t('Unknown error')}`
       }
     }
     window.addEventListener('message', onWindowMessage)
@@ -757,7 +757,7 @@
     providerId === 'freebuff' || storageAlias === 'fb' || storageAlias === 'freebuff'
   )
   // DeepSeek's credential is renewed by a browser, not by the client: the
-  // site's userToken is only issued by a real sign-in, and the WAF's cookie
+  // sitet('s userToken is only issued by a real sign-in, and the WAF')s cookie
   // is only renewed by the browser that solves its challenge. So the renewal
   // opens a browser and waits for a human.
   let isDeepSeekWeb = $derived(providerId === 'deepseek-web')
@@ -813,7 +813,7 @@
         }
       }
     } catch (err) {
-      console.error('Failed to fetch Freebuff session status:', err)
+      console.error(t('Failed to fetch Freebuff session status:'), err)
       freebuffSession = null
     } finally {
       isLoadingSession = false
@@ -973,7 +973,7 @@
         loadFreebuffSession()
       }
     } catch (err) {
-      console.error('Failed to load provider details:', err)
+      console.error(t('Failed to load provider details:'), err)
     }
   }
 
@@ -1548,7 +1548,7 @@
         window.open(oauthAuthUrl, '_blank', 'width=600,height=700,noopener')
       }
     } catch (err) {
-      notifications.error(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
+      notifications.error(`${t('Failed to initiate authorization:')} ${t(err instanceof Error ? err.message : String(err))}`)
     }
   }
 
@@ -1588,7 +1588,7 @@
           stopCodexPoll()
           codexPollTimer = setInterval(pollOpenferenceStatus, 1500)
         } else {
-          oauthError = 'The local login listener could not start. After signing in, paste the callback URL here to complete authorization.'
+          oauthError = t('The local login listener could not start. After signing in, paste the callback URL here to complete authorization.')
         }
       } else if (providerId === 'jetbrains') {
         const proxy = await api.jetbrainsStartProxy({ appPort: window.location.port || (window.location.protocol === 'https:' ? '443' : '80'), state: pkceState, codeVerifier: pkceCodeVerifier, redirectUri: pkceRedirectUri })
@@ -1598,7 +1598,7 @@
         } else {
           oauthError = proxy.reason === 'port_busy'
             ? 'Port 62345 is in use; close the conflicting process or paste the callback URL here.'
-            : 'The local login listener could not start. After signing in, paste the callback URL here to complete authorization.'
+            : t('The local login listener could not start. After signing in, paste the callback URL here to complete authorization.')
         }
       }
       rememberPending({
@@ -1617,7 +1617,7 @@
         window.open(oauthAuthUrl, '_blank', 'width=600,height=700,noopener')
       }
     } catch (err) {
-      notifications.error(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
+      notifications.error(`${t('Failed to initiate authorization:')} ${t(err instanceof Error ? err.message : String(err))}`)
     }
   }
 
@@ -1637,7 +1637,7 @@
       throw new Error(
         proxy.reason === 'port_busy'
           ? 'Port 1455 is in use; close the conflicting process and retry'
-          : 'Could not start the local login listener',
+          : t('Could not start the local login listener'),
       )
     }
     codexPollTimer = setInterval(pollCodexStatus, 1500)
@@ -1652,14 +1652,14 @@
         onRefresh()
       } else if (res.status === 'error') {
         stopCodexPoll()
-        oauthError = res.error || 'Authorization failed'
+        oauthError = res.error || t('Authorization failed')
       } else if (res.status === 'unknown') {
         // The server no longer tracks this login. Stop polling, but say so:
         // silently freezing the modal on "Waiting for popup authorization…"
         // leaves the user with a login that can never finish and no way to
         // tell that apart from simply being slow.
         stopCodexPoll()
-        oauthError = 'The local login listener is no longer running. Close this window and click Login again.'
+        oauthError = t('The local login listener is no longer running. Close this window and click Login again.')
       }
     } catch {
       // Biarkan polling berikutnya mencoba lagi.
@@ -1675,7 +1675,7 @@
         onRefresh()
       } else if (res.status === 'error' || res.status === 'unknown') {
         stopCodexPoll()
-        oauthError = res.error || 'The local listener is unavailable. Paste the callback URL to complete authorization.'
+        oauthError = res.error || t('The local listener is unavailable. Paste the callback URL to complete authorization.')
       }
     } catch {
       // A transient network failure leaves manual callback exchange available.
@@ -1691,7 +1691,7 @@
         onRefresh()
       } else if (res.status === 'error' || res.status === 'unknown') {
         stopCodexPoll()
-        oauthError = res.error || 'The local listener is unavailable. Paste the callback URL to complete authorization.'
+        oauthError = res.error || t('The local listener is unavailable. Paste the callback URL to complete authorization.')
       }
     } catch {
       // A transient network failure leaves manual callback exchange available.
@@ -1712,7 +1712,7 @@
         stopCodexPoll()
         codexPollTimer = setInterval(pollDevinStatus, 1500)
       } else {
-        oauthError = 'Port 59653 is unavailable. After signing in, paste the full callback URL here.'
+        oauthError = t('Port 59653 is unavailable. After signing in, paste the full callback URL here.')
       }
       window.open(oauthAuthUrl, '_blank', 'width=600,height=700,noopener')
     } catch (err) { oauthError = err instanceof Error ? err.message : String(err) }
@@ -1722,7 +1722,7 @@
     try {
       const res = await api.devinPollStatus(pkceState)
       if (res.status === 'done') { stopCodexPoll(); showOAuthModal = false; onRefresh() }
-      else if (res.status === 'error' || res.status === 'unknown') { stopCodexPoll(); oauthError = res.error || 'The local login listener is unavailable. Retry or paste the callback URL.' }
+      else if (res.status === 'error' || res.status === 'unknown') { stopCodexPoll(); oauthError = res.error || t('The local login listener is unavailable. Retry or paste the callback URL.') }
     } catch { /* Manual exchange remains available if a polling request fails. */ }
   }
 
@@ -1783,7 +1783,7 @@
         window.open(oauthAuthUrl, '_blank', 'width=600,height=700,noopener')
       }
     } catch (err) {
-      notifications.error(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
+      notifications.error(`${t('Failed to initiate authorization:')} ${t(err instanceof Error ? err.message : String(err))}`)
     }
   }
 
@@ -1809,7 +1809,7 @@
         window.open(oauthAuthUrl, '_blank', 'width=600,height=700,noopener')
       }
     } catch (err) {
-      notifications.error(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
+      notifications.error(`${t('Failed to initiate authorization:')} ${t(err instanceof Error ? err.message : String(err))}`)
     }
   }
   function resetKiroMethod() {
@@ -1864,7 +1864,7 @@
 
   async function submitKiroApiKey() {
     if (!kiroApiKey.trim()) {
-      oauthError = 'Enter your Kiro/CodeWhisperer API key'
+      oauthError = t('Enter your Kiro/CodeWhisperer API key')
       return
     }
     oauthError = null
@@ -1883,7 +1883,7 @@
 
   async function submitKiroImport() {
     if (!kiroRefreshToken.trim()) {
-      oauthError = 'Enter the refresh token from Kiro IDE'
+      oauthError = t('Enter the refresh token from Kiro IDE')
       return
     }
     oauthError = null
@@ -1927,7 +1927,7 @@
       if (res?.found && res?.refreshToken) {
         kiroRefreshToken = res.refreshToken as string
       } else {
-        oauthError = (res as { error?: string })?.error || 'No token detected on this host'
+        oauthError = (res as { error?: string })?.error || t('No token detected on this host')
       }
     } catch (err) {
       oauthError = err instanceof Error ? err.message : String(err)
@@ -1957,7 +1957,7 @@
   async function submitKiroSocialCallback() {
     const raw = kiroSocialCallback.trim()
     if (!raw) {
-      oauthError = 'Paste the callback URL / code from the browser'
+      oauthError = t('Paste the callback URL / code from the browser')
       return
     }
     // Accept a full kiro:// callback URL or a bare code (upstream
@@ -1975,7 +1975,7 @@
       // Not a URL — treat the input as a bare code.
     }
     if (!code) {
-      oauthError = 'No authorization code found in the callback URL'
+      oauthError = t('No authorization code found in the callback URL')
       return
     }
     oauthError = null
@@ -2001,7 +2001,7 @@
     try {
       const instance = new URL(gheInstanceUrl.trim())
       if (instance.protocol !== 'https:' || instance.username || instance.password || instance.search || instance.hash || instance.pathname.replace(/\/+$/, '')) {
-        throw new Error('Enter an HTTPS instance origin without a path, credentials, query, or fragment.')
+        throw new Error(t('Enter an HTTPS instance origin without a path, credentials, query, or fragment.'))
       }
       isConnecting = true
       await openDeviceOAuth(instance.origin)
@@ -2053,7 +2053,7 @@
         onRefresh()
       } else if (res?.status === 'error') {
         stopDevicePoll()
-        oauthError = res?.error || 'Authorization failed'
+        oauthError = res?.error || t('Authorization failed')
       }
     } catch {
       // Biarkan polling berikutnya mencoba lagi.
@@ -2117,7 +2117,7 @@
     try {
       const res = await api.cursorAutoImport()
       if (!res || (res as { error?: string })?.error || !(res as { success?: boolean })?.success) {
-        oauthError = (res as { error?: string })?.error || 'Auto-import failed. Make sure Cursor IDE is installed and signed in on this host.'
+        oauthError = (res as { error?: string })?.error || t('Auto-import failed. Make sure Cursor IDE is installed and signed in on this host.')
       } else {
         showOAuthModal = false
         onRefresh()
@@ -2161,7 +2161,7 @@
         window.open(oauthAuthUrl, '_blank', 'width=600,height=700,noopener')
       }
     } catch (err) {
-      notifications.error(`Failed to initiate authorization: ${err instanceof Error ? err.message : String(err)}`)
+      notifications.error(`${t('Failed to initiate authorization:')} ${t(err instanceof Error ? err.message : String(err))}`)
     }
   }
 
@@ -2217,12 +2217,12 @@
           } else if (res?.status === 'pending') {
             oauthError = 'Status is still pending. If the Freebuff tab opened on the /onboard page, finish the onboarding step in that tab, then click Check & Connect again.'
           } else if (res?.status === 'expired') {
-            oauthError = 'The authorization session has expired. Close this modal and click Authorize Freebuff CLI again.'
+            oauthError = t('The authorization session has expired. Close this modal and click Authorize Freebuff CLI again.')
           } else {
             oauthError = `Status: ${res?.status || 'pending'}. Make sure the browser login is complete.`
           }
         } else {
-          oauthError = 'The Freebuff session has not been started yet. Click Authorize Freebuff CLI again.'
+          oauthError = t('The Freebuff session has not been started yet. Click Authorize Freebuff CLI again.')
         }
         return
       }
@@ -2263,13 +2263,13 @@
       }
       if (isClineOAuth) {
         if (!clineCodeVerifier) {
-          oauthError = 'The authorization session has not been started yet. Close this modal and click Log in again.'
+          oauthError = t('The authorization session has not been started yet. Close this modal and click Log in again.')
           return
         }
         try {
           const res = await api.clineExchange(providerId, code, clineCodeVerifier, redirectUri || clineRedirectUri || undefined)
           if (!res || (res as { error?: string })?.error || (res as { status?: string })?.status === 'error') {
-            oauthError = (res as { error?: string })?.error || 'Authorization failed'
+            oauthError = (res as { error?: string })?.error || t('Authorization failed')
           } else {
             showOAuthModal = false
             onRefresh()
@@ -2281,7 +2281,7 @@
       }
       if (isPKCEOAuth) {
         if (!pkceCodeVerifier) {
-          oauthError = 'The authorization session has not been started yet. Close this modal and click Log in again.'
+          oauthError = t('The authorization session has not been started yet. Close this modal and click Log in again.')
           return
         }
         try {
@@ -2296,7 +2296,7 @@
             clientSecret: providerId === 'gitlab' ? gitlabClientSecret.trim() || undefined : undefined,
           })
           if (!res || (res as { error?: string })?.error || (res as { status?: string })?.status === 'error') {
-            oauthError = (res as { error?: string })?.error || 'Authorization failed'
+            oauthError = (res as { error?: string })?.error || t('Authorization failed')
           } else {
             showOAuthModal = false
             onRefresh()
@@ -2315,7 +2315,7 @@
             deviceId: autoclawDeviceId || undefined,
           })
           if (!res || (res as { error?: string })?.error || (res as { status?: string })?.status === 'error') {
-            oauthError = (res as { error?: string })?.error || 'Authorization failed'
+            oauthError = (res as { error?: string })?.error || t('Authorization failed')
           } else {
             showOAuthModal = false
             onRefresh()
@@ -2334,7 +2334,7 @@
             state: pkceState || undefined,
           })
           if (!res || (res as { error?: string })?.error || (res as { status?: string })?.status === 'error') {
-            oauthError = (res as { error?: string })?.error || 'Authorization failed'
+            oauthError = (res as { error?: string })?.error || t('Authorization failed')
           } else {
             showOAuthModal = false
             onRefresh()
@@ -2354,7 +2354,7 @@
             systemId: customSystemId || undefined,
           })
           if (!res || (res as { error?: string })?.error || (res as { status?: string })?.status === 'error') {
-            oauthError = (res as { error?: string })?.error || 'Authorization failed'
+            oauthError = (res as { error?: string })?.error || t('Authorization failed')
           } else {
             showOAuthModal = false
             onRefresh()
@@ -2374,7 +2374,7 @@
           let res: { success?: boolean; status?: string; error?: string } | null = null
           if (providerId === 'cursor') {
             if (!tok || !specialExtra.trim()) {
-              oauthError = 'Enter the access token and machine ID.'
+              oauthError = t('Enter the access token and machine ID.')
               return
             }
             res = await api.cursorImport(tok, specialExtra.trim())
@@ -2382,13 +2382,13 @@
             res = await api.kimchiExchange(tok)
           } else if (providerId === 'xiaomi-mimo') {
             if (!customVerifier) {
-              oauthError = 'The authorization session has not been started yet. Close this modal and click Log in again.'
+              oauthError = t('The authorization session has not been started yet. Close this modal and click Log in again.')
               return
             }
             res = await api.mimoExchange(tok, customVerifier)
           }
           if (!res || res?.error || (res.status && res.status === 'error')) {
-            oauthError = res?.error || 'Authorization failed'
+            oauthError = res?.error || t('Authorization failed')
           } else {
             showOAuthModal = false
             onRefresh()
@@ -2403,7 +2403,7 @@
         try {
           const res = await api.gitlabPAT(specialToken.trim(), specialBaseUrl.trim() || undefined)
           if (!res || (res as { error?: string })?.error || !(res as { success?: boolean })?.success) {
-            oauthError = (res as { error?: string })?.error || 'Authorization failed'
+            oauthError = (res as { error?: string })?.error || t('Authorization failed')
           } else {
             showOAuthModal = false
             onRefresh()
@@ -2418,7 +2418,7 @@
         try {
           const res = await api.iflowCookie(specialToken.trim())
           if (!res || (res as { error?: string })?.error || !(res as { success?: boolean })?.success) {
-            oauthError = (res as { error?: string })?.error || 'Authorization failed'
+            oauthError = (res as { error?: string })?.error || t('Authorization failed')
           } else {
             showOAuthModal = false
             onRefresh()
@@ -2455,7 +2455,7 @@
       const exchangeRedirectUri = redirectUri || pending?.redirectUri || antigravityCallback()
       const res = await api.antigravityExchange(code, exchangeRedirectUri, pending?.state)
       if (res?.success === false || (res as { error?: string })?.error) {
-        oauthError = (res as { error?: string })?.error || 'Authorization failed'
+        oauthError = (res as { error?: string })?.error || t('Authorization failed')
       } else {
         showOAuthModal = false
         onRefresh()
@@ -2524,7 +2524,7 @@
     try {
       await api.saveDisabledModels(storageAlias, updated)
     } catch (err) {
-      console.error('Failed to disable model:', err)
+      console.error(t('Failed to disable model:'), err)
     }
   }
 
@@ -2547,7 +2547,7 @@
       try {
         await api.saveDisabledModels(storageAlias, [])
       } catch (err) {
-        console.error('Failed to enable all models:', err)
+        console.error(t('Failed to enable all models:'), err)
       }
     } else {
       if (!confirm(`Disable all ${allAvailableModels.length} model(s)?`)) return
@@ -2556,7 +2556,7 @@
       try {
         await api.saveDisabledModels(storageAlias, updated)
       } catch (err) {
-        console.error('Failed to disable all models:', err)
+        console.error(t('Failed to disable all models:'), err)
       }
     }
   }
@@ -2628,7 +2628,7 @@
   }
 
   async function handleDeleteProviderNode(nodeId: string) {
-    if (!confirm('Delete custom provider endpoint and all attached credentials?')) return
+    if (!confirm(t('Delete custom provider endpoint and all attached credentials?'))) return
     try {
       await api.deleteProviderNode(nodeId)
       onBack()
@@ -2739,7 +2739,7 @@
       await refreshCompatibleModels()
       notifyCustomModelsChanged()
       if (!res || res.count === 0) {
-        notifications.success('Nothing was removed: this node has no imported models of its own.')
+        notifications.success(t('Nothing was removed: this node has no imported models of its own.'))
       }
     } catch (err) {
       notifications.error(`Remove failed: ${err instanceof Error ? err.message : String(err)}`)
@@ -2780,7 +2780,7 @@
       const res = await api.getConnectionModels(active.id)
       const models = res.models || []
       if (models.length === 0) {
-        notifications.success('No models returned from /models.')
+        notifications.success(t('No models returned from /models.'))
         return
       }
       const pending: CustomModelWrite[] = []
@@ -2797,7 +2797,7 @@
       const outcome = await importCustomModelsBestEffort(pending, api.saveCustomModel)
       await refreshCompatibleModels()
       if (outcome.imported > 0) notifyCustomModelsChanged()
-      else if (outcome.refused.length === 0 && freeOnly) notifications.info('No free models found in /models.')
+      else if (outcome.refused.length === 0 && freeOnly) notifications.info(t('No free models found in /models.'))
       reportImportRefusals(outcome)
     } catch (err) {
       notifications.error(formatApiError(err, 'Failed to import models'))
@@ -2828,7 +2828,7 @@
     if (isImportingLiveCatalogModels) return
     const active = providerConnections.find((c) => c.isActive !== 0)
     if (!active) {
-      notifications.success('Add an active connection first to fetch models.')
+      notifications.success(t('Add an active connection first to fetch models.'))
       return
     }
     isImportingLiveCatalogModels = true
@@ -2836,7 +2836,7 @@
       const res = await api.getConnectionModels(active.id)
       const models = res.models || []
       if (models.length === 0) {
-        notifications.success('No models returned from /models.')
+        notifications.success(t('No models returned from /models.'))
         return
       }
       const pending: CustomModelWrite[] = []
@@ -2936,7 +2936,7 @@
     showAddCustomModelModal = false
     const checks = new AbortController()
     modelChecks = checks
-    // The toolbar's filter and selection describe the previous provider's
+    // The toolbart('s filter and selection describe the previous provider')s
     // rows; carrying them over would select ids that do not exist here and
     // hide the new provider's models behind a stale chip set.
     modelListFilter = { ...EMPTY_MODEL_LIST_FILTER }
@@ -3068,7 +3068,7 @@
   // ── Batch actions over the toolbar selection ──
   // Every handler re-reads the selection at call time and guards on the
   // provider captured up front: a switch mid-batch must not write the old
-  // provider's ids into the new one's store.
+  // providert('s ids into the new one')s store.
 
   function toggleModelSelected(modelId: string) {
     const next = new Set(selectedModelIds)
@@ -3105,7 +3105,7 @@
     try {
       await api.saveDisabledModels(storageAlias, updated)
     } catch (err) {
-      console.error('Failed to disable selected models:', err)
+      console.error(t('Failed to disable selected models:'), err)
       if (pid === providerId) {
         const modelsData = await fetchProviderModelsData(providerId, storageAlias)
         disabledModelIds = modelsData.disabledModelIds
@@ -3122,7 +3122,7 @@
     try {
       await api.saveDisabledModels(storageAlias, updated)
     } catch (err) {
-      console.error('Failed to enable selected models:', err)
+      console.error(t('Failed to enable selected models:'), err)
       if (pid === providerId) {
         const modelsData = await fetchProviderModelsData(providerId, storageAlias)
         disabledModelIds = modelsData.disabledModelIds
@@ -3298,13 +3298,13 @@
         notifications.info(
           res.message ||
             (skipped > 0
-              ? 'Nothing synced: this provider has no listable model catalog.'
-              : 'The catalogue returned no models to sync.')
+              ? t('Nothing synced: this provider has no listable model catalog.')
+              : t('The catalogue returned no models to sync.'))
         )
       } else if (syncAddsModels) {
-        notifications.success('Sync complete. No new models to add.')
+        notifications.success(t('Sync complete. No new models to add.'))
       } else {
-        notifications.success('Sync complete. Models the provider no longer serves stay marked until a live request confirms they are gone.')
+        notifications.success(t('Sync complete. Models the provider no longer serves stay marked until a live request confirms they are gone.'))
       }
     } catch (err) {
       if (pid !== providerId) return
@@ -3364,7 +3364,7 @@
           </div>
           <div class="flex items-center gap-2 flex-wrap">
             <p class="text-text-muted">
-              {providerConnections.length} connection{providerConnections.length === 1 ? '' : 's'}
+              {tCount(providerConnections.length, '{count} connection', '{count} connections')}
             </p>
             {#if isProviderAllDisabled}
               <Badge variant="default" size="sm">
@@ -3382,7 +3382,7 @@
             size="sm"
             checked={isProviderActive}
             onChange={handleToggleProvider}
-            title={isProviderActive ? 'Disable all connections for this provider' : 'Enable all connections for this provider'}
+            title={isProviderActive ? t('Disable all connections for this provider') : t('Enable all connections for this provider')}
           />
         </div>
       {/if}
@@ -3464,7 +3464,7 @@
         </div>
       </div>
       <!-- Status only: the policy is edited in the node's dialog (the same fields as
-           Name and Base URL there), so this line answers "what is this node allowed"
+           Name and Base URL there), so this line answers t("what is this node allowed")
            without turning the page into a form. -->
       <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-muted">
         <span class="font-medium text-text-main">{t('Capacity')}</span>
@@ -3564,7 +3564,7 @@
             class="inline-flex items-center justify-center gap-2 font-semibold transition-[color,background-color,border-color,transform] duration-150 ease-out cursor-pointer active:scale-[0.97] bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30 h-7 px-3 text-xs rounded-[8px]"
           >
             <span class="material-symbols-outlined text-[18px]">delete</span>
-            Delete Selected ({selectedConnIds.length})
+            {t("Delete Selected (")}{selectedConnIds.length})
           </button>
         {/if}
 
@@ -3645,16 +3645,16 @@
     {#if oneByOneSummary}
       <div class="mb-4 rounded-lg border border-black/10 bg-black/[0.02] px-3 py-2 text-xs text-text-muted dark:border-white/10 dark:bg-white/[0.03]">
         <div class="flex flex-wrap items-center gap-3">
-          <span>Total: {oneByOneSummary.total}</span>
-          <span>Completed: {oneByOneSummary.completed}</span>
-          <span>Passed: {oneByOneSummary.passed}</span>
-          <span>Failed: {oneByOneSummary.failed}</span>
+          <span>{t("Total:")} {oneByOneSummary.total}</span>
+          <span>{t("Completed:")} {oneByOneSummary.completed}</span>
+          <span>{t("Passed:")} {oneByOneSummary.passed}</span>
+          <span>{t("Failed:")} {oneByOneSummary.failed}</span>
           {#if oneByOneSummary.stopped}
             <span class="text-amber-600 dark:text-amber-400">{t('Stopped')}</span>
           {/if}
           {#if isTestingOneByOne && oneByOneCurrentId}
             <span>
-              Running: {formatEmailLabel(providerConnections.find((conn) => conn.id === oneByOneCurrentId)?.name || oneByOneCurrentId, $emailPrivacy)}
+              {t("Running:")} {formatEmailLabel(providerConnections.find((conn) => conn.id === oneByOneCurrentId)?.name || oneByOneCurrentId, $emailPrivacy)}
             </span>
           {/if}
         </div>
@@ -3717,7 +3717,7 @@
             <p class="text-sm text-text-muted">{t('No connections yet')}</p>
             {#if hasDualAuthModes}
               <p class="text-xs text-text-muted">
-                Choose {oauthButtonLabel} or {apiKeyButtonLabel}.
+                {t("Choose")} {oauthButtonLabel} {t("or")} {apiKeyButtonLabel}.
               </p>
             {/if}
           </div>
@@ -3855,7 +3855,7 @@
                       {#if conn.disabledReason}
                         <span
                           class="inline-flex items-center rounded-full bg-red-500/10 text-red-400 font-semibold px-2 py-0.5 text-[10px]"
-                          title={conn.disabledReason}>pruned: {conn.disabledReason.slice(0, 40)}</span
+                          title={conn.disabledReason}>{t("pruned:")} {conn.disabledReason.slice(0, 40)}</span
                         >
                       {/if}
                       {#if connBadge === 'queued'}
@@ -3872,7 +3872,7 @@
                           class="inline-flex items-center gap-1.5 rounded-full font-semibold bg-red-500/10 text-red-600 dark:text-red-400 px-2 py-0.5 text-[10px]"
                           title={status?.state === 'failed' && status.error ? `failed: ${status.error}` : undefined}
                         >
-                          <span class="size-1.5 rounded-full bg-red-500"></span>error</span>
+                          <span class="size-1.5 rounded-full bg-red-500"></span>{t("error")}</span>
                       {:else}
                         <span
                           class="inline-flex items-center gap-1.5 rounded-full font-semibold bg-green-500/10 text-green-600 dark:text-green-400 px-2 py-0.5 text-[10px]"
@@ -3910,7 +3910,7 @@
                         {#if fbSess?.status === 'active' || boundModel}
                           <span
                             class="inline-flex items-center gap-1 rounded-full font-semibold px-2 py-0.5 text-[10px] bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
-                            title="Active session bound to {boundModel}"
+                            title={t('Active session bound to') + ' ' + boundModel}
                           >
                             <span class="material-symbols-outlined text-[12px]">lock</span>
                             <span class="font-mono">{boundModel}</span>
@@ -4224,7 +4224,7 @@
             disabled={modelActionsBusy}
             class="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-700 dark:text-amber-300 font-semibold text-xs cursor-pointer disabled:opacity-50"
           >
-            Retry blocked ({blockedCount})
+            {t("Retry blocked (")}{blockedCount})
           </button>
         {/if}
       </div>
@@ -4244,7 +4244,7 @@
   <div class="bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-soft)] p-6">
     <div class="flex flex-col gap-4">
       <p class="text-sm text-text-muted">
-        Add {isAnthropicCompatibleNode ? 'Anthropic' : 'OpenAI'}-compatible models manually or import them from the /models endpoint.
+        {t("Add")} {isAnthropicCompatibleNode ? 'Anthropic' : 'OpenAI'}{t("-compatible models manually or import them from the /models endpoint.")}
       </p>
       <!-- Row 1: the field and its own button. Row 2: the bulk actions, which
            are a different kind of thing — they act on the whole list, not on
@@ -4304,7 +4304,7 @@
             class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] border border-border bg-surface-2 px-3 text-xs font-medium text-text-main transition-colors hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-500 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
           >
             <span class="material-symbols-outlined text-[16px]">{isRemovingCompatibleModels ? 'progress_activity' : 'delete_sweep'}</span>
-            {isRemovingCompatibleModels ? 'Removing...' : 'Remove all models'}
+            {isRemovingCompatibleModels ? 'Removing...' : t('Remove all models')}
           </button>
           <button
             type="button"
@@ -4359,7 +4359,7 @@
                 checked={selectedModelIds.has(row.id)}
                 onchange={() => toggleModelSelected(row.id)}
                 class="mt-1.5 size-3.5 shrink-0 accent-brand-500 cursor-pointer"
-                aria-label="Select {row.id}"
+                aria-label={t('Select') + ' ' + row.id}
               />
               <span
                 class="material-symbols-outlined text-base text-text-muted mt-0.5"
@@ -4425,7 +4425,7 @@
                     </div>
                   {/if}
                   {#if tStatus && modelTestLatency[row.id] !== undefined}
-                    <span class="text-xs text-text-muted font-mono">{modelTestLatency[row.id]} ms</span>
+                    <span class="text-xs text-text-muted font-mono">{modelTestLatency[row.id]} {t("ms")}</span>
                   {/if}
                   <!-- Enable/disable this one row. A disabled row stops being
                        published by /v1/models and disappears from the pickers,
@@ -4438,7 +4438,7 @@
                       disabled={isDisablingDead}
                       onclick={() => (row.disabled ? handleEnableModel(row.id) : handleDisableModel(row.id))}
                       class="p-0.5 rounded text-text-muted transition-colors hover:text-primary cursor-pointer {row.disabled ? 'text-amber-500' : ''}"
-                      title={row.disabled ? 'Enable this model — it returns to /v1/models and the pickers' : 'Disable this model — it stops appearing in /v1/models and the pickers'}
+                      title={row.disabled ? t('Enable this model — it returns to /v1/models and the pickers') : t('Disable this model — it stops appearing in /v1/models and the pickers')}
                     >
                       <span class="material-symbols-outlined text-sm">{row.disabled ? 'visibility_off' : 'visibility'}</span>
                     </button>
@@ -4456,7 +4456,7 @@
                 {#if tError}
                   <div class="mt-2 flex items-start gap-1.5 text-xs px-2.5 py-1.5 rounded-md border {tStatus === 'error' ? 'text-red-500 bg-red-500/10 border-red-500/20' : 'text-amber-600 dark:text-amber-400 bg-amber-500/10 border-amber-500/20'}">
                     <span class="material-symbols-outlined text-sm shrink-0 mt-0.5">{tStatus === 'error' ? 'error' : 'info'}</span>
-                    {#if tStatus === 'skipped'}<strong>Skipped</strong>{/if}
+                    {#if tStatus === 'skipped'}<strong>{t("Skipped")}</strong>{/if}
                     <span class="break-words font-medium leading-relaxed">{tError}</span>
                   </div>
                 {/if}
@@ -4488,7 +4488,7 @@
             title={t('These models were retired by the provider and cannot serve a request')}
           >
             <span class="material-symbols-outlined text-[13px] leading-none" aria-hidden="true">error</span>
-            {modelDeprecationCount} deprecated
+            {modelDeprecationCount} {t("deprecated")}
           </span>
         {/if}
         {#if providerThinkingLevels}
@@ -4499,7 +4499,7 @@
           class="rounded-md border border-border bg-background px-2 py-1 text-xs focus:border-primary focus:outline-none cursor-pointer"
         >
           {#each providerThinkingLevels as opt (opt)}
-            <option value={opt}>Thinking: {opt.charAt(0).toUpperCase() + opt.slice(1)}</option>
+            <option value={opt}>{t("Thinking:")} {opt.charAt(0).toUpperCase() + opt.slice(1)}</option>
           {/each}
         </select>
         {/if}
@@ -4583,7 +4583,7 @@
               checked={selectedModelIds.has(model.id)}
               onchange={() => toggleModelSelected(model.id)}
               class="mt-1 sm:mt-0 size-3.5 shrink-0 accent-brand-500 cursor-pointer"
-              aria-label="Select {model.id}"
+              aria-label={t('Select') + ' ' + model.id}
             />
             <span class="material-symbols-outlined shrink-0 text-base {testStatus === 'ok' ? 'text-green-500' : testStatus === 'blocked' || testStatus === 'skipped' ? 'text-amber-500' : testStatus === 'error' ? 'text-red-500' : 'text-text-muted'}">{testStatus === 'ok' ? 'check_circle' : testStatus === 'blocked' ? 'schedule' : testStatus === 'skipped' ? 'help' : testStatus === 'error' ? 'cancel' : 'smart_toy'}</span>
             <div class="flex min-w-0 flex-1 flex-col gap-1">
@@ -4624,7 +4624,7 @@
                 </span>
               </span>
             </div>
-              {#if testStatus === 'skipped'}<span class="text-xs text-amber-600 dark:text-amber-400">Skipped</span>{/if}
+              {#if testStatus === 'skipped'}<span class="text-xs text-amber-600 dark:text-amber-400">{t("Skipped")}</span>{/if}
               {#if modelTestErrors[model.id]}
                 <span class="text-[9px] {testStatus === 'error' ? 'text-red-500 dark:text-red-400' : 'text-amber-500 dark:text-amber-400'} font-medium pl-1 truncate max-w-[280px]" title={modelTestErrors[model.id]}>
                   {modelTestErrors[model.id]}
@@ -4656,9 +4656,9 @@
               </button>
               <span class="pointer-events-none absolute mt-1 top-5 left-1/2 -translate-x-1/2 text-[10px] text-text-muted whitespace-nowrap opacity-0 group-hover/btn:opacity-100 transition-opacity z-20 bg-surface-2 px-1 rounded shadow border border-border">
                 {#if isTestingThis}
-                  Testing...
+                  {t("Testing...")}
                 {:else if testStatus === 'ok'}
-                  Passed
+                  {t("Passed")}
                 {:else if testStatus === 'blocked'}
                   {modelTestErrors[model.id] || 'Blocked — account in cooldown'}
                 {:else if testStatus === 'skipped'}
@@ -4666,7 +4666,7 @@
                 {:else if testStatus === 'error'}
                   {modelTestErrors[model.id] || 'Failed'}
                 {:else}
-                  Test
+                  {t("Test")}
                 {/if}
               </span>
             </div>
@@ -4705,7 +4705,7 @@
                 disabled={modelActionsBusy}
                 onclick={() => handleDeleteModel(model.id)}
                 class="rounded p-0.5 text-red-500 opacity-100 transition-opacity hover:bg-red-500/10 hover:text-red-600 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
-                title={model.isCustom ? 'Delete unusable model' : 'Unusable — disable this registry model'}
+                title={model.isCustom ? 'Delete unusable model' : t('Unusable — disable this registry model')}
               >
                 <span class="material-symbols-outlined text-sm">delete</span>
               </button>
@@ -4853,7 +4853,7 @@
     <!-- Disabled Models pills -->
     {#if disabledModelIds.length > 0}
       <div class="w-full mt-4">
-        <p class="text-xs text-text-muted mb-2">Disabled models ({disabledModelIds.length}):</p>
+        <p class="text-xs text-text-muted mb-2">{t("Disabled models (")}{disabledModelIds.length}):</p>
         <div class="flex flex-wrap gap-2">
           {#each disabledModelIds as dId (dId)}
             {@const status = modelTestStatuses[dId]}
@@ -4926,7 +4926,7 @@
       ></div>
     <div class="relative w-full bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-elev)] fade-in max-w-lg p-6">
       <div class="flex items-center justify-between pb-3 border-b border-border-subtle mb-4">
-        <h2 class="text-lg font-semibold text-text-main">Connect {providerName}</h2>
+        <h2 class="text-lg font-semibold text-text-main">{t("Connect")} {providerName}</h2>
         <button
           type="button"
           onclick={closeOAuthModal}
@@ -4937,15 +4937,15 @@
       </div>
       {#if providerId === 'devin-desktop'}
         <div class="space-y-2 p-3 border border-border rounded-md bg-sidebar/50 mb-4">
-          <p class="text-xs text-text-muted">Paste a Devin Desktop credential to import it unchanged, or start browser sign-in. Browser callbacks use port 59653; for a remote gateway, paste the complete callback URL manually.</p>
-          <button type="button" onclick={startDevinBrowserLogin} disabled={isConnecting} class="w-full p-3 text-left border border-border rounded-lg hover:bg-sidebar transition-colors disabled:opacity-50 cursor-pointer">Sign in with Devin in the browser</button>
+          <p class="text-xs text-text-muted">{t("Paste a Devin Desktop credential to import it unchanged, or start browser sign-in. Browser callbacks use port 59653; for a remote gateway, paste the complete callback URL manually.")}</p>
+          <button type="button" onclick={startDevinBrowserLogin} disabled={isConnecting} class="w-full p-3 text-left border border-border rounded-lg hover:bg-sidebar transition-colors disabled:opacity-50 cursor-pointer">{t("Sign in with Devin in the browser")}</button>
         </div>
       {/if}
       {#if providerId === 'ghe-copilot' && !deviceCode}
         <form class="space-y-3 mb-4" onsubmit={(event) => { event.preventDefault(); startGHEDeviceOAuth() }}>
-          <label for="ghe-instance-url" class="block text-sm font-medium text-text-main">GitHub Enterprise instance URL</label>
+          <label for="ghe-instance-url" class="block text-sm font-medium text-text-main">{t("GitHub Enterprise instance URL")}</label>
           <input id="ghe-instance-url" type="url" required bind:value={gheInstanceUrl} placeholder="https://ghe.company.com" disabled={isConnecting} aria-describedby="ghe-instance-help" class="w-full min-h-[44px] px-3 border border-border rounded-md bg-surface text-text-main focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50" />
-          <p id="ghe-instance-help" class="text-sm text-text-main">Use your organization's HTTPS instance origin. Sign-in and token renewal use this instance, not github.com.</p>
+          <p id="ghe-instance-help" class="text-sm text-text-main">{t("Use your organization's HTTPS instance origin. Sign-in and token renewal use this instance, not github.com.")}</p>
           {#if oauthError}<p role="alert" class="text-sm text-red-700 dark:text-red-400">{oauthError}</p>{/if}
           <button type="submit" disabled={isConnecting || !gheInstanceUrl.trim()} class="min-h-[44px] px-4 rounded-md border border-border bg-surface-2 text-text-main hover:bg-surface-3 active:translate-y-px focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer">{isConnecting ? 'Requesting device code...' : 'Request device code'}</button>
         </form>
@@ -5025,7 +5025,7 @@
       {/if}
       {#if providerId === 'kiro' && kiroMethod === 'import'}
         <div class="space-y-3 p-3 border border-border rounded-md bg-sidebar/50 mb-4">
-          <button type="button" onclick={startKiroAutoImport} disabled={isConnecting} class="w-full py-1.5 text-xs font-semibold rounded-[8px] bg-surface-2 hover:bg-surface-3 border border-border disabled:opacity-50 cursor-pointer">{isConnecting ? 'Reading…' : 'Auto-detect from this host'}</button>
+          <button type="button" onclick={startKiroAutoImport} disabled={isConnecting} class="w-full py-1.5 text-xs font-semibold rounded-[8px] bg-surface-2 hover:bg-surface-3 border border-border disabled:opacity-50 cursor-pointer">{isConnecting ? 'Reading…' : t('Auto-detect from this host')}</button>
           <input bind:value={kiroRefreshToken} placeholder={t('Refresh token (aorAAAAAG…)')} class="w-full px-2.5 py-1.5 text-xs border border-border rounded-md bg-background focus:outline-none focus:border-primary font-mono" />
           <div class="flex gap-2">
             <button type="button" onclick={() => { kiroMethod = null }} class="px-3 py-1.5 text-xs rounded-md border border-border bg-surface-2 hover:bg-surface-3 cursor-pointer">{t('Back')}</button>
@@ -5076,7 +5076,7 @@
           {providerId === 'freebuff'
             ? 'Authorization link & manual check'
             : isClineOAuth
-              ? 'Log in via Cline, then paste the callback'
+              ? t('Log in via Cline, then paste the callback')
               : oauthAuthUrl
                 ? 'Or paste callback URL manually'
                 : 'Manual token import'}
@@ -5104,7 +5104,7 @@
               disabled={isConnecting}
               class="w-full py-1.5 text-xs font-semibold rounded-[8px] bg-surface-2 hover:bg-surface-3 text-text-main border border-border disabled:opacity-50 cursor-pointer"
             >
-              {isConnecting ? 'Reading…' : 'Auto-import from Cursor on this host'}
+              {isConnecting ? 'Reading…' : t('Auto-import from Cursor on this host')}
             </button>
           </div>
         {/if}
@@ -5195,16 +5195,16 @@
           <div
             bind:this={autoclawCaptchaHost}
             class="min-h-[40px]"
-            aria-label="AutoClaw security verification"
+            aria-label={t('AutoClaw security verification')}
           ></div>
           {#if autoclawCaptchaBusy}
-            <p class="text-xs text-text-muted">Completing security verification…</p>
+            <p class="text-xs text-text-muted">{t("Completing security verification…")}</p>
           {/if}
         {/if}
         <div>
           <p class="text-sm font-medium mb-1">
             {providerId === 'freebuff'
-              ? 'Step 2: Finish in the browser / paste URL / Code / Token'
+              ? t('Step 2: Finish in the browser / paste URL / Code / Token')
               : isClineOAuth
                 ? 'Step 2: Paste the callback URL here'
                 : oauthAuthUrl
@@ -5220,12 +5220,12 @@
           />
           <p class="text-[11px] text-text-muted mt-1">
             {providerId === 'freebuff'
-              ? 'If the browser lands on /onboard, finish onboarding in the Freebuff tab, then paste the URL above or click Check & Connect.'
+              ? t('If the browser lands on /onboard, finish onboarding in the Freebuff tab, then paste the URL above or click Check & Connect.')
               : isClineOAuth
                 ? 'Log in via the Cline tab that opened — the connection completes automatically. If it fails, copy the redirect URL (containing code=...) here and click Connect.'
                 : oauthAuthUrl
                   ? 'Complete the login in the browser tab — the connection completes automatically. If it fails, copy the full URL from the browser here.'
-                  : 'Paste the access token here, then click Connect.'}
+                  : t('Paste the access token here, then click Connect.')}
           </p>
         </div>
         {/if}
@@ -5280,7 +5280,7 @@
     <div class="relative flex max-h-[85vh] w-full flex-col bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-elev)] fade-in max-w-lg">
       <div class="flex shrink-0 items-center justify-between px-6 pt-5 pb-3 border-b border-border-subtle">
         <h2 class="text-lg font-semibold text-text-main">
-          Apply Proxy ({providerConnections.length} connections)
+          {tCount(providerConnections.length, 'Apply Proxy ({count} connections)')}
         </h2>
         <button
           type="button"
@@ -5368,7 +5368,7 @@
         <input
           type="search"
           bind:value={proxyPoolSearch}
-          placeholder="Filter {proxyPools.length} pools by name or URL"
+          placeholder={t('Filter') + ' ' + proxyPools.length + ' ' + t('pools by name or URL')}
           disabled={isApplyingProxy}
           class="w-full rounded-lg border border-border bg-surface-2 px-3 py-2 text-xs text-text-main placeholder:text-text-muted focus:border-primary focus:outline-none disabled:opacity-50"
         />
@@ -5392,16 +5392,16 @@
             </div>
           </button>
         {:else}
-          <p class="py-6 text-center text-xs text-text-muted">No proxy pool matches “{proxyPoolSearch}”.</p>
+          <p class="py-6 text-center text-xs text-text-muted">{t('No proxy pool matches “{query}”.').replace('{query}', () => proxyPoolSearch)}</p>
         {/each}
       </div>
 
       <div class="flex shrink-0 items-center justify-between gap-3 px-6 py-4 border-t border-border-subtle">
         <p class="text-xs text-text-muted" aria-live="polite">
           {#if isApplyingProxy}
-            Applying {applyProxyDone} / {providerConnections.length}…
+            {t("Applying")} {applyProxyDone} / {providerConnections.length}…
           {:else}
-            {filteredProxyPools.length} of {proxyPools.length} pools
+            {filteredProxyPools.length} {t("of")} {proxyPools.length} {t("pools")}
           {/if}
         </p>
         <button

@@ -10,7 +10,7 @@
 
 - Reduce el consumo de tokens de salida de herramientas en un **20–40%**.
 - Automatiza el failover en niveles (**Suscripción → Económico → Gratis**).
-- Enruta hacia **<!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> proveedores de IA** y **<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> modelos gratuitos** sin sobrecarga de un runtime de Node.js.
+- Enruta hacia **<!-- GEN:PROVIDERCOUNT total -->417<!-- /GEN --> proveedores de IA** y **<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> modelos gratuitos** sin sobrecarga de un runtime de Node.js.
 
 ## Inicio Rápido
 
@@ -91,7 +91,7 @@ Crea un combo en el panel (**Combos → Create**), selecciona los modelos y apun
 
 ## Catálogo de Proveedores de IA Gratuitos y Modelos Sin Clave
 
-9RouterX soporta **<!-- GEN:PROVIDERCOUNT total -->416<!-- /GEN --> proveedores de IA** y **<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> modelos gratuitos** (<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> de ellos sin clave). Los modelos gratuitos se pueden usar sin una clave API de pago — útiles para probar el gateway sin costo.
+9RouterX soporta **<!-- GEN:PROVIDERCOUNT total -->417<!-- /GEN --> proveedores de IA** y **<!-- GEN:PROVIDERCOUNT freeModels -->248<!-- /GEN --> modelos gratuitos** (<!-- GEN:PROVIDERCOUNT keyless -->24<!-- /GEN --> de ellos sin clave). Los modelos gratuitos se pueden usar sin una clave API de pago — útiles para probar el gateway sin costo.
 
 Abre **Free Providers** en el panel para ver el catálogo completo, o consulta la sección [Free AI Providers and Keyless Models Catalog](../../../README.md#free-ai-providers-and-keyless-models-catalog) en el README en inglés.
 

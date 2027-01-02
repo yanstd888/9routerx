@@ -17,6 +17,9 @@ import (
 
 const syntxDefaultBaseURL = "https://api.syntx.ai"
 
+// syntxMaxBody caps a successful SYNTX stream body.
+const syntxMaxBody = 10 << 20
+
 func ForwardSyntx(w http.ResponseWriter, req *Request) error {
 	if req.Config == nil {
 		return proxy.UpstreamFailure(http.StatusBadGateway, "SYNTX provider config missing")
@@ -82,9 +85,14 @@ func ForwardSyntx(w http.ResponseWriter, req *Request) error {
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return proxy.UpstreamFailure(response.StatusCode, "SYNTX stream failed")
 	}
-	raw, err := io.ReadAll(io.LimitReader(response.Body, 10<<20))
+	raw, err := io.ReadAll(io.LimitReader(response.Body, syntxMaxBody+1))
 	if err != nil {
 		return proxy.UpstreamFailure(http.StatusBadGateway, "read SYNTX stream")
+	}
+	// Reading the cap plus one byte turns an oversized body into an explicit
+	// failure instead of the silent truncation io.LimitReader alone returns as EOF.
+	if len(raw) > syntxMaxBody {
+		return proxy.UpstreamFailure(http.StatusBadGateway, "SYNTX stream exceeds 10MB")
 	}
 	text, usage := syntxStream(raw)
 	id := fmt.Sprintf("chatcmpl-syntx-%x", time.Now().UnixNano())

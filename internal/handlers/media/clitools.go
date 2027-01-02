@@ -342,5 +342,9 @@ func hermesHas9Router() bool {
 }
 
 func piHas9Router() bool {
-	return piHas9RouterConfig(readPiConfig())
+	config, err := readPiConfig()
+	if err != nil {
+		return false
+	}
+	return piHas9RouterConfig(config)
 }

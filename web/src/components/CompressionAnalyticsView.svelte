@@ -1,6 +1,6 @@
 <!-- 9RouterX — source port and modifications by https://github.com/yanstd888/ — https://t.me/aiclub_id -->
 <script lang="ts">
-  import { t } from '../lib/i18n.svelte'
+  import { t, tCount } from '../lib/i18n.svelte'
   import { onDestroy, type Snippet } from 'svelte'
   import {
     api,
@@ -9,7 +9,8 @@
   import { notifications } from '../lib/notifications'
   import { copyToClipboard } from '../lib/clipboard'
   import PeriodSelect from './analytics/PeriodSelect.svelte'
-  import { periodLabel, rememberPeriod, storedPeriod, type Period } from './analytics/types'
+  import { rememberPeriod, storedPeriod, type Period } from './analytics/types'
+  import { localizedPeriodLabel } from './analytics/period-label.svelte'
   import Menu from '../lib/ui/Menu.svelte'
   import MenuItem from '../lib/ui/MenuItem.svelte'
   import { costIn, currentCurrency } from '../lib/currency.svelte'
@@ -46,7 +47,7 @@
       stats = await api.getCompressionAnalytics(since)
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err)
-      notifications.error(msg, 'Failed to load compression analytics')
+      notifications.error(msg, t('Failed to load compression analytics'))
     } finally {
       loading = false
     }
@@ -293,7 +294,7 @@
       </div>
       <div class="mt-3">
         <div class="text-2xl font-bold text-text-main">
-          {stats?.avgDurationMs ?? 0}ms
+          {stats?.avgDurationMs ?? 0}{t("ms")}
         </div>
         <p class="text-xs text-text-subtle mt-1 truncate">{t('Compression overhead')}</p>
       </div>
@@ -310,7 +311,7 @@
           {(stats?.realUsage?.requestsWithReceipts ?? 0).toLocaleString()}
         </div>
         <p class="text-xs text-text-subtle mt-1 truncate">
-          {(stats?.realUsage?.totalTokens ?? 0).toLocaleString()} real tokens
+          {(stats?.realUsage?.totalTokens ?? 0).toLocaleString()} {t("real tokens")}
         </p>
       </div>
     </div>
@@ -339,7 +340,7 @@
           {(stats?.roiTokensPerMs ?? 0).toLocaleString()} <span class="text-xs font-normal text-text-muted">{t('tok/ms')}</span>
         </div>
         <p class="text-xs text-text-subtle mt-1 truncate">
-          ~{Math.round((stats?.roiTokensPerMs ?? 0) * 1000).toLocaleString()} tokens/sec
+          ~{Math.round((stats?.roiTokensPerMs ?? 0) * 1000).toLocaleString()} {t("tokens/sec")}
         </p>
       </div>
     </div>
@@ -375,7 +376,7 @@
       <div class="py-12 text-center text-xs text-text-subtle">{t('The hourly trend needs a bounded window — over "All time" it is one bucket per hour since the ledger began. Pick a shorter period to see it.')}</div>
     {:else if !stats?.trend || stats.trend.length === 0}
       <div class="py-12 text-center text-xs text-text-subtle">
-        No compression activity recorded in the {periodLabel(since).toLowerCase()}.
+        {t('No compression activity recorded in the {period}.').replace('{period}', () => localizedPeriodLabel(since).toLowerCase())}
       </div>
     {:else}
       <div class="h-48 w-full flex items-end gap-1.5 pt-4 pb-1 overflow-x-auto">
@@ -397,7 +398,7 @@
       </div>
       <div class="flex flex-wrap items-center justify-between text-[11px] text-text-subtle mt-2 pt-2 border-t border-border-subtle gap-2">
         <span>{t('Hourly Buckets')}</span>
-        <span>Window: {since.toUpperCase()}</span>
+        <span>{t("Window:")} {since.toUpperCase()}</span>
       </div>
     {/if}
   </div>
@@ -411,7 +412,7 @@
       <div class="flex items-center justify-between">
         <h3 class="text-sm font-semibold text-text-main flex items-center gap-1.5">
           <span class="material-symbols-outlined text-[18px] text-brand-500">tune</span>{t('Breakdown by Mode')}</h3>
-        <span class="text-xs text-text-muted">{modeList.length} mode(s)</span>
+        <span class="text-xs text-text-muted">{tCount(modeList.length, '{count} mode(s)')}</span>
       </div>
 
       {#if modeList.length === 0}
@@ -423,12 +424,12 @@
               <div class="flex flex-wrap items-center justify-between text-xs gap-1">
                 <span class="font-semibold text-text-main uppercase font-mono">{m.mode}</span>
                 <span class="text-text-muted">
-                  <span class="text-text-main font-medium">{m.count}</span>{t('runs •')}<span class="text-emerald-500 font-mono">{m.tokensSaved.toLocaleString()}</span> tokens
+                  <span class="text-text-main font-medium">{m.count}</span>{t('runs •')}<span class="text-emerald-500 font-mono">{m.tokensSaved.toLocaleString()}</span> {t("tokens")}
                   {#if m.avgSavingsPct > 0}
-                    • {m.avgSavingsPct}% avg
+                    • {m.avgSavingsPct}{t("% avg")}
                   {/if}
                   {#if m.skipped > 0}
-                    • <span class="text-amber-500">{m.skipped} skipped</span>
+                    • <span class="text-amber-500">{m.skipped} {t("skipped")}</span>
                   {/if}
                 </span>
               </div>
@@ -452,9 +453,9 @@
         <h3 class="text-sm font-semibold text-text-main flex items-center gap-1.5">
           <span class="material-symbols-outlined text-[18px] text-brand-500">dns</span>{t('Breakdown by Provider')}</h3>
         <span class="text-xs text-text-muted">
-          {providerList.length} provider(s){(stats?.truncatedProviders ?? 0) > 0
-            ? ` of ${providerList.length + (stats?.truncatedProviders ?? 0)}`
-            : ''}
+          {(stats?.truncatedProviders ?? 0) > 0
+            ? tCount(providerList.length, '{count} provider(s) of {total}').replace('{total}', String(providerList.length + (stats?.truncatedProviders ?? 0)))
+            : tCount(providerList.length, '{count} provider(s)')}
         </span>
       </div>
 
@@ -492,9 +493,9 @@
         <h3 class="text-sm font-semibold text-text-main flex items-center gap-1.5">
           <span class="material-symbols-outlined text-[18px] text-brand-500">model_training</span>{t('Breakdown by Model')}</h3>
         <span class="text-xs text-text-muted">
-          {modelList.length} model(s){(stats?.truncatedModels ?? 0) > 0
-            ? ` of ${modelList.length + (stats?.truncatedModels ?? 0)}`
-            : ''}
+          {(stats?.truncatedModels ?? 0) > 0
+            ? tCount(modelList.length, '{count} model(s) of {total}').replace('{total}', String(modelList.length + (stats?.truncatedModels ?? 0)))
+            : tCount(modelList.length, '{count} model(s)')}
         </span>
       </div>
 
@@ -509,7 +510,7 @@
                   {m.model}
                 </span>
                 <span class="text-text-muted text-[11px]">
-                  <span class="text-text-main font-medium">{m.count}</span>{t('runs •')}<span class="text-cyan-400 font-mono font-medium">{m.tokensSaved.toLocaleString()}</span> tokens
+                  <span class="text-text-main font-medium">{m.count}</span>{t('runs •')}<span class="text-cyan-400 font-mono font-medium">{m.tokensSaved.toLocaleString()}</span> {t("tokens")}
                   {#if m.avgSavingsPct > 0}
                     • {m.avgSavingsPct}%
                   {/if}
@@ -539,7 +540,7 @@
         <p class="text-xs text-text-subtle">{t('Individual requests with the highest prompt token reduction.')}</p>
       </div>
       <span class="rounded-full bg-surface-2 px-2.5 py-1 text-xs font-semibold text-text-muted">
-        {stats?.topSavers?.length ?? 0} request(s)
+        {tCount(stats?.topSavers?.length ?? 0, '{count} request(s)')}
       </span>
     </div>
 
@@ -554,7 +555,7 @@
               <th class="py-2.5 px-3 font-semibold hidden md:table-cell">{t('Timestamp')}</th>
               <th class="py-2.5 px-3 font-semibold">{t('Provider / Model')}</th>
               <th class="py-2.5 px-3 font-semibold hidden md:table-cell">{t('Mode')}</th>
-              <th class="py-2.5 px-3 font-semibold text-right">Original &rarr; Compressed</th>
+              <th class="py-2.5 px-3 font-semibold text-right">{t("Original → Compressed")}</th>
               <th class="py-2.5 px-3 font-semibold text-right">{t('Tokens Saved')}</th>
               <th class="py-2.5 px-3 font-semibold text-right">{t('Savings %')}</th>
               <th class="py-2.5 px-3 font-semibold text-right hidden md:table-cell">{t('Overhead')}</th>
@@ -600,7 +601,7 @@
                   {s.savingsPct}%
                 </td>
                 <td data-label={t('Overhead')} class="py-2.5 px-3 text-right text-purple-400 font-mono hidden md:table-cell">
-                  {s.durationMs}ms
+                  {s.durationMs}{t("ms")}
                 </td>
                 <td data-label={t('Est. USD')} class="py-2.5 px-3 text-right font-medium text-emerald-400">
                   {costIn(s.estimatedUsd, 3)}

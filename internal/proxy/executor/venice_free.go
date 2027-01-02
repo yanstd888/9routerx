@@ -17,6 +17,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	json "encoding/json/v2"
 
 	"github.com/yanstd888/9routerx/internal/handlerutil"
@@ -86,26 +88,51 @@ type veniceTokenPool struct {
 	mu        sync.Mutex
 	tokens    []string
 	expiresAt int64 // unix seconds
+	mint      singleflight.Group
 }
 
 var venicePool veniceTokenPool
 
 // take returns a fresh token, minting a batch when the pool is empty or the
-// batch is within the grace window of expiring.
+// batch is within the grace window of expiring. The lock is never held across
+// the mint network call; concurrent callers coalesce on one mint.
 func (p *veniceTokenPool) take(ctx context.Context, client *http.Client) (string, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if len(p.tokens) > 0 && time.Now().Unix()+veniceTokenGraceSecs < p.expiresAt {
-		token := p.tokens[0]
-		p.tokens = p.tokens[1:]
+	if token, ok := p.pop(); ok {
 		return token, nil
 	}
-	tokens, expiresAt, err := mintVeniceTokens(ctx, client)
-	if err != nil {
+	if _, err, _ := p.mint.Do("mint", func() (any, error) {
+		if _, ok := p.pop(); ok {
+			// Another caller already published a fresh batch while this
+			// goroutine waited for the flight.
+			return nil, nil
+		}
+		tokens, expiresAt, err := mintVeniceTokens(ctx, client)
+		if err != nil {
+			return nil, err
+		}
+		p.mu.Lock()
+		p.tokens, p.expiresAt = tokens, expiresAt
+		p.mu.Unlock()
+		return nil, nil
+	}); err != nil {
 		return "", err
 	}
-	p.tokens, p.expiresAt = tokens[1:], expiresAt
-	return tokens[0], nil
+	if token, ok := p.pop(); ok {
+		return token, nil
+	}
+	return "", fmt.Errorf("venice-free: mint returned no tokens")
+}
+
+// pop removes and returns a token when the batch is outside the grace window.
+func (p *veniceTokenPool) pop() (string, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.tokens) == 0 || time.Now().Unix()+veniceTokenGraceSecs >= p.expiresAt {
+		return "", false
+	}
+	token := p.tokens[0]
+	p.tokens = p.tokens[1:]
+	return token, true
 }
 
 // invalidate drops the cached batch, so the next take mints a new one.
@@ -432,6 +459,14 @@ func streamVeniceFreeResponse(w http.ResponseWriter, upstream io.Reader, model s
 		}
 	}
 	if err := scanner.Err(); err != nil {
+		if isStream {
+			// HTTP 200 went out before the body was read, so a read failure is
+			// only reportable in-band: the frame carries the closing [DONE].
+			_, _ = w.Write(proxy.BuildStreamErrorBytes(http.StatusBadGateway, "venice-free: stream read: "+err.Error(), proxy.SSEFormatOpenAI))
+			if isFlusher {
+				flusher.Flush()
+			}
+		}
 		return fmt.Errorf("venice-free: stream read: %w", err)
 	}
 	if isStream {

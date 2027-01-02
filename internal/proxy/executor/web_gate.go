@@ -87,15 +87,11 @@ func ClaudeWebEnabled() bool {
 	return claudeWebEnabled.Load()
 }
 
-// CheckClaudeWebAllowed checks if the claude-web lane is permitted, writing
-// an HTTP 403 error if blocked.
-func CheckClaudeWebAllowed(w http.ResponseWriter, provider string) bool {
-	if !ClaudeWebEnabled() {
-		handlerutil.WriteJSONErrorCode(w, http.StatusForbidden, "claude_web_disabled",
-			fmt.Sprintf("%s is disabled by policy (unofficial provider; set CLAUDE_WEB_ENABLED=true to enable)", provider))
-		return false
-	}
-	return true
+// ClaudeWebAllowed reports whether the claude-web lane is permitted. It does
+// not write: the caller returns an UpstreamError the fallback ladder may retry
+// on the same ResponseWriter, so a body written here would be appended to.
+func ClaudeWebAllowed() bool {
+	return ClaudeWebEnabled()
 }
 
 var musatWebEnabled atomic.Bool

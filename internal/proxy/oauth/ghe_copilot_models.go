@@ -24,11 +24,10 @@ func StoreGHEModelFormats(ctx context.Context, store GHEConnectionStore, id stri
 		if err := json.Unmarshal([]byte(conn.Data), &data); err != nil {
 			return err
 		}
-		psd, _ := data["providerSpecificData"].(map[string]any)
-		if psd == nil {
+		if data["providerSpecificData"] == nil {
 			return fmt.Errorf("GHE connection metadata missing")
 		}
-		psd["gheModelFormats"] = formats
+		MergeProviderSpecificData(data, map[string]any{"gheModelFormats": formats})
 		raw, err := json.Marshal(data)
 		if err != nil {
 			return err

@@ -47,7 +47,7 @@ var autoclawOAuthOrigin = "https://autoglm-api.autoglm.ai"
 
 // autoclawOAuthClient is a variable so tests can point the flow at an
 // httptest server; production keeps the SSRF-safe direct transport.
-var autoclawOAuthClient = &http.Client{Transport: proxy.NewDirectSafeTransport()}
+var autoclawOAuthClient = &http.Client{Timeout: 15 * time.Second, Transport: proxy.NewDirectSafeTransport()}
 
 // autoclawOAuthPost mirrors the desktop client's identity_gateway calls:
 //
@@ -174,14 +174,15 @@ func (h *OAuthHandler) HandleAutoclawCaptchaConfig(w http.ResponseWriter, r *htt
 // as ?captcha_proof=; the gateway forwards it as ali_captcha_verify_param.
 // GET /api/oauth/autoclaw/authorize?redirect_uri=...&state=...
 func (h *OAuthHandler) HandleAutoclawAuthorize(w http.ResponseWriter, r *http.Request) {
-	state := r.URL.Query().Get("state")
+	state := queryOrRandomState(w, r)
 	if state == "" {
-		state = randomString(32)
+		return
 	}
 	// chat.z.ai accepts only the redirect URI registered for the AutoClaw
 	// OAuth client. Bind it for the duration of the login and relay the code
 	// into the dashboard's callback poller.
-	if err := autoclawLoopback.start(); err != nil {
+	srv, err := autoclawLoopback.start()
+	if err != nil {
 		handlerutil.WriteJSONError(w, http.StatusConflict, "autoclaw oauth: local callback listener: "+err.Error())
 		return
 	}
@@ -199,14 +200,14 @@ func (h *OAuthHandler) HandleAutoclawAuthorize(w http.ResponseWriter, r *http.Re
 	if err != nil {
 		// No authorize URL, so no redirect can land: give the waiter back now
 		// instead of holding the shared listener until the idle window ends.
-		autoclawLoopback.release()
+		autoclawLoopback.release(srv)
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, err.Error())
 		return
 	}
 	respPayload, _ := data["data"].(map[string]any)
 	authURL, _ := respPayload["oauth_url"].(string)
 	if authURL == "" {
-		autoclawLoopback.release()
+		autoclawLoopback.release(srv)
 		handlerutil.WriteJSONError(w, http.StatusBadGateway, "autoclaw oauth: missing oauth_url")
 		return
 	}
@@ -239,7 +240,7 @@ func (h *OAuthHandler) HandleAutoclawExchange(w http.ResponseWriter, r *http.Req
 		handlerutil.WriteJSONError(w, http.StatusBadRequest, "missing code parameter")
 		return
 	}
-	redirectURI := exchangeRedirectURI(r, body.RedirectURI, "")
+	redirectURI := exchangeRedirectURI(r, body.RedirectURI, "", h.settingsRaw())
 	data, err := autoclawOAuthPost(r.Context(), "/userapi/overseasv1/zai-oauth-login", map[string]any{
 		"code":         body.Code,
 		"state":        body.State,
