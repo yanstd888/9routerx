@@ -126,11 +126,13 @@ func TestStreamContentPeeker_ReasoningContentCommits(t *testing.T) {
 }
 
 // TestStreamContentPeeker_SplitInbandErrorFrame pins that a provider-injected
-// error frame split across two writes is still reported as an in-band error.
-// The raw-write scan in Write cannot see the `error` object until the frame is
-// assembled, so writeHeld must re-run the same detection on the joined bytes:
-// otherwise the frame completes with no text and is dropped as a zero-content
-// turn, which the caller retries instead of stopping the chain.
+// error frame split across two writes is still reported as an in-band error,
+// and that it is withheld before any content was relayed so the caller can
+// fall back to the next key or combo member. The raw-write scan in Write
+// cannot see the `error` object until the frame is assembled, so writeHeld
+// must re-run the same detection on the joined bytes: otherwise the frame
+// completes with no text and is dropped as a zero-content turn instead of
+// being classified as an upstream error.
 func TestStreamContentPeeker_SplitInbandErrorFrame(t *testing.T) {
 	frame := []byte(`data: {"error":{"message":"upstream exploded","code":502}}` + "\n\n")
 	const split = 20 // lands inside the JSON object, after `"error":{`
@@ -154,8 +156,37 @@ func TestStreamContentPeeker_SplitInbandErrorFrame(t *testing.T) {
 	if errors.Is(err, ErrStreamingZeroContent) {
 		t.Fatalf("a split in-band error must not be classified as zero content: %v", err)
 	}
-	if got := rec.Body.String(); got != string(frame) {
-		t.Errorf("client must receive the assembled error frame\ngot:  %q\nwant: %q", got, frame)
+	if peeker.Committed() {
+		t.Fatalf("pre-content in-band error must not commit the stream")
+	}
+	if got := rec.Body.String(); got != "" {
+		t.Errorf("client must not receive an error frame before content\n got: %q", got)
+	}
+}
+
+// TestStreamContentPeeker_InbandErrorAfterContentIsRelayed pins the other half
+// of the contract: once a content delta reached the client the stream cannot be
+// un-committed, so the error frame is relayed as-is and Finish returns nil.
+func TestStreamContentPeeker_InbandErrorAfterContentIsRelayed(t *testing.T) {
+	content := `data: {"choices":[{"delta":{"content":"hello"}}]}` + "\n\n"
+	errorFrame := `data: {"error":{"message":"upstream exploded","code":502}}` + "\n\n"
+
+	rec := httptest.NewRecorder()
+	peeker := NewStreamContentPeeker(rec)
+	if _, err := peeker.Write([]byte(content)); err != nil {
+		t.Fatalf("content write: %v", err)
+	}
+	if !peeker.Committed() {
+		t.Fatalf("content write must commit the stream")
+	}
+	if _, err := peeker.Write([]byte(errorFrame)); err != nil {
+		t.Fatalf("error write: %v", err)
+	}
+	if err := peeker.Finish(); err != nil {
+		t.Fatalf("post-content in-band error must not be reported as fallback-able: %v", err)
+	}
+	if got, want := rec.Body.String(), content+errorFrame; got != want {
+		t.Errorf("client body mismatch\n got: %q\nwant: %q", got, want)
 	}
 }
 

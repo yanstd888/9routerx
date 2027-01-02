@@ -346,6 +346,17 @@ func sseStream(o sseStreamOpts) error {
 		return streamChatToResponses(o)
 	}
 
+	// Peek before the header write, like the chat handler's stream lane: a
+	// 200 whose stream opens with an in-band error frame carries no turn.
+	// Refusing before `200 text/event-stream` is committed keeps the failure
+	// reversible, so the account/model loop retries another key or falls over
+	// to the next combo member instead of relaying the error as a completion.
+	replayed, peekErr := proxy.PeekStreamInbandError(ctx, upstream, 0)
+	if peekErr != nil {
+		return peekErr
+	}
+	upstream = replayed
+
 	hw := proxy.NewHeartbeatWriter(ctx, w, 0)
 	defer func() { _ = hw.Close() }()
 	flusher := proxy.WriteSSEHeaders(hw)

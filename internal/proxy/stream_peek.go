@@ -46,15 +46,8 @@ const (
 // budget, whichever comes first), which is why a healthy stream costs one
 // round-trip's worth of buffering rather than the whole turn.
 func PeekFirstStreamEvent(ctx context.Context, r io.Reader, maxBytes int) ([]byte, io.Reader, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if maxBytes <= 0 {
-		maxBytes = DefaultPeekBytes
-	}
-	if maxBytes > MaxPeekBytes {
-		maxBytes = MaxPeekBytes
-	}
+	ctx = peekContext(ctx)
+	maxBytes = clampPeekBytes(maxBytes)
 
 	buf := &peekBuffer{limit: maxBytes}
 	lr := &peekReader{r: r, ctx: ctx, buf: buf}
@@ -87,21 +80,76 @@ func PeekFirstStreamEvent(ctx context.Context, r io.Reader, maxBytes int) ([]byt
 	})
 
 	peeked, replay := buf.finish(r)
-	switch {
-	case buf.refusal != nil:
+	if buf.refusal != nil {
 		return nil, nil, buf.refusal
-	case err != nil && !errors.Is(err, io.EOF):
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, nil, ctxErr
-		}
-		if lr.err != nil {
-			return nil, nil, lr.err
-		}
+	}
+	if err := peekStreamError(ctx, err, lr); err != nil {
 		return nil, nil, err
-	case !buf.carried && !buf.overflow:
+	}
+	if !buf.carried && !buf.overflow {
 		return nil, nil, UpstreamFailure(http.StatusBadGateway, NoCompletionInStream)
 	}
 	return peeked, replay, nil
+}
+
+// PeekStreamInbandError scans until the stream either carries a provider
+// in-band error or an answer, returning a reader that reproduces every byte
+// consumed. Unlike PeekFirstStreamEvent it does not reject an empty stream: it
+// only makes an in-band error reversible before the caller commits headers,
+// preserving every other stream shape byte for byte.
+func PeekStreamInbandError(ctx context.Context, r io.Reader, maxBytes int) (io.Reader, error) {
+	ctx = peekContext(ctx)
+	maxBytes = clampPeekBytes(maxBytes)
+
+	buf := &peekBuffer{limit: maxBytes}
+	lr := &peekReader{r: r, ctx: ctx, buf: buf}
+	var refusal error
+	err := ScanStreamEvents(lr, func(ev SSEEvent) bool {
+		if ev.Event == "error" || inbandErrorCarried(ev.Data) {
+			refusal = inbandEventError(ev)
+			return false
+		}
+		return !streamEventCarriesAnswer(ev.Data)
+	})
+
+	_, replay := buf.finish(r)
+	if refusal != nil {
+		return nil, refusal
+	}
+	if err := peekStreamError(ctx, err, lr); err != nil {
+		return nil, err
+	}
+	return replay, nil
+}
+
+func peekContext(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
+}
+
+func clampPeekBytes(maxBytes int) int {
+	if maxBytes <= 0 {
+		return DefaultPeekBytes
+	}
+	if maxBytes > MaxPeekBytes {
+		return MaxPeekBytes
+	}
+	return maxBytes
+}
+
+func peekStreamError(ctx context.Context, err error, lr *peekReader) error {
+	if err == nil || errors.Is(err, io.EOF) {
+		return nil
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	if lr != nil && lr.err != nil {
+		return lr.err
+	}
+	return err
 }
 
 // peekBuffer accumulates the raw bytes the scanner consumed and records
